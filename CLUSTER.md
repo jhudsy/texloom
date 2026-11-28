@@ -103,8 +103,9 @@ default_allowance = "0"
 - `[backup]`: [below](#backups).
 - `[network] firewall`: `"ports"` (the default) closes TeXLoom's own ports to everything but WireGuard and leaves the
   rest of the machine alone (other services on it are unaffected); `"strict"` lets in nothing but SSH, HTTP(S) and
-  WireGuard; `"off"`.
-- **Secrets** (the database's, Valkey's and the admin passwords) are made by the first `apply` in a folder
+  WireGuard; `"off"` closes nothing but the machines' private addresses to anything not arriving through WireGuard
+  (Linux would otherwise take a packet for one from a neighbour on the same network).
+- **Secrets** (the database's, Valkey's, etcd's, Patroni's and the admin passwords) are made by the first `apply` in a folder
   `secrets/` beside the settings, never in them. Keep that folder private, and a copy of it safe: it's all that's
   needed to reach the parts.
 
@@ -201,9 +202,11 @@ through the doors from then on.
 | exporters (with `monitoring`) | `/etc/default/prometheus-node-exporter`, `-postgres-exporter`, `-redis-exporter` | those | |
 | monitoring | `/etc/prometheus/prometheus.yml`, `texloom-alerts.yml`, `alertmanager.yml`; Grafana's in `/etc/texloom/grafana.env` and `/etc/grafana/provisioning/` | `prometheus`, `grafana-server`, `prometheus-alertmanager` | `/var/lib/prometheus`, `/var/lib/grafana` |
 
-Everything listens on the machine's WireGuard address (or only on the machine itself), except nginx and SSH. Valkey
-has a user for the relays, allowed only the commands they send and keys and channels starting `texloom:`. Changes
-made by hand to a file the tool writes are replaced at the next `apply`; change the settings instead.
+Everything listens on the machine's WireGuard address (or only on the machine itself), except nginx and SSH, and asks
+for a password where it can change something: PostgreSQL, Valkey, etcd (a user for Patroni, allowed only its own keys)
+and Patroni's API (to change its settings, restart or switch over; reading its state needs none). Valkey has a user
+for the relays, allowed only the commands they send and keys and channels starting `texloom:`. Changes made by hand to
+a file the tool writes are replaced at the next `apply`; change the settings instead.
 
 ## Day to day
 
@@ -259,8 +262,9 @@ secret_file = "secrets/copy-secret"
 ```
 
 Each backup is the database as it was at one moment (as an SQLite file, whatever the database is), the settings,
-the certificates, and the stored files: either copied to the second bucket (keep old versions there, with its
-lifecycle rules, or a file deleted by mistake is deleted from the copy too), or, without `bucket_copy`, copied into a
+the certificates, and the stored files: either copied to the second bucket (in `current/`; a file deleted from the
+bucket is moved to `deleted/<date>/` there and kept as long as the backups, so a mistake can't empty both), or,
+without `bucket_copy`, copied into a
 folder on the relay making the backup (as big as every stored file, and a new relay starts by copying them all) and
 sent with restic. The tool makes the restic password, `secrets/restic-password`, the first time: **keep a copy of
 `cluster.toml` and `secrets/` somewhere else** (a password manager): every machine's settings are written from them,
@@ -274,7 +278,7 @@ etcd only which PostgreSQL is the primary, each relay's own folder only uploads 
 **Restoring**: `restic restore latest --target /root/restore` on a relay; stop the relays (`systemctl stop texloom`
 on each); empty the database (on the primary: `DROP DATABASE texloom`, `CREATE DATABASE texloom OWNER texloom`) and put
 the copy into it (`texloom-server --config /etc/texloom/texloom.toml --copy-database-from
-sqlite:/root/restore/var/lib/texloom/backup/texloom.db`; the standbys follow by themselves); put back into the bucket
+sqlite:/root/restore/var/lib/texloom-backup/texloom.db`; the standbys follow by themselves); put back into the bucket
 what it lacks, if it lost files (`--files-restore` the restored folder, or copy them back from the second bucket); and
 start the relays. Or build a new cluster and move in a server restored from the backup (a
 [cold standby](INSTALL.md#a-cold-standby) is one). Either way people lose nothing made since the backup: each app finds

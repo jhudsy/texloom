@@ -108,6 +108,9 @@ def step_valkey(c: Cluster, r: Remote, primary: Machine) -> None:
     acl = valkey_users(c)
     new_users = bool(changed(r, [acl]))
     r.run(put_script([acl, valkey_conf(c, r.m, primary), File("/etc/systemd/system/texloom-valkey.service", valkey_unit("valkey"))]) + f"""
+# Valkey and Sentinel rewrite their settings (passwords in them) as 644: the folder keeps them to valkey (Debian's 2770;
+# an earlier apply had made it 755)
+chmod 2770 /etc/valkey && chmod 640 /etc/valkey/texloom-*.conf
 systemctl daemon-reload
 systemctl enable -q texloom-valkey
 if systemctl is-active -q texloom-valkey; then
@@ -118,6 +121,7 @@ else systemctl start texloom-valkey; fi
 
 def step_sentinel(c: Cluster, r: Remote, primary: Machine) -> None:
     r.run(put_script([sentinel_conf(c, r.m, primary), File("/etc/systemd/system/texloom-sentinel.service", valkey_unit("sentinel"))]) + """
+chmod 2770 /etc/valkey && chmod 640 /etc/valkey/texloom-*.conf  # (as step_valkey)
 systemctl daemon-reload
 systemctl enable -q texloom-sentinel
 systemctl is-active -q texloom-sentinel || systemctl start texloom-sentinel

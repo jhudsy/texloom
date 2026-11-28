@@ -401,24 +401,24 @@ Each backup holds:
 - **the database**, as it was at one moment while the server ran, as an SQLite file whatever the database is
   (`texloom-server --backup`);
 - **the stored files**: the files folder as it is (files are written once and never changed), or, with a bucket, a
-  copy of it kept in `/var/lib/texloom/backup/files` (only what's new is copied; it needs as much disk as the files).
+  copy of it kept in `/var/lib/texloom-backup/files` (only what's new is copied; it needs as much disk as the files).
   Or copy the bucket to a bucket at another provider instead (`BUCKET_COPY`, with rclone: see the top of
-  `deploy/texloom-backup`), keeping old versions there;
+  `deploy/texloom-backup`): what's deleted from the bucket is kept in the copy as long as the backups;
 - **the settings**, `/etc/texloom` (creation codes are in the database, so its backup has them), and the certificates.
 
 It keeps every backup of the last 48 hours and one a day for 30 days (`KEEP_HOURLY`, `KEEP_DAILY`). Set
 `HEALTHCHECK_URL` to a [healthchecks.io](https://healthchecks.io) check (or any URL pinged after each backup, and at
 `…/fail` when one fails) so that you hear when backups stop. **Keep the restic password somewhere else as well**: the
-backups can't be read without it, and it isn't inside them. Try a restore now and then (below): it's the only proof
+backups can't be read without it (the copy in `/etc/texloom`, inside them, opens only with itself). Try a restore now and then (below): it's the only proof
 that the backups work.
 
 To restore: `restic restore latest --target /root/restore`, then install the server and stop it, and put back
 
-- the database: with SQLite, copy `/root/restore/var/lib/texloom/backup/texloom.db` over `texloom.db` (owned by
+- the database: with SQLite, copy `/root/restore/var/lib/texloom-backup/texloom.db` over `texloom.db` (owned by
   `texloom`; delete any `texloom.db-wal` and `texloom.db-shm` beside it); with PostgreSQL, into an empty database:
-  `texloom-server --config /etc/texloom/texloom.toml --copy-database-from sqlite:/root/restore/var/lib/texloom/backup/texloom.db`;
+  `texloom-server --config /etc/texloom/texloom.toml --copy-database-from sqlite:/root/restore/var/lib/texloom-backup/texloom.db`;
 - the stored files: into the files folder; with a bucket, `texloom-server --config /etc/texloom/texloom.toml
-  --files-restore /root/restore/var/lib/texloom/backup/files` puts back whatever the bucket lacks;
+  --files-restore /root/restore/var/lib/texloom-backup/files` puts back whatever the bucket lacks;
 - the settings, from `/root/restore/etc/texloom`,
 
 and start it. Everyone's devices hold full copies of their projects, so edits made since the backup come back as

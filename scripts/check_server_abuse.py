@@ -582,11 +582,38 @@ async def bodies(tmp: Path) -> None:
               and r.headers.get("Cross-Origin-Opener-Policy") == "same-origin", dict(r.headers))
 
 
+async def addresses(tmp: Path) -> None:
+    """Who a request is from (per-address limits): a front door's X-Real-IP is believed from this machine, or from a
+    door named by --trusted-proxy (several relays: each door's private address), and from no one else, or anyone
+    could pick their own address and escape the limits."""
+    from unittest.mock import Mock
+
+    from aiohttp.test_utils import make_mocked_request
+
+    from server.wire import TRUSTED_PROXIES, client_address
+
+    def asked(remote: str, real: str | None) -> str | None:
+        transport = Mock()
+        transport.get_extra_info.side_effect = lambda k, d=None: (remote, 1234) if k == "peername" else d
+        return client_address(make_mocked_request("GET", "/", headers={"X-Real-IP": real} if real else {}, transport=transport))
+    TRUSTED_PROXIES.clear()
+    check("through the door on this machine, the client is the one it names", asked("127.0.0.1", "198.51.100.7") == "198.51.100.7")
+    check("from anywhere else, a request's own address, whatever it names",
+          asked("10.77.0.2", "198.51.100.7") == "10.77.0.2" and asked("203.0.113.9", "198.51.100.7") == "203.0.113.9")
+    TRUSTED_PROXIES.add("10.77.0.2")
+    try:
+        check("from a door named as trusted (several relays), the client it names; from another, still its own",
+              asked("10.77.0.2", "198.51.100.7") == "198.51.100.7" and asked("10.77.0.3", "198.51.100.7") == "10.77.0.3")
+    finally:
+        TRUSTED_PROXIES.clear()
+
+
 async def main() -> int:
     for name, part in (("Revocations", revocations), ("TeX Live", texlive), ("TeX Live fetches", texlive_fetches), ("TeX Live, an older index", texlive_old_index), ("Ids", ids),
                        ("Connections", connections), ("Apps too old", too_old), ("Unsigned messages", unsigned), ("Memory", memory),
                        ("Private servers", private), ("Allowances", quota), ("Replays", replays), ("Resends", resends), ("Project lists", lists),
-                       ("Request bodies and headers", bodies)):
+                       ("Request bodies and headers", bodies),
+                       ("Client addresses", addresses)):
         print(f"{name}:", flush=True)
         with tempfile.TemporaryDirectory() as tmp:
             try:

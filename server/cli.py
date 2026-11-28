@@ -192,6 +192,10 @@ def parser() -> argparse.ArgumentParser:
                    help="serve TeX Live files on demand to the in-browser engine, cached in DIR")
     p.add_argument("--texlive-init", action="store_true", help="download/refresh TeX Live's package index into --texlive, then exit")
     p.add_argument("--texlive-max", type=parse_size, default=4 * GiB, help="disk the TeX Live cache may use (default 4G)")
+    p.add_argument("--trusted-proxy", dest="trusted_proxies", action="append", default=[], metavar="ADDRESS",
+                   help="a front door (reverse proxy) whose X-Real-IP is believed, besides this computer's: with several "
+                        "relays, each door's private address (deploy/cluster.py sets them); repeatable. Only for "
+                        "addresses that only your doors can use")
     p.add_argument("--texlive-mirror", action="append", default=[], metavar="URL",
                    help="TeX Live mirror to use first (…/systems/texlive/tlnet/), e.g. one in your country; "
                         "repeatable. Without it, mirror.ctan.org picks one near the server")
@@ -492,6 +496,8 @@ def main() -> None:
     if a.failover:
         log.warning("`failover` is no longer a setting (the lease between two servers was retired): this server runs as "
                     "any other. Several servers sharing a database and a bus take over from each other (CLUSTER.md)")
+    from .wire import TRUSTED_PROXIES
+    TRUSTED_PROXIES.update(a.trusted_proxies)
     settings = Settings(
         a.database, bus=a.bus, static=a.static, data=a.data, files=files, tex=a.tex_assets, limits=limits, codes=codes,
         private=a.private, min_version=a.min_version, codes_url=a.codes_url, dropbox_app_key=a.dropbox_app_key,

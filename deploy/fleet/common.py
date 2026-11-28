@@ -47,7 +47,8 @@ ACME_DIR = "/var/lib/texloom-acme"  # (nginx reads it: not in the relay's own fo
 PORTS = (8787, 5432, 8008, 2379, 2380, 6379, 26379, ACME_PORT, *EXPORTER_PORTS.values())
 
 SECRETS = ("pg-superuser", "pg-replicator", "pg-texloom", "valkey-admin", "valkey-relay", "valkey-sentinel",
-           "valkey-replica", "admin-token", "pg-metrics", "valkey-metrics", "grafana-admin")
+           "valkey-replica", "admin-token", "pg-metrics", "valkey-metrics", "grafana-admin", "etcd-root", "etcd-patroni",
+           "patroni-api")
 
 # what the relays may send to Valkey (server/bus.py's COMMANDS), and what Sentinels and replicas need
 sys.path.insert(0, str(ROOT))  # (the server's own list: server/bus.py needs nothing beyond Python's standard library)

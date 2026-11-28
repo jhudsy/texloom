@@ -371,8 +371,8 @@ async def backups(lab: Lab, relays: list[str], keys: Keys, bid: str) -> None:
     copied = lab.on(relays[1], "rclone --config /etc/texloom/rclone.conf lsf -R copy:bucket-copy").stdout
     check("the stored files are copied to the second bucket", bid in copied, copied[-300:])
     count = lab.on(relays[-1], RESTIC + "rm -rf /tmp/r && restic restore latest --target /tmp/r --include "
-                   "/var/lib/texloom/backup/texloom.db >/dev/null && python3 -c \"import sqlite3; print(sqlite3.connect("
-                   f"'/tmp/r/var/lib/texloom/backup/texloom.db').execute('SELECT COUNT(*) FROM log WHERE project = ?', "
+                   "/var/lib/texloom-backup/texloom.db >/dev/null && python3 -c \"import sqlite3; print(sqlite3.connect("
+                   f"'/tmp/r/var/lib/texloom-backup/texloom.db').execute('SELECT COUNT(*) FROM log WHERE project = ?', "
                    f"('{keys.project}',)).fetchone()[0])\"")
     check("and restores, on another machine: the database's copy holds the project", count.stdout.strip() not in ("", "0"),
           count.stdout + count.stderr[-400:])
@@ -464,6 +464,15 @@ size=$(curl -sk --resolve {NAME}:443:127.0.0.1 -H 'Accept-Encoding: gzip' -o /tm
     check("Grafana has the dashboard, and Prometheus the alert rules", '"uid":"texloom"' in found and "MachineDown" in rules,
           found[:300] + rules[:300])
     await backups(lab, doors, keys, bid)
+    locked = lab.on("c", """a=10.77.0.1  # (a's private address: the first machine's)
+echo "patroni=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://$a:8008/restart)"
+etcdctl --endpoints=http://$a:2379 get /service --prefix --keys-only 2>&1 | grep -q 'user name is empty' && echo "etcd=refused"
+""").stdout
+    modes = lab.on("a", "stat -c %a /etc/valkey; runuser -u nobody -- cat /etc/valkey/texloom-valkey.conf >/dev/null 2>&1 "
+                        "&& echo readable || echo refused").stdout.split()
+    check("from another machine of the cluster, Patroni's API refuses a change and etcd an answer, without their passwords; "
+          "Valkey's settings stay its own", "patroni=401" in locked and "etcd=refused" in locked and modes == ["2770", "refused"],
+          (locked, modes))
 
     code, out, secs = lab.tool("apply")
     check(f"`apply` again ({secs / 60:.1f} min) changes nothing that matters, and every part is well", code == 0, out[-1500:])

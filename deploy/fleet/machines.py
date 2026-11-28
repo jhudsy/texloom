@@ -61,7 +61,9 @@ def put_script(files: list[File]) -> str:
     for f in files:
         b64 = base64.b64encode(f.content.encode()).decode()
         user, group = f.owner.split(":")
-        write = (f"install -d -m 755 {shlex.quote(str(Path(f.path).parent))}\n"
+        parent = shlex.quote(str(Path(f.path).parent))
+        # (a folder made if missing, never re-moded: `install -d` would loosen e.g. /etc/valkey, 2770, to 755)
+        write = (f"[ -d {parent} ] || install -d -m 755 {parent}\n"
                  f"t=$(mktemp) && echo {b64} | base64 -d > \"$t\" && "
                  f"install -m {f.mode} -o {user} -g {group} \"$t\" {shlex.quote(f.path)} && rm -f \"$t\"\n")
         out.append(f"if [ ! -e {shlex.quote(f.path)} ]; then\n{write}fi\n" if f.once else write)

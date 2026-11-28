@@ -21,7 +21,8 @@ key = "~/.ssh/texloom"       # (optional) the key to log in with
 subnet = "10.77.0.0/24"      # the machines' private (WireGuard) addresses
 port = 51820                 # WireGuard's UDP port
 firewall = "ports"           # "ports": TeXLoom's own ports reachable only through WireGuard, the rest left alone;
-                             # "strict": nothing but SSH, HTTP(S) and WireGuard; "off"
+                             # "strict": nothing but SSH, HTTP(S) and WireGuard; "off": only the private
+                             # addresses kept to WireGuard
 
 # What each machine runs:
 #   relay       the TeXLoom relay (as install.sh sets it up)
@@ -87,7 +88,7 @@ certbot = true      # each door gets its own Let's Encrypt certificate for `name
 # keep_hourly = 48
 # keep_daily = 30
 # [backup.bucket_copy]                      # (optional) stored files copied to this bucket rather than with restic
-# url = "s3://texloom-copy"                 # (keep old versions there: its lifecycle rules)
+# url = "s3://texloom-copy"                 # (current/; what the bucket deletes kept in deleted/, KEEP_DAILY days)
 # endpoint = "https://s3.example.net"
 # key_id = "…"
 # secret_file = "secrets/copy-secret"

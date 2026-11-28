@@ -24,9 +24,13 @@ def firewall(c: Cluster, m: Machine) -> File:
                  f"        ct state established,related accept\n        iif lo accept\n        iifname \"{WG}\" accept\n"
                  f"        meta l4proto {{ icmp, ipv6-icmp }} accept\n        tcp dport {{ {ssh}, 80, 443 }} accept\n"
                  f"        udp dport {c.wg_port} accept\n")
-    else:  # ports: only TeXLoom's own ports are closed to everything but WireGuard and this machine
+    elif c.firewall == "ports":  # only TeXLoom's own ports are closed to everything but WireGuard and this machine
         chain = (f"        type filter hook input priority 0; policy accept;\n"
                  f"        iif lo accept\n        iifname \"{WG}\" accept\n        tcp dport {{ {ports} }} drop\n")
+    else:  # off: nothing closed, but the private addresses stay private (Linux would take a packet for one from any
+        # neighbour on another interface, and the parts behind them ask for no password inside WireGuard)
+        chain = (f"        type filter hook input priority 0; policy accept;\n"
+                 f"        ip daddr {c.subnet} iifname != {{ \"lo\", \"{WG}\" }} drop\n")
     return File("/etc/texloom/firewall.nft",
                 "# Written by deploy/cluster.py (network.firewall = \"%s\"). Only this table is TeXLoom's: others are left alone.\n"
                 "table inet texloom\ndelete table inet texloom\ntable inet texloom {\n    chain input {\n%s    }\n}\n"
@@ -65,7 +69,8 @@ apt-get update -qq
 [ -z "%s" ] || apt-get install -y -qq -o Dpkg::Options::=--force-confold %s >/dev/null
 [ -z "%s" ] || apt-get install -y -qq --no-install-recommends -o Dpkg::Options::=--force-confold %s >/dev/null
 # (the packages' own services: TeXLoom's are its own units)
-for s in etcd valkey-server valkey-sentinel patroni; do systemctl disable -q --now $s 2>/dev/null || true; done
+# (and Prometheus's, which would listen on every address until the monitoring step sets them up: that starts them)
+for s in etcd valkey-server valkey-sentinel patroni prometheus prometheus-alertmanager; do systemctl disable -q --now $s 2>/dev/null || true; done
 """ % (" ".join(plain), " ".join(plain), " ".join(set(missing) - set(plain)), " ".join(set(missing) - set(plain)))
     script += f"""
 install -d -m 700 /etc/wireguard
@@ -80,15 +85,14 @@ echo "pubkey=$(wg pubkey < /etc/wireguard/{WG}.key)"
 def step_network(c: Cluster, r: Remote) -> None:
     m = r.m
     files = [wg_conf(c, m)]
-    if c.firewall != "off":
-        files += [firewall(c, m), File("/etc/systemd/system/texloom-firewall.service", FIREWALL_UNIT)]
+    files += [firewall(c, m), File("/etc/systemd/system/texloom-firewall.service", FIREWALL_UNIT)]
     r.run(put_script(files) + f"""
 systemctl daemon-reload
 if systemctl is-active -q wg-quick@{WG}; then
   wg syncconf {WG} <(wg-quick strip {WG} | sed "/^.Interface.$/a PrivateKey = $(cat /etc/wireguard/{WG}.key)")
 else systemctl enable -q --now wg-quick@{WG}; fi
-""" + ("systemctl enable -q texloom-firewall && systemctl restart texloom-firewall\n" if c.firewall != "off" else
-       "systemctl disable -q --now texloom-firewall 2>/dev/null || true\n"))
+systemctl enable -q texloom-firewall && systemctl restart texloom-firewall
+""")
 
 
 def wait_network(c: Cluster, r: Remote) -> None:

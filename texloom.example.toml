@@ -54,6 +54,11 @@ texlive = "/var/lib/texloom/texlive"      # package files fetched on demand; the
 texlive_max = "3G"                        # the most disk the cache may use (default 4G)
 # texlive_mirror = ["https://mirror.example.org/ctan/systems/texlive/tlnet/"]
 
+# Front doors (reverse proxies) besides this machine whose X-Real-IP header names the client, for per-address limits:
+# with several relays, each door's private address (deploy/cluster.py sets this). Name only addresses nobody else can
+# send from.
+# trusted_proxies = ["10.77.0.1"]
+
 # --- turning features off ------------------------------------------------------------------
 # no_project_lists = false            # storing people's encrypted project lists
 # no_arxiv = false                    # importing arXiv sources through the server

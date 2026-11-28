@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shlex
+import time
 from pathlib import Path
 
 from .backups import backup_files, step_backup
@@ -18,7 +19,8 @@ from .bus import (
 )
 from .common import SECRETS, Problem, say
 from .database import (
-    ETCDCTL,
+    etcd_users,
+    etcdctl,
     grow_etcd,
     patroni_conf,
     primary_pg,
@@ -66,8 +68,7 @@ def plan_one(c: Cluster, remotes: dict[str, Remote], m: Machine) -> list[str]:
     if not m.facts.get("pubkey"):
         lines.append(f"join the WireGuard network as {m.wg}")
     kept = [wg_conf(c, m)] if m.pubkey else []
-    if c.firewall != "off":
-        kept.append(firewall(c, m))
+    kept.append(firewall(c, m))
     if m.has("etcd") and m.facts.get("etcd_data") != "yes":
         lines.append("start etcd")
     if m.has("postgresql"):
@@ -108,13 +109,14 @@ def apply(c: Cluster, remotes: dict[str, Remote]) -> None:
     started = [m for m in c.of("etcd") if m.facts.get("etcd_data") == "yes"]
     if not started:  # a new cluster: every member at once
         parallel(lambda r: step_etcd(c, r, "new"), R(c.of("etcd")))
-        parallel(wait_etcd, R(c.of("etcd")))
+        parallel(lambda r: wait_etcd(c, r), R(c.of("etcd")))
     else:
         parallel(lambda r: step_etcd(c, r, "existing"), R(started))
-        parallel(wait_etcd, R(started))
+        parallel(lambda r: wait_etcd(c, r), R(started))
         grow_etcd(c, remotes, started)
     say("== PostgreSQL (Patroni)")
     parallel(lambda r: step_patroni(c, r), R(c.of("postgresql")))
+    etcd_users(c, remotes[c.of("etcd")[0].name])  # (once Patroni has its user)
     primary = primary_pg(c, remotes[c.of("postgresql")[0].name])
     say(f"  primary: {primary.name}")
     step_database(c, remotes[primary.name])
@@ -163,7 +165,7 @@ def status(c: Cluster, remotes: dict[str, Remote]) -> int:
             return [f"machine DOWN: can't reach it ({m.facts['unreachable']})"]
         s = STATUS
         if m.has("etcd"):
-            s += f'echo "etcd $(u etcd) $({ETCDCTL} endpoint health 2>&1 | grep -o \'is healthy\\|is unhealthy\' || echo unreachable)"\n'
+            s += f'echo "etcd $(u etcd) $({etcdctl(c)} endpoint health 2>&1 | grep -o \'is healthy\\|is unhealthy\' || echo unreachable)"\n'
         if m.has("postgresql"):
             s += (f'echo "postgresql $(u texloom-patroni) $(curl -s --max-time 2 http://{m.wg}:8008/patroni | python3 -c '
                   '\'import json,sys; d=json.load(sys.stdin); print(d.get("role"), d.get("state"), "lag", d.get("replication_state") or "-")\' 2>/dev/null || echo unreachable)"\n')
@@ -240,12 +242,23 @@ v config rewrite
         parallel(lambda r: r.run(f"""out=$({SENTINEL_CLI} sentinel set texloom auth-pass {q(c.secrets['valkey-sentinel'])} 2>&1)
 [ "$out" = OK ] || {{ echo "sentinel set: $out" >&2; exit 1; }}
 """), R(c.of("sentinel")))
+    say("== etcd: root's new password, and a new user for Patroni beside its old one")
+    member = remotes[c.of("etcd")[0].name]
+    member.run(f"""
+was={q(old['etcd-root'])}; new={q(c.secrets['etcd-root'])}
+if ETCDCTL_USER=root:$was etcdctl --endpoints=http://127.0.0.1:2379 user get root >/dev/null 2>&1; then
+  printf '%s\\n' "$new" | ETCDCTL_USER=root:$was etcdctl --endpoints=http://127.0.0.1:2379 user passwd root --interactive=false >/dev/null
+fi
+""")
+    etcd_users(c, member)
     say("== PostgreSQL: its roles' passwords, then Patroni's settings")
     primary = primary_pg(c, remotes[c.of("postgresql")[0].name])
     roles = {"postgres": "pg-superuser", "replicator": "pg-replicator", "texloom": "pg-texloom",
              **({"metrics": "pg-metrics"} if c.of("monitoring") else {})}
     remotes[primary.name].run(set_passwords({role: c.secrets[name] for role, name in roles.items()}))
     parallel(lambda r: r.run(put_script([patroni_conf(c, r.m)]) + "systemctl reload texloom-patroni\n"), R(c.of("postgresql")))
+    time.sleep(10)  # (Patroni reads its settings again and logs in to etcd as its new user: then the old one goes)
+    etcd_users(c, member, retired=old["etcd-patroni"])
     say("== relays, one at a time (each well again before the next)")
     for r in R(c.of("relay")):
         r.run(put_script(relay_files(c, r.m)) + SETTINGS_GROUP + "systemctl restart texloom\n"

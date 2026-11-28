@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import shlex
 import time
 
 from .common import PATRONI_TIMING, PG_VERSION, Problem, say
@@ -35,9 +37,14 @@ name: {m.name}
 restapi:
   listen: {m.wg}:8008
   connect_address: {m.wg}:8008
+  authentication:  # (what changes things: a switchover, a restart, its settings; reading its state needs none)
+    username: patroni
+    password: "{s['patroni-api']}"
 
 etcd3:
   hosts: {etcd}
+  username: {etcd_patroni_user(s['etcd-patroni'])}
+  password: "{s['etcd-patroni']}"
 
 bootstrap:
   dcs:
@@ -104,7 +111,34 @@ WantedBy=multi-user.target
 """
 
 
-ETCDCTL = "etcdctl --endpoints=http://127.0.0.1:2379"
+def etcdctl(c: Cluster) -> str:
+    """etcd's command line on a member, as its root user (in the environment, not on the command line, where `ps` shows
+    it; harmless before etcd asks for users: etcd_users)."""
+    return f"ETCDCTL_USER=root:{shlex.quote(c.secrets['etcd-root'])} etcdctl --endpoints=http://127.0.0.1:2379"
+
+
+def etcd_patroni_user(password: str) -> str:
+    """The etcd user Patroni is, named after its password: a new password (rotate) is a new user, which Patroni moves
+    to before the old one goes, so it is never without one that works (an etcd user has one password at a time)."""
+    return "patroni-" + hashlib.sha256(password.encode()).hexdigest()[:8]
+
+
+def etcd_users(c: Cluster, r: Remote, retired: str | None = None) -> None:
+    """etcd asking for a user (it took anyone before): root, for this tool, and Patroni's, allowed only Patroni's
+    keys (/service/). Run on one member once Patroni has been given its user (it carries on meanwhile: Patroni takes
+    "authentication is not enabled" for an answer). `retired`: Patroni's previous password, whose user goes (rotate)."""
+    s, q = c.secrets, shlex.quote
+    user = etcd_patroni_user(s["etcd-patroni"])
+    r.run(f"""
+e() {{ {etcdctl(c)} "$@"; }}
+e user get root >/dev/null 2>&1 || printf '%s\n' {q(s['etcd-root'])} | e user add root --interactive=false >/dev/null
+e user grant-role root root >/dev/null
+e role get patroni >/dev/null 2>&1 || e role add patroni >/dev/null
+e role grant-permission patroni --prefix=true readwrite /service/ >/dev/null
+e user get {user} >/dev/null 2>&1 || printf '%s\n' {q(s['etcd-patroni'])} | e user add {user} --interactive=false >/dev/null
+e user grant-role {user} patroni >/dev/null
+e auth status | grep -q 'Authentication Status: true' || e auth enable >/dev/null
+""" + (f"e user delete {etcd_patroni_user(retired)} >/dev/null 2>&1 || true\n" if retired else ""))
 PSQL = "runuser -u postgres -- psql -h /var/run/postgresql -qtAX -v ON_ERROR_STOP=1"  # (run from /tmp: postgres can't read cwd)
 
 
@@ -125,9 +159,9 @@ systemctl restart etcd --no-block
 """)
 
 
-def etcd_members(r: Remote) -> list[dict]:
+def etcd_members(c: Cluster, r: Remote) -> list[dict]:
     """etcd's members as one of them sees them: id (hex, as etcdctl takes it), name, peer address."""
-    out = json.loads(r.run(f"{ETCDCTL} member list -w json"))
+    out = json.loads(r.run(f"{etcdctl(c)} member list -w json"))
     return [{"id": format(x["ID"], "x"), "name": x.get("name", ""), "peer": (x.get("peerURLs") or [""])[0]}
             for x in out.get("members", [])]
 
@@ -136,10 +170,10 @@ def grow_etcd(c: Cluster, remotes: dict[str, Remote], started: list[Machine]) ->
     """etcd's members made those of the settings: those gone taken out, new ones added one at a time."""
     live = remotes[started[0].name]
     wanted = {m.name: m for m in c.of("etcd")}
-    for x in etcd_members(live):
+    for x in etcd_members(c, live):
         if x["name"] not in wanted or f"http://{wanted[x['name']].wg}:2380" != x["peer"]:
             say(f"  etcd: taking out {x['name'] or x['peer']} (no longer in the settings)")
-            live.run(f"{ETCDCTL} member remove {x['id']}")
+            live.run(f"{etcdctl(c)} member remove {x['id']}")
     members = list(started)
     for m in c.of("etcd"):
         if m in started:
@@ -147,17 +181,17 @@ def grow_etcd(c: Cluster, remotes: dict[str, Remote], started: list[Machine]) ->
         say(f"  etcd: adding {m.name}")
         # (etcd refuses a change of members until it has settled after the last one: "unhealthy cluster")
         live.run(f"""for i in $(seq 30); do
-  if out=$({ETCDCTL} member add {m.name} --peer-urls=http://{m.wg}:2380 2>&1); then exit 0; fi
+  if out=$({etcdctl(c)} member add {m.name} --peer-urls=http://{m.wg}:2380 2>&1); then exit 0; fi
   case "$out" in *"unhealthy cluster"*) sleep 2;; *) echo "$out" >&2; exit 1;; esac
 done
 echo "$out" >&2; exit 1""")
         members.append(m)
         step_etcd(c, remotes[m.name], "existing", members)
-        wait_etcd(remotes[m.name])
+        wait_etcd(c, remotes[m.name])
 
 
-def wait_etcd(r: Remote) -> None:
-    r.run(wait_script(f"{ETCDCTL} endpoint health >/dev/null 2>&1", 90, "etcd didn't become healthy: journalctl -u etcd"))
+def wait_etcd(c: Cluster, r: Remote) -> None:
+    r.run(wait_script(f"{etcdctl(c)} endpoint health >/dev/null 2>&1", 90, "etcd didn't become healthy: journalctl -u etcd"))
 
 
 def step_patroni(c: Cluster, r: Remote) -> None:

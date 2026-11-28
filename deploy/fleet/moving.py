@@ -38,7 +38,7 @@ PY
 """
 
 # settings every relay of the cluster has its own way (or install.sh's), not to be carried over from a server moving in
-CLUSTER_OWN = {"database", "bus", "host", "port", "files", "admin_token", "admin_token_file", "data", "static", "tex_assets",
+CLUSTER_OWN = {"database", "bus", "host", "port", "trusted_proxies", "files", "admin_token", "admin_token_file", "data", "static", "tex_assets",
                "codes_file", "texlive"}
 
 

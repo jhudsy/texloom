@@ -22,7 +22,8 @@ def relay_settings(c: Cluster, m: Machine) -> File:
     """The relay's settings: texloom.example.toml's (as install.sh starts from), then the cluster's own, then [relay]
     and the machine's [machines.NAME.relay]."""
     s = c.secrets
-    ours = {"database": database_url(c), "host": m.wg, "port": 8787, "admin_token_file": "/etc/texloom/admin-token"}
+    ours = {"database": database_url(c), "host": m.wg, "port": 8787, "admin_token_file": "/etc/texloom/admin-token",
+            "trusted_proxies": sorted(d.wg for d in c.of("door"))}  # (the doors: their X-Real-IP names the client)
     lines = ["# Written by deploy/cluster.py from the cluster's settings ([relay] there): changes here are replaced."]
     if c.of("valkey"):
         bus = (f"redis+sentinel://relay:{s['valkey-relay']}@" + ",".join(f"{x.wg}:26379" for x in c.of("sentinel"))
