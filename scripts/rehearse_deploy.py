@@ -32,8 +32,11 @@ with the strict firewall. In order:
 - `rotate` changes every secret while apps keep editing: the old ones work nowhere afterwards, and the relays, the
   standby, the monitoring and the backups carry on with the new.
 
-Needs Docker (privileged containers: systemd, WireGuard), about 6 GB free, and the web app's dependencies
-(web/node_modules: install.sh builds it). Everything it makes is removed afterwards (--keep leaves it running).
+Needs Docker (privileged containers: systemd, WireGuard), about 10 GB free, the web app's dependencies
+(web/node_modules: install.sh builds it) and the TeX engine's files (tex-assets). Everything it makes is removed
+afterwards (--keep leaves it running), but the machines' image: it holds what the tools install, downloaded once and
+installed by them on every run (deploy/rehearsal/Dockerfile.machine; --fresh downloads it all again, as a new machine
+would).
 
     uv run --extra server python scripts/rehearse_deploy.py
 """
@@ -58,7 +61,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_restore import App, text  # noqa: E402
+from check_restore import App, add_line, text  # noqa: E402
 from checklib import ROOT, check, summary, until  # noqa: E402
 from rehearse_relays import S3, docker  # noqa: E402
 
@@ -89,6 +92,23 @@ def _lab_getaddrinfo(host, *a, **k):  # the name, from here, is the machines' po
 socket.getaddrinfo = _lab_getaddrinfo
 
 
+def installed() -> list[str]:
+    """Every package deploy/install.sh and deploy/cluster.py install (downloaded into the lab's image)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("cluster", ROOT / "deploy" / "cluster.py")
+    cluster = importlib.util.module_from_spec(spec)
+    sys.modules["cluster"] = cluster  # (its dataclasses look their module up)
+    spec.loader.exec_module(cluster)
+    out = {p for parts in cluster.PACKAGES.values() for p in parts} | set(cluster.EXPORTERS.values())
+    out |= {"prometheus-alertmanager", "restic", "rclone"}  # (with [monitoring] email, and [backup])
+    out |= {"nginx", "python3-venv", "rsync", "curl", "certbot", "python3-certbot-nginx"}  # (install.sh's)
+    return sorted(out)
+
+
+def busytex_version() -> str:
+    return json.loads((ROOT / "web" / "node_modules" / "texlyre-busytex" / "package.json").read_text())["version"]
+
+
 def say(what: str) -> None:
     print(f"  {what}", flush=True)
 
@@ -104,10 +124,11 @@ class Lab:
     def name(self, m: str) -> str:
         return f"texloom-deploy-{m}"
 
-    def start(self) -> None:
-        say("building the machines' image")
+    def start(self, fresh: bool = False) -> None:
+        say("building the machines' image (the first time: downloading what the tools install, once)")
         docker("build", "-q", "-t", IMAGE, "--label", LABEL, "-f", str(ROOT / "deploy" / "rehearsal" / "Dockerfile.machine"),
-               str(ROOT / "deploy" / "rehearsal"), timeout=900)
+               "--build-arg", f"PACKAGES={' '.join(installed())}", "--build-arg", f"BUSYTEX_VERSION={busytex_version()}",
+               "--build-context", f"tex={ROOT / 'tex-assets'}", str(ROOT / "deploy" / "rehearsal"), timeout=3600)
         self.stop()
         docker("network", "create", "--label", LABEL, "--subnet", f"{SUBNET}.0/24", NET)
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(self.key)], check=True)
@@ -131,6 +152,8 @@ class Lab:
                    IMAGE)
         for m in NUMBER:
             self.ready(m)
+            if fresh:  # (as a new machine: nothing downloaded beforehand)
+                docker("exec", self.name(m), "sh", "-c", "rm -rf /var/www/texloom/tex-assets /var/cache/apt/archives/*.deb")
             # (Pebble's own address is certified by its test CA, which the machines' certbot is told to trust)
             docker("cp", str(self.tmp / "minica.pem"), f"{self.name(m)}:/usr/local/share/ca-certificates/pebble-minica.crt")
             docker("exec", self.name(m), "update-ca-certificates")
@@ -435,13 +458,8 @@ async def rehearse(lab: Lab, outside: bool) -> None:
           and "start " not in out and "move its server in" not in out and "certificate" not in out, out[-1500:])
 
     print("machine a lost:")
-    docker("kill", lab.name("a"))
-    t0 = time.monotonic()
     survivors = [d for d in doors if d != "a"]
-    while not (ok := await apps_agree(lab, keys, survivors, f"after a {time.monotonic() - t0:.0f}")) and time.monotonic() - t0 < 150:
-        await asyncio.sleep(5)
-    check(f"apps through the other doors carry on ({time.monotonic() - t0:.0f} s until new apps join and agree: a was "
-          "PostgreSQL's primary, replaced after Patroni's wait)", ok)
+    await lose_a(lab, keys, survivors)
     code, out, _ = lab.tool("status")
     check("`status` says what is missing", code != 0 and "can't reach it" in out, out[-1500:])
     for _ in range(30):  # (Prometheus notices at its next scrape and rule evaluation: within 30 s or so)
@@ -478,6 +496,63 @@ async def rehearse(lab: Lab, outside: bool) -> None:
     code, out, _ = lab.tool("status")
     check("and the cluster, without it, is well", code == 0, out[-1500:])
     await rotating(lab, keys, doors)
+
+
+def machine_status(out: str, m: str) -> str:
+    """Machine m's lines in `status`'s output."""
+    lines, mine = [], False
+    for line in out.splitlines():
+        if not line.startswith(" "):
+            mine = line.startswith(f"{m} (")
+        elif mine:
+            lines.append(line)
+    return "\n".join(lines)
+
+
+async def lose_a(lab: Lab, keys: Keys, survivors: list[str]) -> None:
+    """Machine a killed while two apps edit through other doors; timed from the kill: how soon a change reaches the other
+    app live, how soon it is stored again, and how soon a new app can join."""
+    # the worst case, the same every run: a holds both primaries (moved there as an operator would)
+    for _ in range(40):
+        _, before, _ = lab.tool("status")
+        of_a = machine_status(before, "a")
+        if "postgresql up primary" in of_a and "role:master" in of_a:
+            break
+        if "postgresql up primary" not in of_a:
+            lab.on("a", "patronictl -c /etc/patroni/config.yml switchover --candidate a --force >/dev/null 2>&1 || true")
+        if "role:master" not in of_a:
+            lab.on("a", "valkey-cli -h 127.0.0.1 -p 26379 sentinel failover texloom >/dev/null 2>&1 || true")
+        time.sleep(5)
+    held = [what for what, mark in (("PostgreSQL's primary", "postgresql up primary"), ("Valkey's primary", "role:master"))
+            if mark in of_a]
+    writer, reader = (App(lab.tmp / f"lose-{d}", keys, lab.url(d)) for d in survivors[:2])
+    await writer.start()
+    await reader.start()
+    docker("kill", lab.name("a"))
+    t0 = time.monotonic()
+    live = stored = joined = None
+    n = 0
+    try:
+        while time.monotonic() - t0 < 180 and (live is None or stored is None):
+            add_line(writer.r, f"probe {n}")
+            n += 1
+            await asyncio.sleep(1)
+            now = time.monotonic() - t0
+            if live is None and any(line.startswith("probe ") for line in text(reader.r).splitlines()):
+                live = now
+            if stored is None and not writer.r.outbox:
+                stored = now
+        while joined is None and time.monotonic() - t0 < 240:
+            if await apps_agree(lab, keys, survivors[:2], f"after a {time.monotonic() - t0:.0f}"):
+                joined = time.monotonic() - t0
+    finally:
+        await writer.stop()
+        await reader.stop()
+    say(f"a held {' and '.join(held) or 'neither primary'}; from its loss: a change reached another app live after "
+        f"{live or 0:.0f} s, was stored again after {stored or 0:.0f} s; a new app joined after {joined or 0:.0f} s")
+    check(f"apps through the other doors carry on: live after {live or 0:.0f} s, stored after {stored or 0:.0f} s, a newcomer "
+          f"after {joined or 0:.0f} s" + (f" ({' and '.join(held)} lost with a)" if held else ""),
+          live is not None and stored is not None and joined is not None)
 
 
 async def rotating(lab: Lab, keys: Keys, doors: list[str]) -> None:
@@ -538,6 +613,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--outside", action="store_true", help="old moves in from outside the cluster (and stays outside)")
     ap.add_argument("--keep", action="store_true", help="leave the machines running afterwards (to look at them)")
+    ap.add_argument("--fresh", action="store_true", help="download everything as a new machine would (not from the lab's "
+                    "image, which holds what the tools install, downloaded but not installed)")
     ap.add_argument("--clean", action="store_true", help="remove what --keep left, then exit")
     a = ap.parse_args()
     kept = Path(tempfile.gettempdir()) / "texloom-deploy-kept"
@@ -551,7 +628,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="texloom-deploy-") as t:
         lab = Lab(Path(t))
         try:
-            lab.start()
+            lab.start(a.fresh)
             asyncio.run(rehearse(lab, a.outside))
         finally:
             if a.keep:

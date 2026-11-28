@@ -51,6 +51,11 @@ ROOT = HERE.parent
 PARTS = ("relay", "door", "postgresql", "etcd", "valkey", "sentinel", "monitoring")
 WG = "texloom"  # the WireGuard interface's name
 PG_VERSION = "17"  # Debian 13's
+# How soon Patroni replaces a lost primary: its leader key lasts `ttl` seconds, renewed every `loop_wait`; a standby
+# takes over once it has expired (15-25 s after the primary's machine is lost; Patroni's defaults, 30/10/10, took
+# 20-40 s, and apps waited about a minute in the rehearsal). Patroni asks that loop_wait + 2 * retry_timeout <= ttl.
+# Shorter would fail over at a network hiccup between the primary and etcd.
+PATRONI_TIMING = {"ttl": 20, "loop_wait": 5, "retry_timeout": 5}
 PACKAGES = {  # what each part needs, on Debian 13 (the relay's own are install.sh's)
     "base": ["wireguard-tools", "nftables", "curl", "python3", "rsync", "iputils-ping"],
     "etcd": ["etcd-server", "etcd-client"],
@@ -476,9 +481,9 @@ etcd3:
 
 bootstrap:
   dcs:
-    ttl: 30
-    loop_wait: 10
-    retry_timeout: 10
+    ttl: {PATRONI_TIMING["ttl"]}
+    loop_wait: {PATRONI_TIMING["loop_wait"]}
+    retry_timeout: {PATRONI_TIMING["retry_timeout"]}
     maximum_lag_on_failover: 1048576
     postgresql:
       use_pg_rewind: true
@@ -809,7 +814,12 @@ def primary_pg(c: Cluster, r: Remote, wait: float = 180) -> Machine:
 
 
 def step_database(c: Cluster, r: Remote) -> None:
-    """The relays' role and database, on the primary (idempotent)."""
+    """The relays' role and database, on the primary (idempotent); and Patroni's timing, which a running cluster keeps in
+    etcd (its settings file's bootstrap section is read only when the cluster is made)."""
+    r.run("patronictl -c /etc/patroni/config.yml edit-config --force --quiet "
+          + " ".join(f"-s {k}={v}" for k, v in PATRONI_TIMING.items()) + " >/dev/null 2>&1 || "
+          "patronictl -c /etc/patroni/config.yml edit-config --force "
+          + " ".join(f"-s {k}={v}" for k, v in PATRONI_TIMING.items()) + " >/dev/null\n")
     pw = c.secrets["pg-texloom"].replace("'", "''")
     r.run(f"""
 cd /tmp

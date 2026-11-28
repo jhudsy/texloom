@@ -37,7 +37,9 @@ in the database, so every relay has the same.
 
 Three machines running everything (a smaller third can run just a relay, a door, etcd and a Sentinel) keep working
 when any one of them is lost: the apps on it reconnect to another door within seconds, a lost PostgreSQL primary is
-replaced in about half a minute (Patroni's own wait), a lost Valkey primary in a few seconds.
+replaced in 15–25 s (Patroni's wait, shortened from its default), a lost Valkey primary in a few seconds. In the
+deploy rehearsal, losing the machine holding both primaries left changes waiting 36 s before they were stored again
+and reached the others.
 
 ## What you need
 
@@ -303,7 +305,7 @@ later), seconds from the break until every app has every change:
 | a relay frozen | 24 (its apps notice by their keep-alive in 10 s; nginx then sent one back to the frozen relay first, 10 s more: measured before the doors' health watcher, which now keeps it from doing so) | 5.3 |
 | a relay cut off | 23 | 5.5 |
 | the Valkey primary killed | 5.9 | 6.5 (29 with 0.4.40 apps, which answer a peer's request for what it lacks at most once every 30 s) |
-| the PostgreSQL primary killed | 33 (mostly Patroni's 30 s leader key, which can be tuned) | 5.5 |
+| the PostgreSQL primary killed | 33 (mostly Patroni's 30 s leader key: now 20 s) | 5.5 |
 | a whole machine, holding both primaries, killed / cut off | 40 / 35 | 12 / 7.7 |
 
 Once mended, every change made reached every app within 0.2 s, and a newcomer catching up from the database alone
