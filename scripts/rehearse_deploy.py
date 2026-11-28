@@ -94,11 +94,8 @@ socket.getaddrinfo = _lab_getaddrinfo
 
 def installed() -> list[str]:
     """Every package deploy/install.sh and deploy/cluster.py install (downloaded into the lab's image)."""
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("cluster", ROOT / "deploy" / "cluster.py")
-    cluster = importlib.util.module_from_spec(spec)
-    sys.modules["cluster"] = cluster  # (its dataclasses look their module up)
-    spec.loader.exec_module(cluster)
+    sys.path.insert(0, str(ROOT / "deploy"))
+    from fleet import common as cluster
     out = {p for parts in cluster.PACKAGES.values() for p in parts} | set(cluster.EXPORTERS.values())
     out |= {"prometheus-alertmanager", "restic", "rclone"}  # (with [monitoring] email, and [backup])
     out |= {"nginx", "python3-venv", "rsync", "curl", "certbot", "python3-certbot-nginx"}  # (install.sh's)

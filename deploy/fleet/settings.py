@@ -1,0 +1,192 @@
+"""The cluster's settings file (cluster.toml): read, checked, and the secrets beside it."""
+
+from __future__ import annotations
+
+import ipaddress
+import secrets
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .common import PARTS, SECRETS, Problem
+
+
+@dataclass
+class Machine:
+    name: str
+    address: str  # where the other machines reach it (WireGuard), and SSH too unless `ssh` says otherwise
+    ssh: str  # where SSH reaches it: host or host:port (default: address)
+    runs: tuple[str, ...]
+    relay: dict = field(default_factory=dict)  # its relay's settings, over [relay]
+    wg: str = ""  # its WireGuard address (kept from the machine, or given out by the tool)
+    pubkey: str = ""
+    facts: dict = field(default_factory=dict)
+
+    def has(self, part: str) -> bool:
+        return part in self.runs
+
+
+@dataclass
+class Cluster:
+    path: Path
+    name: str  # the public name (nginx's site; the certificate)
+    machines: list[Machine]
+    ssh_user: str
+    ssh_opts: list[str]
+    subnet: ipaddress.IPv4Network
+    wg_port: int
+    firewall: str
+    certbot: bool  # each door gets its own Let's Encrypt certificate
+    acme: dict  # [tls]: email, server (the ACME directory: Let's Encrypt's unless this says otherwise)
+    monitoring: dict  # [monitoring]: grafana, retention, and email for alerts
+    backup: dict  # [backup]: restic's repository and keys, and (bucket_copy) where the stored files are copied
+    bucket: dict
+    relay_settings: dict
+    move_in: str = ""  # a machine (of these) install.sh set up, whose server, data and codes move into the cluster
+    outside: Machine | None = None  # or a server install.sh set up outside the cluster, moving in from there
+    secrets: dict[str, str] = field(default_factory=dict)
+
+    def of(self, part: str) -> list[Machine]:
+        return [m for m in self.machines if m.has(part)]
+
+    @property
+    def secrets_dir(self) -> Path:
+        return self.path.parent / "secrets"
+
+
+def load(path: Path) -> Cluster:
+    try:
+        raw = tomllib.loads(path.read_text())
+    except (OSError, tomllib.TOMLDecodeError) as e:
+        raise Problem(f"{path}: {e}") from None
+    known = {"name", "ssh", "network", "machines", "bucket", "relay", "tls", "move_in", "monitoring", "backup"}
+    if extra := set(raw) - known:
+        raise Problem(f"{path}: unknown setting(s) {sorted(extra)}")
+    name = raw.get("name") or ""
+    if not name:
+        raise Problem(f"{path}: `name` (the public name people reach, e.g. app.example.org) is needed")
+    ssh = raw.get("ssh", {})
+    opts = list(ssh.get("options", []))
+    if key := ssh.get("key"):
+        opts += ["-i", str(Path(key).expanduser())]
+    net = raw.get("network", {})
+    tls = raw.get("tls", {})
+    if extra := set(tls) - {"certbot", "email", "server"}:
+        raise Problem(f"[tls]: unknown setting(s) {sorted(extra)}")
+    move = raw.get("move_in", "")
+    outside = None
+    if isinstance(move, dict):  # [move_in] ssh = "host[:port]": a server outside the cluster
+        if set(move) != {"ssh"} or not move["ssh"]:
+            raise Problem("[move_in]: `ssh` (where SSH reaches the server moving in from outside, host or host:port) and "
+                          "nothing else; or move_in = \"name\" for one of [machines]")
+        outside = Machine("the server moving in", move["ssh"].rsplit(":", 1)[0], move["ssh"], ())
+        move = ""
+    machines = []
+    for mname, m in (raw.get("machines") or {}).items():
+        runs = tuple(m.get("runs", []))
+        if bad := [p for p in runs if p not in PARTS]:
+            raise Problem(f"machine {mname}: unknown part(s) {bad}: each is one of {', '.join(PARTS)}")
+        if not m.get("address"):
+            raise Problem(f"machine {mname}: `address` (where the other machines, and SSH, reach it) is needed")
+        if extra := set(m) - {"address", "ssh", "runs", "wg", "relay"}:
+            raise Problem(f"machine {mname}: unknown setting(s) {sorted(extra)}")
+        machines.append(Machine(mname, m["address"], m.get("ssh", m["address"]), runs, m.get("relay", {}), m.get("wg", "")))
+    c = Cluster(path=path, name=name, machines=machines, ssh_user=ssh.get("user", "root"), ssh_opts=opts,
+                subnet=ipaddress.ip_network(net.get("subnet", "10.77.0.0/24")), wg_port=int(net.get("port", 51820)),
+                firewall=net.get("firewall", "ports"), certbot=bool(tls.get("certbot", True)),
+                acme={k: tls[k] for k in ("email", "server") if tls.get(k)}, monitoring=raw.get("monitoring", {}), backup=raw.get("backup", {}),
+                bucket=raw.get("bucket", {}),
+                relay_settings=raw.get("relay", {}), move_in=move, outside=outside)
+    check(c)
+    return c
+
+
+def check(c: Cluster) -> None:
+    """The settings make a cluster that can work, or a Problem saying why not."""
+    if not c.machines:
+        raise Problem("no machines")
+    if c.firewall not in ("ports", "strict", "off"):
+        raise Problem("network.firewall is ports, strict or off")
+    if not c.of("relay"):
+        raise Problem("no machine runs a relay")
+    if not c.of("door"):
+        raise Problem("no machine runs the front door (`door`)")
+    for m in c.of("door"):
+        if not m.has("relay"):
+            raise Problem(f"machine {m.name}: a door runs on a relay's machine (install.sh sets up both)")
+    if not c.of("postgresql"):
+        raise Problem("no machine runs PostgreSQL")
+    if not c.of("etcd"):
+        raise Problem("PostgreSQL is kept available by Patroni, which needs etcd on some machines (three, ideally)")
+    if len(c.of("etcd")) % 2 == 0:
+        raise Problem(f"{len(c.of('etcd'))} etcd members: an odd number (1, 3, 5) keeps a majority as well with one less")
+    if len(c.of("relay")) > 1 and not (c.of("valkey") and c.of("sentinel")):
+        raise Problem("several relays pass messages through Valkey: some machines must run `valkey` and `sentinel`")
+    if c.of("valkey") and not c.of("sentinel"):
+        raise Problem("Valkey is found through its Sentinels: some machines must run `sentinel` (three, ideally)")
+    if len(c.of("relay")) > 1 and not c.bucket.get("url", "").startswith("s3://"):
+        raise Problem("several relays share stored files through a bucket: [bucket] url = \"s3://…\" (and its endpoint, key)")
+    if len(c.of("monitoring")) > 1:
+        raise Problem("one machine runs `monitoring` (Prometheus, Grafana): it watches every machine")
+    if extra := set(c.monitoring) - {"grafana", "retention", "email_to", "email_from", "smtp", "smtp_user", "smtp_password_file"}:
+        raise Problem(f"[monitoring]: unknown setting(s) {sorted(extra)}")
+    if c.monitoring and not c.of("monitoring"):
+        raise Problem("[monitoring] is set, but no machine runs `monitoring`")
+    b = c.backup
+    if extra := set(b) - {"repository", "password_file", "keys_file", "healthcheck_url", "keep_hourly", "keep_daily",
+                          "bucket_copy"}:
+        raise Problem(f"[backup]: unknown setting(s) {sorted(extra)}")
+    if b and not b.get("repository"):
+        raise Problem("[backup] repository = \"…\" (restic's: where backups go, e.g. b2:bucket:texloom) is needed")
+    if b.get("bucket_copy") and not str(b["bucket_copy"].get("url", "")).startswith("s3://"):
+        raise Problem("[backup.bucket_copy] url = \"s3://…\" (a bucket at another provider), with its endpoint and keys")
+    if b.get("bucket_copy") and not c.bucket.get("url", "").startswith("s3://"):
+        raise Problem("[backup.bucket_copy]: the stored files are in a folder, not a bucket: they are backed up with restic")
+    if c.monitoring.get("email_to") and not c.monitoring.get("smtp"):
+        raise Problem("[monitoring] email_to needs smtp = \"host:port\" (the mail server alerts are sent through)")
+    names = [m.name for m in c.machines]
+    if len(set(names)) != len(names):
+        raise Problem("two machines have one name")
+    if c.move_in and c.move_in not in [m.name for m in c.of("relay")]:
+        raise Problem(f"move_in = {c.move_in!r}: name the machine (one of [machines]) that runs the server moving in, "
+                      "with `relay` (and usually `door`) among what it runs")
+    if c.outside and c.outside.ssh in [m.ssh for m in c.machines] + [m.address for m in c.machines]:
+        raise Problem(f"[move_in] ssh = {c.outside.ssh!r} is one of [machines]: for a server becoming one of the cluster's "
+                      "machines, move_in = \"its name\"")
+
+
+def warnings(c: Cluster) -> list[str]:
+    out = []
+    if len(c.of("etcd")) < 3:
+        out.append(f"{len(c.of('etcd'))} etcd member(s): with fewer than three, losing one stops the database failing over")
+    if c.of("sentinel") and len(c.of("sentinel")) < 3:
+        out.append(f"{len(c.of('sentinel'))} Sentinel(s): with fewer than three, losing one stops Valkey failing over")
+    if len(c.of("postgresql")) < 2:
+        out.append("one PostgreSQL: nothing to fail over to")
+    if c.certbot and len(c.of("door")) > 5:
+        out.append(f"{len(c.of('door'))} doors, each with its own certificate: Let's Encrypt issues five a week for one name, "
+                   "so a new door may wait for its own")
+    return out
+
+
+def load_secrets(c: Cluster, make: bool) -> None:
+    """The cluster's secrets, from secrets/ beside the settings (made there the first time, if `make`)."""
+    d = c.secrets_dir
+    for name in SECRETS:
+        f = d / name
+        if f.exists():
+            c.secrets[name] = f.read_text().strip()
+        elif make:
+            d.mkdir(mode=0o700, exist_ok=True)
+            value = secrets.token_urlsafe(24)
+            f.write_text(value + "\n")
+            f.chmod(0o600)
+            c.secrets[name] = value
+        else:
+            c.secrets[name] = "(made at apply)"
+    if sf := c.bucket.get("secret_file"):
+        p = (c.path.parent / sf).expanduser()
+        try:
+            c.secrets["s3"] = p.read_text().strip()
+        except OSError as e:
+            raise Problem(f"[bucket] secret_file {p}: {e.strerror}") from None

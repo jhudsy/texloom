@@ -810,6 +810,11 @@ class Relay:
                 if self.bus.connected and not self._db_trouble and time.monotonic() - last < HEAD_CHECK:
                     continue
                 last = time.monotonic()
+            if self.policy.store is None:  # (the bus is joined before the database is open: nothing to read yet)
+                if once:
+                    return
+                last = 0.0
+                continue
             projects = [p for p in self.tracks if p in self.rooms]
             try:
                 await self._failover(await self.store.db.timeline())

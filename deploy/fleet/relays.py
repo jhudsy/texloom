@@ -1,0 +1,80 @@
+"""The relays: their settings, install.sh on each, and the owner's first creation code."""
+
+from __future__ import annotations
+
+import json
+import os
+import shlex
+import subprocess
+import tomllib
+
+from .common import HERE, ROOT, Problem, say
+from .machines import File, Remote, put_script
+from .settings import Cluster, Machine
+
+
+def example_settings() -> dict:
+    """texloom.example.toml's settings (those it sets, not those it only mentions): every relay's starting point."""
+    return {k: v for k, v in tomllib.loads((ROOT / "texloom.example.toml").read_text()).items() if not isinstance(v, dict)}
+
+
+def relay_settings(c: Cluster, m: Machine) -> File:
+    """The relay's settings: texloom.example.toml's (as install.sh starts from), then the cluster's own, then [relay]
+    and the machine's [machines.NAME.relay]."""
+    s = c.secrets
+    ours = {"database": database_url(c), "host": m.wg, "port": 8787, "admin_token_file": "/etc/texloom/admin-token"}
+    lines = ["# Written by deploy/cluster.py from the cluster's settings ([relay] there): changes here are replaced."]
+    if c.of("valkey"):
+        bus = (f"redis+sentinel://relay:{s['valkey-relay']}@" + ",".join(f"{x.wg}:26379" for x in c.of("sentinel"))
+               + "/texloom")
+        ours["bus"] = bus
+    example = example_settings()
+    for k, v in {**c.relay_settings, **m.relay}.items():
+        if k in (*ours, "bus", "files", "admin_token") or isinstance(v, dict):
+            raise Problem(f"[relay] {k}: the tool sets this itself (or, for the bucket, [bucket])")
+    for k, v in {**example, **ours, **c.relay_settings, **m.relay}.items():
+        lines.append(f"{k} = {json.dumps(v)}")
+    b = c.bucket
+    if b.get("url"):
+        lines.append(f"files = {json.dumps(b['url'])}")
+        lines += ["", "[s3]"] + [f"{k} = {json.dumps(b[k])}" for k in ("endpoint", "region", "key_id") if b.get(k)]
+        if s.get("s3"):
+            lines.append(f"secret = {json.dumps(s['s3'])}")
+    return File("/etc/texloom/texloom.toml", "\n".join(lines) + "\n", "640", "root:root")
+
+
+def database_url(c: Cluster) -> str:
+    return (f"postgresql://texloom:{c.secrets['pg-texloom']}@" + ",".join(f"{p.wg}:5432" for p in c.of("postgresql"))
+            + "/texloom?target_session_attrs=primary")
+
+SERVER = "/var/www/texloom/.venv/bin/texloom-server"
+
+
+def step_relay(c: Cluster, r: Remote, first: bool) -> None:
+    """The relay (and, on a door, nginx): install.sh itself, given this machine's settings first."""
+    files = [relay_settings(c, r.m), File("/etc/texloom/admin-token", c.secrets["admin-token"] + "\n", "640")]
+    r.run(put_script(files)
+          + "getent group texloom >/dev/null && chgrp texloom /etc/texloom/texloom.toml /etc/texloom/admin-token || true\n")
+    env = {**os.environ, "SSH_OPTS": " ".join(shlex.quote(o) for o in r.opts), "SKIP_CERT": "1",
+           "SKIP_BUILD": "" if first else "1"}
+    say(f"  {r.m.name}: install.sh")
+    p = subprocess.run([str(HERE / "install.sh"), r.target, c.name], env=env, capture_output=True, text=True, timeout=3600)
+    if p.returncode != 0:
+        raise Problem(f"{r.m.name}: install.sh failed:\n{(p.stdout + p.stderr).strip()[-2500:]}")
+    r.run(f"""chgrp texloom /etc/texloom/texloom.toml /etc/texloom/admin-token
+for i in $(seq 60); do curl -sf --max-time 2 http://{r.m.wg}:8787/api/health >/dev/null && exit 0; sleep 1; done
+echo "the relay isn't well: journalctl -u texloom" >&2; exit 1
+""")
+
+
+def owner_code(c: Cluster, r: Remote) -> None:
+    """The owner's creation code, once (codes are in the database: the same for every relay)."""
+    server = f"runuser -u texloom -- {SERVER} --config /etc/texloom/texloom.toml"
+    out = r.run(f"""
+if ! {server} --list-codes | grep -qE '^[0-9A-Z]{{4}}-[0-9A-Z]{{4}}-'; then
+  echo "owner=$({server} --add-code owner --allowance unlimited)"
+fi
+""")
+    for line in out.splitlines():
+        if line.startswith("owner="):
+            say(f"  the owner's creation code (unlimited): {line[6:]} (keep it: it lets you store projects)")
