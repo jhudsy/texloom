@@ -9,8 +9,10 @@ chosen by the `bus` setting's address:
                                                    (for checks: several relays in one process)
     redis://[user:password@]host[:port][?prefix=texloom:]
     rediss://…                                     the same over TLS
-    redis+sentinel://[user:password@]s1:26379,s2:26379/<primary name>[?prefix=…]
-                                                   ask the Sentinels which server is the primary
+    redis+sentinel://[user:password@]s1:26379,s2:26379/<primary name>[?prefix=…][&primaries=h1:6379,h2:6379]
+                                                   ask the Sentinels which server is the primary (logging in to
+                                                   them, as to it, with the user and password given); with
+                                                   `primaries`, one they name that isn't listed is refused
 
 The relay speaks the Redis protocol itself (RespBus, below), as files.py speaks S3: a small part of
 it, so that a broken connection is always seen and never quietly mended (the contract's point 3).
@@ -53,6 +55,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 log = logging.getLogger("texloom.bus")
 
+RENEW_BATCH = 500  # keys written in one transaction by hset_many (the bus does nothing else meanwhile)
 MAX_MESSAGE = 8 * 1024 * 1024  # bytes a message may hold (peer-to-peer pieces are up to 4 MiB, before base64)
 TIMEOUT = 5.0  # seconds a request may take before the connection is taken as broken
 PING_EVERY = 5.0  # seconds between pings on the subscriptions' connection, to notice a silent network
@@ -87,7 +90,8 @@ class Bus:
         """Connect, and check the bus can be used (BusError, saying why, if not)."""
         self.on_message, self.on_break = on_message, on_break
 
-    async def publish(self, channel: str, data: bytes) -> None:
+    async def publish(self, channel: str, *parts: bytes) -> None:
+        """Send a message (its `parts` one after another, so that a large one isn't copied to join them)."""
         raise NotImplementedError
 
     async def subscribe(self, channel: str) -> None:
@@ -110,6 +114,12 @@ class Bus:
 
     async def hset(self, key: str, field: str, value: bytes, ttl: float | None = None) -> None:
         raise NotImplementedError
+
+    async def hset_many(self, entries: dict[str, dict[str, bytes]], ttl: float) -> None:
+        """hset for every field of every key (`entries`: key → field → value), each key given `ttl`."""
+        for key, fields in entries.items():
+            for field, value in fields.items():
+                await self.hset(key, field, value, ttl)
 
     async def hget(self, key: str, field: str) -> bytes | None:
         raise NotImplementedError
@@ -183,8 +193,9 @@ class MemoryBus(Bus):
         if self.broken:
             raise BusError("the bus is away (a check broke it)")
 
-    async def publish(self, channel: str, data: bytes) -> None:
+    async def publish(self, channel: str, *parts: bytes) -> None:
         self._ok()
+        data = b"".join(parts)
         if len(data) > MAX_MESSAGE:
             raise BusError(f"a message may be {MAX_MESSAGE} bytes at most")
         loop = asyncio.get_running_loop()
@@ -280,12 +291,14 @@ class RespError(Exception):
     """An error reply (-ERR …) to one request: the connection itself is fine."""
 
 
-def _encode(args: tuple) -> bytes:
+def _encode(args: tuple) -> list[bytes]:
+    """A request, as pieces to write one after another (a large argument isn't copied). An argument that is a list
+    is one argument: its pieces, one after another."""
     out = [b"*%d\r\n" % len(args)]
     for a in args:
-        b = a if isinstance(a, (bytes, bytearray, memoryview)) else str(a).encode()
-        out += [b"$%d\r\n" % len(b), bytes(b), b"\r\n"]
-    return b"".join(out)
+        pieces = a if isinstance(a, list) else [a if isinstance(a, (bytes, bytearray, memoryview)) else str(a).encode()]
+        out += [b"$%d\r\n" % sum(map(len, pieces)), *pieces, b"\r\n"]
+    return out
 
 
 async def _read(r: asyncio.StreamReader):
@@ -299,7 +312,11 @@ async def _read(r: asyncio.StreamReader):
         return int(rest)
     if t == b"$":
         n = int(rest)
-        return None if n < 0 else (await r.readexactly(n + 2))[:-2]
+        if n < 0:
+            return None
+        data = await r.readexactly(n)
+        await r.readexactly(2)  # (\r\n: read on its own, rather than sliced off a copy of what may be megabytes)
+        return data
     if t == b"*":
         n = int(rest)
         return None if n < 0 else [await _read(r) for _ in range(n)]
@@ -323,7 +340,7 @@ class _Conn:
         c = cls(r, w)
         hello: tuple = ("HELLO", 2) + (("AUTH", user or "default", password) if password else ())
         try:
-            w.write(_encode(hello))
+            w.writelines(_encode(hello))
             reply = await asyncio.wait_for(_read(r), TIMEOUT)
         except (OSError, TimeoutError, asyncio.IncompleteReadError, ConnectionError) as e:
             w.close()
@@ -338,7 +355,7 @@ class _Conn:
         loop = asyncio.get_running_loop()
         futures = [loop.create_future() for _ in commands]
         self.waiting.extend(futures)
-        self.w.write(b"".join(_encode(c) for c in commands))
+        self.w.writelines([piece for c in commands for piece in _encode(c)])
         return futures
 
     def close(self) -> None:
@@ -363,7 +380,11 @@ class RespBus(Bus):
         self.primary = u.path.strip("/") if self.sentinel else ""
         if self.sentinel and not self.primary:
             raise ValueError("a redis+sentinel:// address names the primary after the hosts: redis+sentinel://s1,s2,s3/<name>")
-        self.prefix = parse_qs(u.query).get("prefix", ["texloom:"])[0]
+        query = parse_qs(u.query)
+        self.prefix = query.get("prefix", ["texloom:"])[0]
+        # the only servers a Sentinel may name as the primary (none listed: any), so that one that was changed can't
+        # send the relays, and their password, elsewhere
+        self.primaries = {x for x in ",".join(query.get("primaries", [])).split(",") if x}
         self.name = f"{u.scheme}://{','.join(f'{h}:{p}' for h, p in self.hosts)}{'/' + self.primary if self.primary else ''}"
         self._cmd: _Conn | None = None
         self._cmd_reader: asyncio.Task | None = None
@@ -389,18 +410,23 @@ class RespBus(Bus):
 
         async def ask(host: str, port: int) -> tuple[str, int]:
             try:
-                c, _ = await _Conn.open(host, port, None, None, None)
+                c, _ = await _Conn.open(host, port, None, self.user, self.password)
             except BusError as e:
                 raise BusError(str(e)) from None
             try:
-                c.w.write(_encode(("SENTINEL", "get-master-addr-by-name", self.primary)))
+                c.w.writelines(_encode(("SENTINEL", "get-master-addr-by-name", self.primary)))
                 reply = await asyncio.wait_for(_read(c.r), TIMEOUT)
             except (OSError, TimeoutError, asyncio.IncompleteReadError, ConnectionError) as e:
                 raise BusError(f"{host}:{port}: {e}") from None
             finally:
                 c.close()
             if isinstance(reply, list) and len(reply) == 2:
-                return reply[0].decode(), int(reply[1])
+                named = reply[0].decode(), int(reply[1])
+                if self.primaries and f"{named[0]}:{named[1]}" not in self.primaries:
+                    raise BusError(f"{host}:{port} names {named[0]}:{named[1]} as the primary, which isn't among `primaries`")
+                return named
+            if isinstance(reply, RespError):
+                raise BusError(f"{host}:{port}: {reply}")
             raise BusError(f"{host}:{port} doesn't know {self.primary!r}")
         # every Sentinel asked at once, the first answer taken: one on a machine that is gone (its packets going
         # nowhere) would otherwise hold up every reconnection by its timeout
@@ -506,10 +532,10 @@ class RespBus(Bus):
     def _ms(ttl: float) -> int:
         return max(1, int(ttl * 1000))
 
-    async def publish(self, channel: str, data: bytes) -> None:
-        if len(data) > MAX_MESSAGE:
+    async def publish(self, channel: str, *parts: bytes) -> None:
+        if sum(map(len, parts)) > MAX_MESSAGE:
             raise BusError(f"a message may be {MAX_MESSAGE} bytes at most")
-        await self._call(("PUBLISH", self._k(channel), data))
+        await self._call(("PUBLISH", self._k(channel), list(parts)))
 
     async def incr(self, key: str, by: int = 1, ttl: float | None = None) -> int:
         if ttl is None:
@@ -533,6 +559,15 @@ class RespBus(Bus):
         else:
             await self._transaction(("HSET", self._k(key), field, value), ("PEXPIRE", self._k(key), self._ms(ttl)))
 
+    async def hset_many(self, entries: dict[str, dict[str, bytes]], ttl: float) -> None:
+        """In one request and transaction for each RENEW_BATCH keys, rather than one each awaited in turn (a relay
+        renewing 2,000 connections spent about a second)."""
+        keys = [k for k, fields in entries.items() if fields]
+        for i in range(0, len(keys), RENEW_BATCH):
+            await self._transaction(*[cmd for k in keys[i:i + RENEW_BATCH] for cmd in (
+                ("HSET", self._k(k), *[x for f, v in entries[k].items() for x in (f, v)]),
+                ("PEXPIRE", self._k(k), self._ms(ttl)))])
+
     async def hget(self, key: str, field: str) -> bytes | None:
         return await self._call(("HGET", self._k(key), field))
 
@@ -555,7 +590,7 @@ class RespBus(Bus):
             raise BusError("the bus is away (subscribed when it is back)")
         f = asyncio.get_running_loop().create_future()
         self._confirm[channel].append(f)
-        c.w.write(_encode(("SUBSCRIBE", self._k(channel))))
+        c.w.writelines(_encode(("SUBSCRIBE", self._k(channel))))
         try:
             await asyncio.wait_for(f, TIMEOUT)
         except TimeoutError:
@@ -565,7 +600,7 @@ class RespBus(Bus):
         self.channels.discard(channel)
         c = self._sub
         if c is not None:  # (no need to wait: what still comes for it is dropped)
-            c.w.write(_encode(("UNSUBSCRIBE", self._k(channel))))
+            c.w.writelines(_encode(("UNSUBSCRIBE", self._k(channel))))
 
     async def _subscriptions(self) -> None:
         """Keep the subscriptions' connection: read what comes, ping it, and after a break connect again,
@@ -592,7 +627,7 @@ class RespBus(Bus):
                         f = asyncio.get_running_loop().create_future()
                         self._confirm[ch].append(f)
                         waits.append(f)
-                    c.w.write(_encode(("SUBSCRIBE", *map(self._k, chans))))
+                    c.w.writelines(_encode(("SUBSCRIBE", *map(self._k, chans))))
                     await asyncio.wait_for(asyncio.gather(*waits), TIMEOUT * 4)
                 self._sub = c
                 self._started.set()
@@ -657,7 +692,7 @@ class RespBus(Bus):
             await asyncio.sleep(PING_EVERY)
             f = asyncio.get_running_loop().create_future()
             self._pongs.append(f)
-            c.w.write(_encode(("PING",)))
+            c.w.writelines(_encode(("PING",)))
             try:
                 await asyncio.wait_for(f, TIMEOUT)
             except TimeoutError:

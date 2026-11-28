@@ -23,11 +23,11 @@ from typing import TYPE_CHECKING
 from texloom import __version__
 
 from .lists import Lists
-from .store import CODES_CHANNEL, key
+from .store import CODES_CHANNEL
 from .wire import APPS, version_tuple
 
 if TYPE_CHECKING:
-    from .store import Store, Tx
+    from .store import Store
 
 log = logging.getLogger("texloom.relay")
 
@@ -437,13 +437,13 @@ class Policy:
         return {"code": "update-needed", "min": m, "m": f"this server needs TeXLoom {m} or later"}
 
     # --- storage policy ------------------------------------------------------------
-    async def may_store(self, project: str, nbytes: int, code: str | None, c: Tx) -> str | None:
+    async def may_store(self, project: str, nbytes: int, code: str | None, registered: str | None) -> str | None:
         """None if this write (signed: checked already) may be stored, else a reason code for the
-        client. In `c`, a transaction holding the project (Store.locked), which then stores it: a
-        limited owner's allowance is checked against what the database says it stores, holding the
-        owner too, so writes to its projects through any server can't together pass it. The
-        server's total is this server's count (see store.py)."""
-        registered = await self.store.owner_of(project, c)
+        client. In a transaction holding the project (Store.locked), which then stores it, given its
+        owner as read in it (`registered`: Store.owner_of, or before_storing): a limited owner's
+        allowance is checked against what the database says it stores, holding the owner too, so
+        writes to its projects through any server can't together pass it. The server's total is
+        this server's count (see store.py)."""
         owner = registered
         claim = self.private and code is not None and owner == "default"
         if claim:  # a private server: the first signed write with a code binds a project made without one
@@ -455,27 +455,27 @@ class Policy:
         allowance = self.codes.allowance(owner)
         if nbytes > 0:
             if allowance != UNLIMITED:  # (an unlimited owner's total isn't needed: none is added up)
-                await c.xlock(key("owner", owner))
-                used = await self.store.owner_total(owner, c)
+                async with self.store.owner_locked(owner):
+                    used, project_used = await self.store.totals(owner, project)
                 if registered is not None and self.codes.lapsed(owner) and allowance <= used + nbytes:
                     return "code-expired"
                 if used + nbytes > allowance:
                     return "quota-full" if registered or owner != "default" else "needs-code"
-                if await self.store.project_total(project, c) + nbytes > self.limits.project_max:
+                if project_used + nbytes > self.limits.project_max:
                     return "project-full"
             if self.store.total + nbytes > self.limits.max_bytes or self.store.free_disk() - nbytes < self.limits.min_free:
                 return "server-full"
         if registered is None:
-            await self.store.register(project, owner, self.codes.label(owner) if code else "default", c)
+            await self.store.register(project, owner, self.codes.label(owner) if code else "default")
         elif claim:
-            await self.store.claim(project, owner, c)
+            await self.store.claim(project, owner)
         return None
 
     async def move(self, project: str, code: str) -> dict | None:
         """Move a stored project to another creation code (its owner asked; see `move` in relay.py).
         None if done, else the refusal to send: the code isn't valid (or has lapsed), or hasn't room."""
-        async with self.store.locked(project) as c:
-            owner = await self.store.owner_of(project, c)
+        async with self.store.locked(project):
+            owner = await self.store.owner_of(project)
             if owner is None:
                 return {"code": "move-not-stored", "m": "the server doesn't store this project"}
             new = self.codes.check(code)
@@ -485,15 +485,15 @@ class Policy:
                 return None
             allowance = self.codes.allowance(new)
             if allowance != UNLIMITED:
-                need = await self.store.project_total(project, c)
+                async with self.store.owner_locked(new):
+                    used, need = await self.store.totals(new, project)
                 if need > self.limits.project_max:
                     return {"code": "move-too-big", "m": "the project is larger than a project may be with that code",
                             "need": need, "max": self.limits.project_max}
-                await c.xlock(key("owner", new))
-                free = allowance - await self.store.owner_total(new, c)
+                free = allowance - used
                 if need > free:
                     return {"code": "move-no-room", "m": "that code hasn't room for this project", "need": need, "free": max(0, int(free))}
-            await self.store.claim(project, new, c)
+            await self.store.claim(project, new)
         log.info("project %s… moved to another creation code (%s)", project[:8], self.codes.label(new))
         return None
 

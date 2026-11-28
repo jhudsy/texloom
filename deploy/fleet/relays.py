@@ -27,7 +27,7 @@ def relay_settings(c: Cluster, m: Machine) -> File:
     lines = ["# Written by deploy/cluster.py from the cluster's settings ([relay] there): changes here are replaced."]
     if c.of("valkey"):
         bus = (f"redis+sentinel://relay:{s['valkey-relay']}@" + ",".join(f"{x.wg}:26379" for x in c.of("sentinel"))
-               + "/texloom")
+               + "/texloom?primaries=" + ",".join(f"{x.wg}:6379" for x in c.of("valkey")))
         ours["bus"] = bus
     example = example_settings()
     for k, v in {**c.relay_settings, **m.relay}.items():

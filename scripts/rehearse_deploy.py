@@ -221,6 +221,7 @@ server = "{ACME}"
 [backup]
 repository = "s3:http://{SUBNET}.9:9000/backups"
 keys_file = "secrets/backup-keys"
+also = ["/var/lib/lab-records"]
 
 [backup.bucket_copy]
 url = "s3://bucket-copy"
@@ -362,6 +363,8 @@ RESTIC = "set -a; . /etc/texloom/backup.env; set +a; "
 
 async def backups(lab: Lab, relays: list[str], keys: Keys, bid: str) -> None:
     """Every relay begins the hour's backup at once (as their timers do); one makes it."""
+    for m in relays:  # (another service's records, kept by `also`)
+        lab.on(m, f"install -d /var/lib/lab-records && echo {m} > /var/lib/lab-records/records.txt")
     started = await asyncio.gather(*(asyncio.to_thread(lab.on, m, "systemctl start texloom-backup; "
                                                        "journalctl -u texloom-backup -n 5 --no-pager") for m in relays))
     snaps = lab.on(relays[0], RESTIC + "restic snapshots --json").stdout
@@ -370,6 +373,8 @@ async def backups(lab: Lab, relays: list[str], keys: Keys, bid: str) -> None:
           [s.stdout[-300:] + s.stderr[-300:] for s in started])
     copied = lab.on(relays[1], "rclone --config /etc/texloom/rclone.conf lsf -R copy:bucket-copy").stdout
     check("the stored files are copied to the second bucket", bid in copied, copied[-300:])
+    also = lab.on(relays[0], RESTIC + "restic ls latest /var/lib/lab-records").stdout
+    check("with what `also` names", "records.txt" in also, also[-300:])
     count = lab.on(relays[-1], RESTIC + "rm -rf /tmp/r && restic restore latest --target /tmp/r --include "
                    "/var/lib/texloom-backup/texloom.db >/dev/null && python3 -c \"import sqlite3; print(sqlite3.connect("
                    f"'/tmp/r/var/lib/texloom-backup/texloom.db').execute('SELECT COUNT(*) FROM log WHERE project = ?', "
@@ -467,11 +472,13 @@ size=$(curl -sk --resolve {NAME}:443:127.0.0.1 -H 'Accept-Encoding: gzip' -o /tm
     locked = lab.on("c", """a=10.77.0.1  # (a's private address: the first machine's)
 echo "patroni=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://$a:8008/restart)"
 etcdctl --endpoints=http://$a:2379 get /service --prefix --keys-only 2>&1 | grep -q 'user name is empty' && echo "etcd=refused"
+valkey-cli -h $a -p 26379 sentinel set texloom quorum 1 2>&1 | grep -q NOAUTH && echo "sentinel=refused"
 """).stdout
     modes = lab.on("a", "stat -c %a /etc/valkey; runuser -u nobody -- cat /etc/valkey/texloom-valkey.conf >/dev/null 2>&1 "
                         "&& echo readable || echo refused").stdout.split()
-    check("from another machine of the cluster, Patroni's API refuses a change and etcd an answer, without their passwords; "
-          "Valkey's settings stay its own", "patroni=401" in locked and "etcd=refused" in locked and modes == ["2770", "refused"],
+    check("from another machine of the cluster, Patroni's API refuses a change, and etcd and the Sentinels an answer, without "
+          "their passwords; Valkey's settings stay its own",
+          "patroni=401" in locked and "etcd=refused" in locked and "sentinel=refused" in locked and modes == ["2770", "refused"],
           (locked, modes))
 
     code, out, secs = lab.tool("apply")
@@ -547,7 +554,9 @@ async def lose_a(lab: Lab, keys: Keys, survivors: list[str]) -> None:
         if "postgresql up primary" not in of_a:
             lab.on("a", "patronictl -c /etc/patroni/config.yml switchover --candidate a --force >/dev/null 2>&1 || true")
         if "role:master" not in of_a:
-            lab.on("a", "valkey-cli -h 127.0.0.1 -p 26379 sentinel failover texloom >/dev/null 2>&1 || true")
+            admin = (lab.settings.parent / "secrets" / "valkey-admin").read_text().strip()
+            lab.on("a", f"REDISCLI_AUTH={shlex.quote(admin)} valkey-cli --no-auth-warning -h 127.0.0.1 -p 26379 "
+                        "sentinel failover texloom >/dev/null 2>&1 || true")
         time.sleep(5)
     held = [what for what, mark in (("PostgreSQL's primary", "postgresql up primary"), ("Valkey's primary", "role:master"))
             if mark in of_a]
@@ -610,9 +619,12 @@ async def rotating(lab: Lab, keys: Keys, doors: list[str]) -> None:
     a_wg = "$(ip -4 -o addr show texloom | awk '{print $4}' | cut -d/ -f1)"
     old_pg = lab.on("a", f"PGPASSWORD={shlex.quote(was['pg-texloom'])} " + pg.format(h=a_wg)).stdout
     new_pg = lab.on("a", f"PGPASSWORD={shlex.quote(now['pg-texloom'])} " + pg.format(h=a_wg)).stdout
-    old_bus = lab.on("a", f"REDISCLI_AUTH={shlex.quote(was['valkey-relay'])} valkey-cli --no-auth-warning --user relay -h 127.0.0.1 ping").stdout
-    check("the old passwords work nowhere: PostgreSQL's, Valkey's", "1" not in old_pg.split() and new_pg.strip() == "1"
-          and "PONG" not in old_bus, (old_pg, new_pg, old_bus))
+    old_bus = lab.on("a", f"REDISCLI_AUTH={shlex.quote(was['valkey-relay'])} valkey-cli --no-auth-warning --user relay -h 127.0.0.1 ping; "
+                          f"REDISCLI_AUTH={shlex.quote(was['valkey-admin'])} valkey-cli --no-auth-warning -p 26379 -h 127.0.0.1 ping; "
+                          f"REDISCLI_AUTH={shlex.quote(was['valkey-relay'])} valkey-cli --no-auth-warning --user relay -p 26379 "
+                          "-h 127.0.0.1 ping").stdout
+    check("the old passwords work nowhere: PostgreSQL's, Valkey's, the Sentinels'", "1" not in old_pg.split()
+          and new_pg.strip() == "1" and "PONG" not in old_bus, (old_pg, new_pg, old_bus))
     code, out, _ = lab.tool("status")
     check("the standby still copies the primary", "lag streaming" in out, out[-1200:])
     up = []

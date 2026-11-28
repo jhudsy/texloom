@@ -311,8 +311,13 @@ only; a line without an allowance is skipped, with a warning in the log.)
   the length of the transaction (`pg_advisory_xact_lock`), so servers sharing the database take turns;
   SQLite has one writer anyway. An owner's allowance is checked in the same transaction, holding the
   owner too (always after the project, never before, so two can't wait for each other). Within one
-  server, the tasks for a project first queue in memory (`Store.lock`, which `locked` holds), so
-  they don't each hold a database connection while they wait. Different projects go on at once.
+  server, the tasks for a project first queue in memory (`locked` holds that too), so they don't each
+  hold a database connection while they wait. Different projects go on at once. A task's open
+  transaction is known to it (`Database.tx`, a context variable): a method that needs one opens it,
+  or joins its caller's, so nothing runs outside its caller's transaction by mistake. A stored change
+  costs seven round trips to the database (nine for an owner with a limit): what it depends on is
+  read in one (`Store.before_storing`: a replay?, the owner, the head, the timeline, a deletion or
+  revocation another relay made that this one hasn't heard of yet), the owner's totals in another.
 - **Kept in memory, for speed:** each project's usage (read at the start from the `usage` table, a ledger
   kept in step with every change and recounted daily against the stored data: `Store.reconcile`), owners and
   each owner's total, last-seen times, the deletion and storage mode of the 20,000 projects used most
@@ -571,6 +576,12 @@ resends), a receiver's relay died (its apps reconnect and catch up), or the bus 
 relay that held the connection, or, when a relay dies, by every relay sharing a project with it once it is gone.
 A catch-up reads the log from the database on whichever relay; the relay subscribes to the project's channel
 first, so nothing arriving meanwhile is missed.
+
+**A lost database machine.** A machine that is gone sends nothing back, not even a refusal: a statement
+sent to it would wait for the statement's limit (20 s). Each database connection is set (TCP keepalives and
+`TCP_USER_TIMEOUT`, `GONE_AFTER` in `server/db.py`) to fail within 6 s once its host stops acknowledging what
+it was sent, so a change in flight to a lost primary is retried on the new one as soon as Patroni has promoted
+it; a database that is slow but there acknowledges at once, so a long statement isn't cut short.
 
 **The bus or the database away.** While the bus is away, stored projects keep syncing through the database
 (the head check every second); presence, sync-only projects and peer-to-peer messages pause. While the database

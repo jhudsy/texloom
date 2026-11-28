@@ -124,12 +124,7 @@ async def store_again(one: TestClient) -> None:
     await a.join()
     data = b"stored, then the database failed over before the acknowledgement"
     store: Store = first.store
-    real_timeline = _PgCalls.timeline
-    later = {"tl": 0}
-
-    async def timeline(self) -> int:  # (the database's timeline, as the new primary will report it)
-        return later["tl"] or await real_timeline(self)
-    _PgCalls.timeline = timeline  # type: ignore[method-assign]
+    real_timeline = _PgCalls.TIMELINE
     passing_on = relay_mod.Relay.broadcast
     stores = []
 
@@ -139,8 +134,9 @@ async def store_again(one: TestClient) -> None:
             stores.append(msg["q"])
             await store.db.execute("DELETE FROM log WHERE project=$1 AND seq=$2", project, msg["q"])
             await store.db.execute("UPDATE head SET seq=seq-1 WHERE project=$1", project)
-            later["tl"] = self.timeline + 1
-            await self._failover(later["tl"])
+            later = self.timeline + 1
+            _PgCalls.TIMELINE = str(later)  # (the database's timeline, as the new primary will report it)
+            await self._failover(later)
         elif msg.get("t") == "up" and project == keys.project:
             stores.append(msg["q"])
         await passing_on(self, project, msg, exclude, tl)
@@ -154,7 +150,7 @@ async def store_again(one: TestClient) -> None:
     check("it is stored again on the new primary before it is acknowledged, with the number it has there",
           ack is not None and len(stores) == 2 and rows == 1 and ack["q"] == stores[-1], (ack, stores, rows))
     check("and the relay's apps are asked to recheck", (await a.heard_one("recheck", 5)) is not None)
-    _PgCalls.timeline = real_timeline  # type: ignore[method-assign]
+    _PgCalls.TIMELINE = real_timeline
     await a.close()
     # (this relay now thinks the timeline is one past the database's: put it back for what follows)
     first.timeline = await store.db.timeline()

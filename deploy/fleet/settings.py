@@ -134,8 +134,10 @@ def check(c: Cluster) -> None:
         raise Problem("[monitoring] is set, but no machine runs `monitoring`")
     b = c.backup
     if extra := set(b) - {"repository", "password_file", "keys_file", "healthcheck_url", "keep_hourly", "keep_daily",
-                          "bucket_copy"}:
+                          "bucket_copy", "append_only", "also"}:
         raise Problem(f"[backup]: unknown setting(s) {sorted(extra)}")
+    if not all(isinstance(p, str) and p.startswith("/") and " " not in p for p in b.get("also", [])):
+        raise Problem("[backup] also = [\"/a/folder\", …]: absolute paths, without spaces")
     if b and not b.get("repository"):
         raise Problem("[backup] repository = \"…\" (restic's: where backups go, e.g. b2:bucket:texloom) is needed")
     if b.get("bucket_copy") and not str(b["bucket_copy"].get("url", "")).startswith("s3://"):

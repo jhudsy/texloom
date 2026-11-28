@@ -30,9 +30,11 @@ from __future__ import annotations
 import abc
 import asyncio
 import contextlib
+import contextvars
 import functools
 import logging
 import re
+import socket
 import sqlite3
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -42,10 +44,8 @@ from typing import Any
 
 SQLITE_MIN = (3, 35)  # RETURNING
 POOL_MAX = 10  # PostgreSQL connections
-# Seconds a statement may take. A database that is cut off (its network silent, not refusing) leaves a statement
-# waiting for an answer that never comes: the relay must give up soon enough to find the new primary after a
-# failover (the lab: 120 s held the relays for two minutes). Whole-table reads (the daily recount, a first start)
-# say so and get LONG.
+# Seconds a statement may take: the limit for a database that is there but doesn't answer (a machine that is gone is
+# noticed sooner: GONE_AFTER). Whole-table reads (the daily recount, a first start) say so and get LONG.
 COMMAND_TIMEOUT = 20
 LONG = 900
 START_LOCK = 7316  # PostgreSQL advisory lock taken while creating the tables (several servers starting at once)
@@ -55,6 +55,11 @@ NOTIFY_MAX = 7000  # bytes: PostgreSQL's limit on a notification is 8000
 # Seconds to reach one of the database's hosts. With several (a Patroni cluster: `host1,host2`), every one is tried at
 # once, each given this long (connect_any)
 CONNECT_TIMEOUT = 10
+# Seconds after which a connection whose host stopped answering is given up (the kernel's TCP settings, set on each
+# connection): what a relay sent unacknowledged that long, or no reply to keepalive probes on a quiet connection. A
+# machine lost with the primary on it then costs a change in flight this long, not COMMAND_TIMEOUT; a database that is
+# slow but there acknowledges at once, so a long statement isn't cut short.
+GONE_AFTER = 6
 
 
 log = logging.getLogger("texloom.db")
@@ -68,16 +73,35 @@ def hosts_of(url: str) -> list[str]:
     return [f"{scheme}{sep}{userinfo}{at}{h}{slash}{path}" for h in hosts.split(",")] if "," in hosts else [url]
 
 
+def _give_up_when_gone(conn):
+    """`conn` (asyncpg's), set to fail within GONE_AFTER once its host stops answering (GONE_AFTER's comment): TCP
+    keepalives, and on Linux TCP_USER_TIMEOUT for what was sent. Without them a statement sent to a machine that is
+    gone waits for COMMAND_TIMEOUT, and a quiet connection (the lock's, the listener's) for the kernel's two hours."""
+    sock = conn._transport.get_extra_info("socket") if conn._transport else None
+    if sock is None or sock.family not in (socket.AF_INET, socket.AF_INET6):  # (a Unix socket: on this machine)
+        return conn
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    for name, value in (("TCP_KEEPIDLE", GONE_AFTER // 2), ("TCP_KEEPALIVE", GONE_AFTER // 2),  # (macOS's KEEPIDLE)
+                        ("TCP_KEEPINTVL", 1), ("TCP_KEEPCNT", GONE_AFTER - GONE_AFTER // 2),
+                        ("TCP_USER_TIMEOUT", GONE_AFTER * 1000)):
+        if hasattr(socket, name):
+            sock.setsockopt(socket.IPPROTO_TCP, getattr(socket, name), value)
+    return conn
+
+
 async def connect_any(url: str, *args, timeout: float = CONNECT_TIMEOUT, **kwargs):
     """A connection to the database at `url`: with several hosts, to the first that answers and is what the URL asks
     for (`target_session_attrs=primary`: the one taking writes), every host tried at once. asyncpg tries them in turn
     within one timeout, so a host that doesn't answer at all (a machine gone: its packets go nowhere) used it all, and
     the primary after a failover was never reached (the deploy rehearsal: every relay off the database for minutes)."""
     import asyncpg
+
+    async def one(u: str):
+        return _give_up_when_gone(await asyncpg.connect(u, *args, timeout=timeout, **kwargs))
     urls = hosts_of(url)
     if len(urls) == 1:
-        return await asyncpg.connect(url, *args, timeout=timeout, **kwargs)
-    tries = [asyncio.ensure_future(asyncpg.connect(u, *args, timeout=timeout, **kwargs)) for u in urls]
+        return await one(url)
+    tries = [asyncio.ensure_future(one(u)) for u in urls]
     chosen, last = None, None
     try:
         for done in asyncio.as_completed(tries):
@@ -153,6 +177,37 @@ async def connect(url: str, schema: str = "", postgresql_schema: str = "", servi
     return db
 
 
+class Tx:
+    """An open transaction's calls (Database.tx), what it holds (xlock), and what to do once it has committed:
+    `later` holds functions (or coroutine functions) that bring this server's memory into step with what it wrote,
+    so that a transaction that fails leaves memory as it was."""
+
+    def __init__(self, calls):
+        self._calls = calls
+        self.later: list = []
+        self.held: set[int] = set()
+
+    def __getattr__(self, name: str):
+        return getattr(self._calls, name)
+
+    async def xlock(self, key: int) -> None:
+        """Wait for `key` (store.key) and hold it until the transaction ends, so that servers sharing the database
+        take turns at it."""
+        if key not in self.held:
+            await self._calls.xlock(key)
+            self.held.add(key)
+
+    async def done(self) -> None:
+        for fn in self.later:
+            if asyncio.iscoroutine(r := fn()):
+                await r
+
+
+# The open transaction of a task: (the task, its database, the transaction). A task started inside one copies this,
+# so the task is part of it: another task's transaction is never used (Database.current).
+_open: contextvars.ContextVar[tuple[asyncio.Task | None, Database, Tx] | None] = contextvars.ContextVar("tx", default=None)
+
+
 class Database(abc.ABC):
     """What the store uses. Rows read back by name (`r["seq"]`), by position, or as a tuple."""
 
@@ -174,9 +229,37 @@ class Database(abc.ABC):
     @abc.abstractmethod
     async def fetchval(self, sql: str, *args) -> Any: ...
 
+    @contextlib.asynccontextmanager
+    async def tx(self):
+        """A transaction: `async with db.tx() as c:`, then c's calls (execute, executemany, fetch, fetchrow, fetchval,
+        xlock), or db.calls() from anywhere the task goes meanwhile. Opened again in the same task, it is the same
+        transaction (a method that needs one works alone or inside its caller's). What `c.later` holds runs once it
+        has committed."""
+        if (c := self.current()) is not None:
+            yield c
+            return
+        async with self._tx() as calls:
+            c = Tx(calls)
+            token = _open.set((asyncio.current_task(), self, c))
+            try:
+                yield c
+            finally:
+                _open.reset(token)
+        await c.done()
+
+    def current(self) -> Tx | None:
+        """This task's open transaction on this database, if it has one (tasks it starts meanwhile don't share it)."""
+        o = _open.get()
+        return o[2] if o is not None and o[0] is asyncio.current_task() and o[1] is self else None
+
+    def calls(self):
+        """Where to read or write: this task's open transaction if it has one (so that it sees what that wrote, and
+        what it holds stays held), else the database itself."""
+        return self.current() or self
+
     @abc.abstractmethod
-    def tx(self) -> contextlib.AbstractAsyncContextManager[Any]:
-        """A transaction, yielding its connection (execute, executemany, fetch, fetchrow, fetchval)."""
+    def _tx(self) -> contextlib.AbstractAsyncContextManager[Any]:
+        """A new transaction, yielding its connection's calls."""
 
     @abc.abstractmethod
     def snapshot(self) -> contextlib.AbstractAsyncContextManager[Any]:
@@ -244,11 +327,14 @@ class _PgCalls:
         servers sharing this database take turns at it."""
         await self._on.execute("SELECT pg_advisory_xact_lock($1)", key)
 
+    # The database's timeline, which goes up by one at every promotion of a standby (a failover), as an SQL expression
+    # (to read with other things: Store.before_storing). From the name of the WAL file being written, which follows a
+    # promotion at once: pg_control_checkpoint()'s lags it until the next checkpoint (the lab saw 2 s, writes already
+    # going to the new primary). Any user may read it.
+    TIMELINE = "('x' || substr(pg_walfile_name(pg_current_wal_lsn()), 1, 8))::bit(32)::int"
+
     async def timeline(self) -> int:
-        """The database's timeline, which goes up by one at every promotion of a standby (a failover). Read from the
-        name of the WAL file being written, which follows a promotion at once: pg_control_checkpoint()'s lags it
-        until the next checkpoint (the lab saw 2 s, writes already going to the new primary). Any user may read it."""
-        return int(await self._on.fetchval("SELECT ('x' || substr(pg_walfile_name(pg_current_wal_lsn()), 1, 8))::bit(32)::int"))
+        return int(await self._on.fetchval(f"SELECT {self.TIMELINE}"))
 
 
 class PostgreSQL(_PgCalls, Database):
@@ -283,7 +369,7 @@ class PostgreSQL(_PgCalls, Database):
         return cls(url, pool)
 
     @contextlib.asynccontextmanager
-    async def tx(self):
+    async def _tx(self):
         async with self.pool.acquire() as c, c.transaction():
             yield _PgCalls(c)
 
@@ -427,8 +513,9 @@ class _SqliteCalls:
     async def xlock(self, key: int) -> None:
         """Nothing to do: a transaction holds the whole database (BEGIN IMMEDIATE), and one server at most uses it."""
 
+    TIMELINE = "1"  # (no standby to fail over to)
+
     async def timeline(self) -> int:
-        """Always 1: SQLite has no standby to fail over to."""
         return 1
 
 
@@ -470,7 +557,7 @@ class SQLite(Database):
 
     def _check(self) -> None:
         if self._in_tx is not None and self._in_tx is asyncio.current_task():
-            raise RuntimeError("inside a transaction, use its connection (async with db.tx() as c: c.…)")
+            raise RuntimeError("inside a transaction, use its calls (db.calls(), or c in async with db.tx() as c)")
 
     async def _one(self, call, *args):
         self._check()
@@ -489,10 +576,12 @@ class SQLite(Database):
     async def fetchval(self, sql: str, *args):
         return await self._one(self._calls.fetchval, sql, *args)
 
-    async def timeline(self) -> int:
-        return 1  # (no standby to fail over to)
+    TIMELINE = "1"  # (no standby to fail over to)
 
-    def tx(self):
+    async def timeline(self) -> int:
+        return 1
+
+    def _tx(self):
         return self._transaction("BEGIN IMMEDIATE")
 
     def snapshot(self):

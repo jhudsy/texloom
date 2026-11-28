@@ -87,6 +87,9 @@ certbot = true      # each door gets its own Let's Encrypt certificate for `name
 # healthcheck_url = "https://hc-ping.com/…"  # (optional) pinged after each backup, …/fail when one fails
 # keep_hourly = 48
 # keep_daily = 30
+# also = ["/var/lib/other"]                # (optional) more of each relay's machine to keep: another service's records
+# append_only = true                        # keys_file's keys may only add (CLUSTER.md, "Backups"): the relays forget
+#                                           # nothing, and old backups are forgotten from elsewhere
 # [backup.bucket_copy]                      # (optional) stored files copied to this bucket rather than with restic
 # url = "s3://texloom-copy"                 # (current/; what the bucket deletes kept in deleted/, KEEP_DAILY days)
 # endpoint = "https://s3.example.net"

@@ -27,15 +27,17 @@ def valkey_users(c: Cluster, old: dict[str, str] | None = None) -> File:
         ""]), "640", "valkey:valkey")
 
 
-def vadmin(*passwords: str) -> str:
-    """Shell defining `v CMD…`: a command to this machine's Valkey as its admin, with the first of `passwords` it takes
-    (valkey-cli says nothing in its exit status of a refused login, or of an error reply: so each reply is checked),
-    the password passed in the environment (not on the command line, where `ps` shows it)."""
+def vadmin(*passwords: str, sentinel: bool = False) -> str:
+    """Shell defining `v CMD…` (`s CMD…` for the Sentinel): a command to this machine's Valkey as its admin, with the
+    first of `passwords` it takes (valkey-cli says nothing in its exit status of a refused login, or of an error reply:
+    so each reply is checked), the password passed in the environment (not on the command line, where `ps` shows it;
+    a secret to send goes on valkey-cli's input: `printf %s "$pw" | v -x config set masterauth`)."""
     tries = " ".join(shlex.quote(p) for p in passwords)
+    fn, cli = ("s", "-p 26379") if sentinel else ("v", "--user admin")
     return f"""
-for VPW in {tries}; do [ "$(REDISCLI_AUTH="$VPW" valkey-cli --no-auth-warning --user admin -h 127.0.0.1 ping 2>&1)" = PONG ] && break; VPW=; done
-[ -n "$VPW" ] || {{ echo "Valkey refused every admin password it was given" >&2; exit 1; }}
-v() {{ out=$(REDISCLI_AUTH="$VPW" valkey-cli --no-auth-warning --user admin -h 127.0.0.1 "$@" 2>&1); [ "$out" = OK ] || {{ echo "valkey $1: $out" >&2; exit 1; }}; }}
+for VPW in {tries}; do [ "$(REDISCLI_AUTH="$VPW" valkey-cli --no-auth-warning {cli} -h 127.0.0.1 ping 2>&1)" = PONG ] && break; VPW=; done
+[ -n "$VPW" ] || {{ echo "{'The Sentinel' if sentinel else 'Valkey'} refused every admin password it was given" >&2; exit 1; }}
+{fn}() {{ out=$(REDISCLI_AUTH="$VPW" valkey-cli --no-auth-warning {cli} -h 127.0.0.1 "$@" 2>&1); [ "$out" = OK ] || {{ echo "valkey $1: $out" >&2; exit 1; }}; }}
 """
 
 
@@ -50,7 +52,16 @@ def valkey_conf(c: Cluster, m: Machine, primary: Machine | None) -> File:
     return File("/etc/valkey/texloom-valkey.conf", "\n".join(lines) + "\n", "640", "valkey:valkey", once=True)
 
 
-SENTINEL_CLI = "valkey-cli -h 127.0.0.1 -p 26379"  # (a Sentinel listens on WireGuard and on the machine itself)
+def sentinel_cli(c: Cluster) -> str:
+    """valkey-cli to this machine's Sentinel (it listens on WireGuard and on the machine itself), as its admin."""
+    return f"REDISCLI_AUTH={shlex.quote(c.secrets['valkey-admin'])} valkey-cli --no-auth-warning -h 127.0.0.1 -p 26379"
+
+
+def sentinel_users(c: Cluster) -> list[str]:
+    """A Sentinel's users: its admin (the default user: the tool, and the other Sentinels, `sentinel-pass`), and the
+    relays', with Valkey's relay password, allowed only to ask where the primary is."""
+    return [f"user default on >{c.secrets['valkey-admin']} ~* &* +@all",
+            f"user relay on >{c.secrets['valkey-relay']} -@all +sentinel|get-master-addr-by-name +ping"]
 
 
 def quorum(c: Cluster) -> int:
@@ -62,7 +73,7 @@ def sentinel_conf(c: Cluster, m: Machine, primary: Machine) -> File:
     return File("/etc/valkey/texloom-sentinel.conf", "\n".join([
         "# Written once by deploy/cluster.py; the Sentinel keeps what it learns here.",
         f"bind {m.wg} 127.0.0.1", "port 26379", "protected-mode no", f"sentinel announce-ip {m.wg}",
-        "dir /var/lib/valkey",
+        "dir /var/lib/valkey", *sentinel_users(c), f"sentinel sentinel-pass {c.secrets['valkey-admin']}",
         f"sentinel monitor texloom {primary.wg} 6379 {quorum(c)}",
         "sentinel auth-user texloom sentinel", f"sentinel auth-pass texloom {c.secrets['valkey-sentinel']}",
         "sentinel down-after-milliseconds texloom 5000", "sentinel failover-timeout texloom 60000",
@@ -96,7 +107,7 @@ def current_valkey_primary(c: Cluster, remotes: dict[str, Remote]) -> Machine:
     for m in c.of("sentinel"):
         if not m.facts.get("sentinel_conf") == "yes":
             continue
-        out = remotes[m.name].run(f"{SENTINEL_CLI} sentinel get-master-addr-by-name texloom 2>/dev/null || true")
+        out = remotes[m.name].run(f"{sentinel_cli(c)} sentinel get-master-addr-by-name texloom 2>/dev/null || true")
         host = out.split()[0] if out.split() else ""
         for v in c.of("valkey"):
             if v.wg == host:
@@ -128,7 +139,7 @@ systemctl is-active -q texloom-sentinel || systemctl start texloom-sentinel
 """)
 
 SENTINEL_KNOWS = r"""
-q() { valkey-cli -h 127.0.0.1 -p 26379 --json "$@"; }  # (SENTINEL_CLI)
+q() { @CLI@ --json "$@"; }
 echo "replicas=$(q sentinel replicas texloom | tr -d '\n')"
 echo "sentinels=$(q sentinel sentinels texloom | tr -d '\n')"
 echo "primary=$(q sentinel master texloom | tr -d '\n')"
@@ -142,8 +153,9 @@ def _fields(x) -> dict:
     return dict(zip(x[::2], x[1::2])) if isinstance(x, list) else {}
 
 
-def sentinel_knows(r: Remote) -> tuple[set[str], set[str], dict]:
-    out = dict(line.split("=", 1) for line in r.run(SENTINEL_KNOWS).splitlines() if "=" in line)
+def sentinel_knows(c: Cluster, r: Remote) -> tuple[set[str], set[str], dict]:
+    out = dict(line.split("=", 1) for line in r.run(SENTINEL_KNOWS.replace("@CLI@", sentinel_cli(c))).splitlines()
+               if "=" in line)
     replicas = {_fields(x).get("ip", "") for x in json.loads(out.get("replicas") or "[]")}
     sentinels = {_fields(x).get("ip", "") for x in json.loads(out.get("sentinels") or "[]")}
     return replicas, sentinels, _fields(json.loads(out.get("primary") or "[]"))
@@ -154,19 +166,19 @@ def tidy_sentinels(c: Cluster, remotes: dict[str, Remote]) -> None:
     in the settings told to forget it (SENTINEL RESET: one Sentinel at a time, waiting until it has found the rest
     again, so that they are never all relearning at once)."""
     valkeys, sentinels = {m.wg for m in c.of("valkey")}, {m.wg for m in c.of("sentinel")}
-    knows = dict(zip([m.name for m in c.of("sentinel")], parallel(sentinel_knows, on(remotes, c.of("sentinel")))))
+    knows = dict(zip([m.name for m in c.of("sentinel")], parallel(lambda r: sentinel_knows(c, r), on(remotes, c.of("sentinel")))))
     for m in c.of("sentinel"):
         r = remotes[m.name]
         replicas, others, primary = knows[m.name]
         if str(primary.get("quorum")) != str(quorum(c)):
-            r.run(f"{SENTINEL_CLI} sentinel set texloom quorum {quorum(c)} >/dev/null")
+            r.run(f"{sentinel_cli(c)} sentinel set texloom quorum {quorum(c)} >/dev/null")
         if replicas - valkeys or others - sentinels:
             say(f"  {m.name}: its Sentinel forgets {', '.join(sorted((replicas - valkeys) | (others - sentinels)))} (no longer in the settings)")
-            r.run(f"{SENTINEL_CLI} sentinel reset texloom >/dev/null")
+            r.run(f"{sentinel_cli(c)} sentinel reset texloom >/dev/null")
             t0 = time.monotonic()
             while time.monotonic() - t0 < 90:
                 time.sleep(3)
-                replicas, others, _ = sentinel_knows(r)
+                replicas, others, _ = sentinel_knows(c, r)
                 if len(replicas) >= len(valkeys) - 1 and len(others) >= len(sentinels) - 1:
                     break
             else:

@@ -111,10 +111,33 @@ def alertmanager_conf(c: Cluster) -> File:
                 f"receivers:\n  - name: email\n    email_configs:\n      - to: {json.dumps(mo['email_to'])}\n        send_resolved: true\n",
                 "640", "root:prometheus")
 
-GRAFANA_REPO = """
+# Grafana's signing key (apt.grafana.com/gpg.key), by its fingerprint: a key served in its place is refused
+GRAFANA_KEY = "B53AE77BADB630A683046005963FA27710458545"
+# the fingerprint of the first key in an armoured OpenPGP file (no gpg on a minimal Debian): SHA-1 of its public-key packet
+FINGERPRINT = r"""import base64, hashlib, sys
+lines = [l.strip() for l in open(sys.argv[1])]
+armor = lines[lines.index("-----BEGIN PGP PUBLIC KEY BLOCK-----") + 1:]
+armor = armor[armor.index("") + 1:] if "" in armor else armor
+d = base64.b64decode("".join(l for l in armor if l and not l.startswith(("=", "-----"))))
+if d[0] & 0x40:
+    o = d[1]
+    n, i = (o, 2) if o < 192 else (((o - 192) << 8) + d[2] + 192, 3) if o < 224 else (int.from_bytes(d[2:6], "big"), 6)
+else:
+    k = (1, 2, 4)[d[0] & 3]
+    n, i = int.from_bytes(d[1:1 + k], "big"), 1 + k
+key = d[i:i + n]
+print(hashlib.sha1(b"\x99" + len(key).to_bytes(2, "big") + key).hexdigest().upper())
+"""
+GRAFANA_REPO = f"""
 install -d -m 755 /etc/apt/keyrings
 if [ ! -f /etc/apt/sources.list.d/grafana.list ]; then
-  curl -fsSL https://apt.grafana.com/gpg.key -o /etc/apt/keyrings/grafana.asc
+  key=$(mktemp); trap 'rm -f "$key"' EXIT
+  curl -fsSL https://apt.grafana.com/gpg.key -o "$key"
+  fpr=$(python3 - "$key" <<'PY'
+{FINGERPRINT}PY
+)
+  [ "$fpr" = {GRAFANA_KEY} ] || {{ echo "Grafana's key isn't the one expected ($fpr, not {GRAFANA_KEY})" >&2; exit 1; }}
+  install -m 644 "$key" /etc/apt/keyrings/grafana.asc
   echo "deb [signed-by=/etc/apt/keyrings/grafana.asc] https://apt.grafana.com stable main" > /etc/apt/sources.list.d/grafana.list
   apt-get update -qq
 fi

@@ -182,28 +182,24 @@ class Recent:
         self.items.pop(key, None)
 
 
+# What an owner stores ($1: the owner, $2: now): its projects, its project lists, and uploads under way; what a
+# project stores ($3: the project), uploads under way included; whether a change ($1: the project, $2: its hash) is
+# stored already (its seq), or was and was compacted away (0)
+OWNER_TOTAL = ("(COALESCE((SELECT SUM(u.bytes) FROM usage u JOIN projects p ON p.project=u.project WHERE p.owner=$1), 0)"
+               " + COALESCE((SELECT SUM(octet_length(data)) FROM lists WHERE owner=$1), 0)"
+               " + COALESCE((SELECT SUM(bytes) FROM reserved WHERE owner=$1 AND until>$2), 0))")
+PROJECT_TOTAL = ("(COALESCE((SELECT bytes FROM usage WHERE project=$3), 0)"
+                 " + COALESCE((SELECT SUM(bytes) FROM reserved WHERE project=$3 AND until>$2), 0))")
+# whether a project ($1) was deleted, and how many revocations it has (Store.changed)
+CURRENT = ("EXISTS (SELECT 1 FROM deleted WHERE project=$1) AS deleted, "
+           "(SELECT COUNT(*) FROM revoked WHERE project=$1) AS revocations")
+DUPLICATE = ("COALESCE((SELECT seq FROM log WHERE project=$1 AND h=$2 LIMIT 1),"
+             " (SELECT 0 FROM gone WHERE project=$1 AND h=$2), (SELECT 0 FROM kept WHERE project=$1 AND h=$2))")
+
+
 def key(kind: str, name: str) -> int:
     """The number a project ("project") or an owner ("owner") is locked by in the database (db.py, xlock)."""
     return int.from_bytes(hashlib.sha256(f"{kind}:{name}".encode()).digest()[:8], "big", signed=True)
-
-
-class Tx:
-    """A transaction's calls (db.py), and what to do once it has committed: `later` holds functions (or
-    coroutine functions) that bring this server's memory into step with what the transaction wrote, so
-    that a transaction that fails leaves memory as it was."""
-
-    def __init__(self, calls):
-        self._calls = calls
-        self.later: list = []
-
-    def __getattr__(self, name: str):
-        return getattr(self._calls, name)
-
-    async def done(self) -> None:
-        for fn in self.later:
-            if asyncio.iscoroutine(r := fn()):
-                await r
-
 
 
 class CodeTable:
@@ -333,8 +329,7 @@ class Store:
         left = await self.db.fetch("SELECT DISTINCT project FROM stored WHERE project IN "
                                      "(SELECT project FROM deleted UNION SELECT project FROM mode WHERE relay)")
         for (project,) in left:
-            async with self.locked(project) as c:
-                await self._trash_files(project, c)
+            await self._trash_files(project)
         self._kick_reaper()
 
     async def close(self) -> None:
@@ -361,79 +356,70 @@ class Store:
             if not entry[1]:
                 del self._locks[key]
 
-    def lock(self, project: str):
-        """Among this server's tasks, one at a time per project (see `locked`, which holds it)."""
-        return self._holding(f"project:{project}")
-
     @contextlib.asynccontextmanager
     async def locked(self, project: str):
         """A transaction holding a project, for checking and then changing what's stored for it, so that
         nothing else (on this server or another sharing the database) changes it in between:
-        `async with store.locked(project) as c:`, then only `c`'s calls. This server's tasks queue here
-        rather than in the database, each holding a connection. Memory follows once it commits (Tx)."""
-        async with self._holding(f"project:{project}"):
-            async with self.tx() as calls:
-                await calls.xlock(key("project", project))
-                c = Tx(calls)
-                yield c
-            await c.done()
+        `async with store.locked(project) as c:`; the methods called meanwhile use it (Database.tx). Inside
+        a transaction holding the project already, it is that one. This server's tasks queue here rather
+        than in the database, each holding a connection. Memory follows once it commits (Tx.later)."""
+        k = key("project", project)
+        if (c := self.db.current()) is not None:
+            if k not in c.held:  # (another project's: two tasks could each hold one and wait for the other)
+                raise RuntimeError("a project is locked in a transaction of its own")
+            yield c
+            return
+        async with self._holding(f"project:{project}"), self.tx() as c:
+            await c.xlock(k)
+            yield c
 
     @contextlib.asynccontextmanager
     async def owner_locked(self, owner: str):
-        """A transaction holding an owner, for checking its allowance and then storing (project lists).
-        Taken after a project's lock, never before, so two can't wait for each other."""
-        async with self.tx() as calls:
-            await calls.xlock(key("owner", owner))
-            c = Tx(calls)
+        """A transaction holding an owner, for checking its allowance and then storing. Inside a project's
+        (Policy.may_store), it is that one: an owner is taken after a project, never before, so two can't
+        wait for each other."""
+        async with self.tx() as c:
+            await c.xlock(key("owner", owner))
             yield c
-        await c.done()
 
-    async def owner_of(self, project: str, c) -> str | None:
+    async def owner_of(self, project: str) -> str | None:
         """Who owns a project, as the database says now (memory: `owner`)."""
-        return await c.fetchval("SELECT owner FROM projects WHERE project=$1", project)
+        return await self.db.calls().fetchval("SELECT owner FROM projects WHERE project=$1", project)
 
-    async def owner_total(self, owner: str, c) -> int:
+    async def owner_total(self, owner: str) -> int:
         """What an owner stores, as the database says now: its projects, its project lists, and uploads
-        to its projects under way. Exact when `c` holds the owner (Policy.may_store)."""
-        return int(await c.fetchval(
-            "SELECT COALESCE((SELECT SUM(u.bytes) FROM usage u JOIN projects p ON p.project=u.project WHERE p.owner=$1), 0)"
-            " + COALESCE((SELECT SUM(octet_length(data)) FROM lists WHERE owner=$1), 0)"
-            " + COALESCE((SELECT SUM(bytes) FROM reserved WHERE owner=$1 AND until>$2), 0)", owner, time.time()))
+        to its projects under way. Exact in a transaction holding the owner (Policy.may_store)."""
+        return int(await self.db.calls().fetchval(f"SELECT {OWNER_TOTAL}", owner, time.time()))
 
-    async def project_total(self, project: str, c) -> int:
-        """What a project stores, as the database says now, uploads under way included."""
-        return int(await c.fetchval(
-            "SELECT COALESCE((SELECT bytes FROM usage WHERE project=$1), 0)"
-            " + COALESCE((SELECT SUM(bytes) FROM reserved WHERE project=$1 AND until>$2), 0)", project, time.time()))
+    async def totals(self, owner: str, project: str) -> tuple[int, int]:
+        """What an owner stores (owner_total) and what one project stores, uploads under way included, at once."""
+        r = await self.db.calls().fetchrow(f"SELECT {OWNER_TOTAL} AS o, {PROJECT_TOTAL} AS p", owner, time.time(), project)
+        return int(r["o"]), int(r["p"])
 
     # --- registration & accounting -------------------------------------------
     def owner(self, project: str) -> str | None:
         return self.owners.get(project)
 
-    async def register(self, project: str, owner: str, label: str, c: Tx | None = None) -> None:
-        if c is None:
-            async with self.locked(project) as c:
-                return await self.register(project, owner, label, c)
-        await c.execute("INSERT INTO projects(project, created, owner) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING",
-                        project, time.time(), owner)
-        # deleted meanwhile (a delete between a request's check and this): the project stays unregistered
-        if await c.execute("DELETE FROM projects WHERE project=$1 AND EXISTS (SELECT 1 FROM deleted WHERE project=$1)", project):
-            return
-        owner = await self.owner_of(project, c)  # (registered already, by another server, if it was)
+    async def register(self, project: str, owner: str, label: str) -> None:
+        async with self.locked(project) as c:
+            await c.execute("INSERT INTO projects(project, created, owner) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING",
+                            project, time.time(), owner)
+            # deleted meanwhile (a delete between a request's check and this): the project stays unregistered
+            if await c.execute("DELETE FROM projects WHERE project=$1 AND EXISTS (SELECT 1 FROM deleted WHERE project=$1)", project):
+                return
+            owner = await self.owner_of(project)  # (registered already, by another server, if it was)
 
-        def registered() -> None:
-            self._own(project, owner)
-            log.info("registered project %s… (%s)", project[:8], label)
-        c.later.append(registered)
+            def registered() -> None:
+                self._own(project, owner)
+                log.info("registered project %s… (%s)", project[:8], label)
+            c.later.append(registered)
 
-    async def claim(self, project: str, owner: str, c: Tx | None = None) -> None:
+    async def claim(self, project: str, owner: str) -> None:
         """Move a project to `owner` (a private server's re-registration, or its owner's `move`)."""
-        if c is None:
-            async with self.locked(project) as c:
-                return await self.claim(project, owner, c)
-        await c.execute("UPDATE projects SET owner=$1 WHERE project=$2", owner, project)
-        c.later.append(lambda: self._own(project, owner))
-        c.later.append(lambda: self._told(project))
+        async with self.locked(project) as c:
+            await c.execute("UPDATE projects SET owner=$1 WHERE project=$2", owner, project)
+            c.later.append(lambda: self._own(project, owner))
+            c.later.append(lambda: self._told(project))
 
     def _own(self, project: str, owner: str) -> None:
         n = self.usage.get(project, 0)
@@ -559,7 +545,7 @@ class Store:
         async with self.locked(project) as c:
             await self._forget_log(c, project)
             await c.execute("UPDATE projects SET evicted=$1 WHERE project=$2", time.time(), project)
-            await self._trash_files(project, c)
+            await self._trash_files(project)
             c.later.append(lambda: self.evicted.add(project))
             c.later.append(lambda: self._told(project))
         return freed - self.usage.get(project, 0)  # (what's remembered of it stays)
@@ -593,16 +579,17 @@ class Store:
         """Projects registered to this owner that have something stored."""
         return [p for p, o in self.owners.items() if o == owner and self.usage.get(p, 0) > 0 and p not in self.evicted]
 
-    async def _recount(self, project: str, c: Tx) -> None:
-        """In `c`, holding the project: add up what its data counts for, from the tables. The ledger is set to
-        it, and this server's count (which also holds its uploads under way, as `pending`) follows."""
-        n = int(await c.fetchval(f"SELECT COALESCE(SUM(n), 0) FROM ({USAGE.format(where='WHERE project=$1')}) u", project))
-        if n:
-            await c.execute("INSERT INTO usage(project, bytes) VALUES ($1,$2) "
-                            "ON CONFLICT (project) DO UPDATE SET bytes = excluded.bytes", project, n)
-        else:
-            await c.execute("DELETE FROM usage WHERE project=$1", project)
-        c.later.append(lambda: self._grew(project, n + self.pending.get(project, 0) - self.usage[project]))
+    async def _recount(self, project: str) -> None:
+        """Holding the project: add up what its data counts for, from the tables. The ledger is set to it, and
+        this server's count (which also holds its uploads under way, as `pending`) follows."""
+        async with self.locked(project) as c:
+            n = int(await c.fetchval(f"SELECT COALESCE(SUM(n), 0) FROM ({USAGE.format(where='WHERE project=$1')}) u", project))
+            if n:
+                await c.execute("INSERT INTO usage(project, bytes) VALUES ($1,$2) "
+                                "ON CONFLICT (project) DO UPDATE SET bytes = excluded.bytes", project, n)
+            else:
+                await c.execute("DELETE FROM usage WHERE project=$1", project)
+            c.later.append(lambda: self._grew(project, n + self.pending.get(project, 0) - self.usage[project]))
 
     async def reconcile(self) -> int:
         """Check the usage ledger (and this server's counts) against the stored data, project by project,
@@ -622,7 +609,7 @@ class Store:
                 led = int(await c.fetchval("SELECT bytes FROM usage WHERE project=$1", project) or 0)
                 mem = self.usage.get(project, 0) - self.pending.get(project, 0)
                 if now != led or now != mem:
-                    await self._recount(project, c)
+                    await self._recount(project)
                     wrong += 1
                     log.warning("usage of project %s… was %s in the ledger and %s counted here, but is %s: put right",
                                 project[:8], led, mem, now)
@@ -649,8 +636,8 @@ class Store:
             " + COALESCE((SELECT SUM(bytes) FROM reserved WHERE until>$1), 0)", now))
 
     # --- log ---------------------------------------------------------------------
-    async def head(self, project: str, c=None) -> int:
-        return await (c or self.db).fetchval("SELECT seq FROM head WHERE project=$1", project) or 0
+    async def head(self, project: str) -> int:
+        return await self.db.calls().fetchval("SELECT seq FROM head WHERE project=$1", project) or 0
 
     # --- creation codes (CodeBook) -----------------------------------------------------
     async def all_codes(self) -> list[tuple[str, str, str, str]]:
@@ -667,32 +654,54 @@ class Store:
                 out[r["project"]] = int(r["seq"])
         return out
 
-    async def floor(self, project: str, c=None) -> int:
+    async def floor(self, project: str) -> int:
         """Entries up to this sequence number were dropped by eviction."""
-        return await (c or self.db).fetchval("SELECT seq FROM floor WHERE project=$1", project) or 0
+        return await self.db.calls().fetchval("SELECT seq FROM floor WHERE project=$1", project) or 0
 
-    async def duplicate(self, project: str, data: bytes, c=None) -> int | None:
+    async def duplicate(self, project: str, data: bytes) -> int | None:
         """A replay of an update already stored (its seq), or already compacted away (0). Exact in a
         transaction holding the project (`locked`), which then stores it or not."""
-        h = hashlib.sha256(data).digest()
-        seq = await (c or self.db).fetchval(
-            "SELECT COALESCE((SELECT seq FROM log WHERE project=$1 AND h=$2 LIMIT 1),"
-            " (SELECT 0 FROM gone WHERE project=$1 AND h=$2), (SELECT 0 FROM kept WHERE project=$1 AND h=$2))", project, h)
+        seq = await self.db.calls().fetchval(f"SELECT {DUPLICATE}", project, hashlib.sha256(data).digest())
         return None if seq is None else int(seq)
 
-    async def append(self, project: str, data: bytes, sig: bytes, c: Tx | None = None) -> int:
-        if c is None:
-            async with self.locked(project) as c:
-                return await self.append(project, data, sig, c)
-        seq = await c.fetchval("INSERT INTO head(project, seq) VALUES ($1, 1) "
-                               "ON CONFLICT (project) DO UPDATE SET seq = head.seq + 1 RETURNING seq", project)
-        await c.execute("INSERT INTO log(project, seq, data, sig, h) VALUES ($1,$2,$3,$4,$5)",
-                        project, seq, data, sig, hashlib.sha256(data).digest())
-        await c.execute("INSERT INTO usage(project, bytes) VALUES ($1,$2) "
-                        "ON CONFLICT (project) DO UPDATE SET bytes = usage.bytes + excluded.bytes", project, len(data) + len(sig))
-        c.later.append(lambda: self._grew(project, len(data) + len(sig)))
-        c.later.append(lambda: self.evicted.discard(project))
-        return int(seq)
+    async def before_storing(self, project: str, data: bytes, revoked: dict[str, bytes]
+                             ) -> tuple[int | None, str | None, int, int, str | None]:
+        """In a transaction holding the project (`locked`), what storing the change `data` depends on, read at
+        once (each is a round trip to the database, while the project waits): whether it is a replay
+        (`duplicate`), the project's owner (None: not registered), its head, the database's timeline, and what
+        changed since its signature was checked against `revoked` (`changed`)."""
+        c = self.db.calls()
+        r = await c.fetchrow(f"SELECT {DUPLICATE} AS dup, (SELECT owner FROM projects WHERE project=$1) AS owner, "
+                             f"(SELECT seq FROM head WHERE project=$1) AS head, {c.TIMELINE} AS tl, {CURRENT}",
+                             project, hashlib.sha256(data).digest())
+        return (None if r["dup"] is None else int(r["dup"]), r["owner"], int(r["head"] or 0), int(r["tl"]),
+                self._changed(project, r, revoked))
+
+    async def changed(self, project: str, revoked: dict[str, bytes]) -> str | None:
+        """In a transaction holding the project, before storing what was checked against what this server knew of it
+        (that it wasn't deleted, the revocations `revoked`): None if that still holds; else "deleted" or "revoked",
+        another server having deleted it or revoked a key and the word (best effort) not having reached here yet. What
+        this server knew is then dropped, to be read again (Store.deleted, Store.revoked)."""
+        return self._changed(project, await self.db.calls().fetchrow(f"SELECT {CURRENT}", project), revoked)
+
+    def _changed(self, project: str, r, revoked: dict[str, bytes]) -> str | None:
+        found = "deleted" if r["deleted"] else "revoked" if int(r["revocations"]) != len(revoked) else None
+        if found:  # (revocations are only ever added: another one is a different count)
+            self._facts.drop(project)
+            self._revoked.drop(project)
+        return found
+
+    async def append(self, project: str, data: bytes, sig: bytes) -> int:
+        async with self.locked(project) as c:
+            seq = await c.fetchval("INSERT INTO head(project, seq) VALUES ($1, 1) "
+                                   "ON CONFLICT (project) DO UPDATE SET seq = head.seq + 1 RETURNING seq", project)
+            await c.execute("INSERT INTO log(project, seq, data, sig, h) VALUES ($1,$2,$3,$4,$5)",
+                            project, seq, data, sig, hashlib.sha256(data).digest())
+            await c.execute("INSERT INTO usage(project, bytes) VALUES ($1,$2) "
+                            "ON CONFLICT (project) DO UPDATE SET bytes = usage.bytes + excluded.bytes", project, len(data) + len(sig))
+            c.later.append(lambda: self._grew(project, len(data) + len(sig)))
+            c.later.append(lambda: self.evicted.discard(project))
+            return int(seq)
 
     async def same_entry(self, project: str, seq: int, h: bytes) -> bool | None:
         """Is the change numbered `seq` here the one with content hash `h` (a client's record of the
@@ -704,32 +713,30 @@ class Store:
             return None
         return any(bytes(r["h"]) == h for r in rows)
 
-    async def last_snapshot(self, project: str, c=None) -> int:
-        return await (c or self.db).fetchval("SELECT MAX(seq) FROM log WHERE project=$1 AND snap", project) or 0
+    async def last_snapshot(self, project: str) -> int:
+        return await self.db.calls().fetchval("SELECT MAX(seq) FROM log WHERE project=$1 AND snap", project) or 0
 
-    async def snapshot_delta(self, project: str, upto: int, size: int, c=None) -> int:
+    async def snapshot_delta(self, project: str, upto: int, size: int) -> int:
         """Bytes a snapshot would add (negative when it frees space)."""
-        r = await (c or self.db).fetchrow(
+        r = await self.db.calls().fetchrow(
             f"SELECT COALESCE(SUM({ENTRY_BYTES}), 0) AS freed, COUNT(*) FILTER (WHERE NOT snap) AS remembered, "
             "COUNT(*) FILTER (WHERE NOT snap AND octet_length(data)>=$4) AS kept, "
             "(SELECT COUNT(*) FROM gone WHERE project=$1 AND seq<=$3) AS forgotten FROM log WHERE project=$1 AND seq<=$2",
             project, upto, upto - GONE_KEEP, KEEP_BIG)
         return size - int(r["freed"]) + (r["remembered"] + r["kept"] - r["forgotten"]) * GONE_COST
 
-    async def snapshot(self, project: str, upto: int, data: bytes, sig: bytes, c: Tx | None = None) -> None:
-        if c is None:
-            async with self.locked(project) as c:
-                return await self.snapshot(project, upto, data, sig, c)
-        # remember what the snapshot replaces, so those updates can't be stored again
-        await c.execute("INSERT INTO gone(project, h, seq) SELECT project, h, seq FROM log "
-                        "WHERE project=$1 AND seq<=$2 AND NOT snap ON CONFLICT DO NOTHING", project, upto)
-        await c.execute("INSERT INTO kept(project, h) SELECT project, h FROM log WHERE project=$1 AND seq<=$2 AND NOT snap "
-                        "AND octet_length(data)>=$3 ON CONFLICT DO NOTHING", project, upto, KEEP_BIG)
-        await c.execute("DELETE FROM gone WHERE project=$1 AND seq<=$2", project, upto - GONE_KEEP)
-        await c.execute("DELETE FROM log WHERE project=$1 AND seq<=$2", project, upto)
-        await c.execute("INSERT INTO log(project, seq, snap, data, sig, h) VALUES ($1,$2,true,$3,$4,$5)",
-                        project, upto, data, sig, hashlib.sha256(data).digest())
-        await self._recount(project, c)
+    async def snapshot(self, project: str, upto: int, data: bytes, sig: bytes) -> None:
+        async with self.locked(project) as c:
+            # remember what the snapshot replaces, so those updates can't be stored again
+            await c.execute("INSERT INTO gone(project, h, seq) SELECT project, h, seq FROM log "
+                            "WHERE project=$1 AND seq<=$2 AND NOT snap ON CONFLICT DO NOTHING", project, upto)
+            await c.execute("INSERT INTO kept(project, h) SELECT project, h FROM log WHERE project=$1 AND seq<=$2 AND NOT snap "
+                            "AND octet_length(data)>=$3 ON CONFLICT DO NOTHING", project, upto, KEEP_BIG)
+            await c.execute("DELETE FROM gone WHERE project=$1 AND seq<=$2", project, upto - GONE_KEEP)
+            await c.execute("DELETE FROM log WHERE project=$1 AND seq<=$2", project, upto)
+            await c.execute("INSERT INTO log(project, seq, snap, data, sig, h) VALUES ($1,$2,true,$3,$4,$5)",
+                            project, upto, data, sig, hashlib.sha256(data).digest())
+            await self._recount(project)
 
     async def catch_up_start(self, project: str, since: int) -> int:
         """Where a catch-up from `since` begins: before the last snapshot, if `since` is behind it
@@ -777,7 +784,7 @@ class Store:
         """Personal keys the owner revoked: canonical pub -> owner's signature."""
         known = self._revoked.get(project)
         if known is None:
-            rows = await self.db.fetch("SELECT pub, sig FROM revoked WHERE project=$1", project)
+            rows = await self.db.calls().fetch("SELECT pub, sig FROM revoked WHERE project=$1", project)
             known = {c: r["sig"] for r in rows if (c := canonical_pub(r["pub"]))}
             self._revoked.put(project, known)
         return known
@@ -800,7 +807,7 @@ class Store:
         fact = self._facts.get(project)
         if fact is not None:
             return fact
-        r = await self.db.fetchrow(
+        r = await self.db.calls().fetchrow(
             "SELECT d.at, d.ts, d.sig, (SELECT relay FROM mode WHERE project=$1) AS relay "
             "FROM (SELECT 1) one LEFT JOIN deleted d ON d.project=$1", project)
         fact = (self._deleted_msg(r["at"], r["ts"], r["sig"]) if r["sig"] is not None else None,
@@ -821,58 +828,55 @@ class Store:
     async def deleted_count(self) -> int:
         return await self.db.fetchval("SELECT COUNT(*) FROM deleted")
 
-    async def set_mode(self, project: str, relay_only: bool, c: Tx | None = None) -> None:
-        if c is None:
-            async with self.locked(project) as c:
-                return await self.set_mode(project, relay_only, c)
-        await c.execute("INSERT INTO mode(project, relay) VALUES ($1,$2) "
-                        "ON CONFLICT (project) DO UPDATE SET relay=excluded.relay", project, relay_only)
-        if relay_only:  # forget everything we stored for this project, as eviction does
-            await self._forget_log(c, project)
-            await self._trash_files(project, c)
-            c.later.append(lambda: self.evicted.add(project))
-        else:
-            await self._recount(project, c)
-        c.later.append(lambda: self._facts.drop(project))  # (read again when asked)
-        c.later.append(lambda: self._told(project))
+    async def set_mode(self, project: str, relay_only: bool) -> None:
+        async with self.locked(project) as c:
+            await c.execute("INSERT INTO mode(project, relay) VALUES ($1,$2) "
+                            "ON CONFLICT (project) DO UPDATE SET relay=excluded.relay", project, relay_only)
+            if relay_only:  # forget everything we stored for this project, as eviction does
+                await self._forget_log(c, project)
+                await self._trash_files(project)
+                c.later.append(lambda: self.evicted.add(project))
+            else:
+                await self._recount(project)
+            c.later.append(lambda: self._facts.drop(project))  # (read again when asked)
+            c.later.append(lambda: self._told(project))
 
     # --- deleted for everyone ---------------------------------------------------------
     @staticmethod
     def _deleted_msg(at: float, ts: int, sig: bytes) -> dict:
         return {"t": "deleted", "at": int(at * 1000), "ts": ts, "s": b64e(sig)}
 
-    async def delete_project(self, project: str, sig: bytes, ts: int, c: Tx | None = None) -> dict:
+    async def delete_project(self, project: str, sig: bytes, ts: int) -> dict:
         """The owner deleted the project for everyone: forget what's stored and keep, for good, the
         fact (the owner's signature proves it), so that no copy can bring it back here."""
-        if c is None:
-            async with self.locked(project) as c:
-                return await self.delete_project(project, sig, ts, c)
-        await c.execute("INSERT INTO deleted(project, at, sig, ts) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING",
-                        project, time.time(), sig, ts)
-        # the tombstone above is all that's kept: its registration (owner, dates) goes too
-        for table in ("log", "gone", "kept", "head", "floor", "mode", "projects", "usage", "reserved"):
-            await c.execute(f"DELETE FROM {table} WHERE project=$1", project)
-        await self._trash_files(project, c)
-        r = await c.fetchrow("SELECT at, ts, sig FROM deleted WHERE project=$1", project)  # the first deletion's, if there were two
+        async with self.locked(project) as c:
+            await c.execute("INSERT INTO deleted(project, at, sig, ts) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING",
+                            project, time.time(), sig, ts)
+            # the tombstone above is all that's kept: its registration (owner, dates) goes too
+            for table in ("log", "gone", "kept", "head", "floor", "mode", "projects", "usage", "reserved"):
+                await c.execute(f"DELETE FROM {table} WHERE project=$1", project)
+            await self._trash_files(project)
+            r = await c.fetchrow("SELECT at, ts, sig FROM deleted WHERE project=$1", project)  # the first deletion's, if there were two
 
-        def forget() -> None:
-            self._facts.drop(project)
-            self.owners.pop(project, None)  # its bytes came off its owner in _recount (before this)
-            self.usage.pop(project, None)
-            self.seen.pop(project, None)
-            self.evicted.discard(project)
-        c.later.append(forget)
-        c.later.append(lambda: self._told(project))
-        return self._deleted_msg(r["at"], r["ts"], bytes(r["sig"]))
+            def forget() -> None:
+                self._facts.drop(project)
+                self.owners.pop(project, None)  # its bytes came off its owner in _recount (before this)
+                self.usage.pop(project, None)
+                self.seen.pop(project, None)
+                self.evicted.discard(project)
+            c.later.append(forget)
+            c.later.append(lambda: self._told(project))
+            return self._deleted_msg(r["at"], r["ts"], bytes(r["sig"]))
 
     # --- stored files ---------------------------------------------------------------
-    async def _trash_files(self, project: str, c: Tx) -> None:
-        """In `c`, holding the project: erase its stored files. Once it commits they no longer count or can be
-        fetched, and their content is erased in the background (see _reap)."""
-        await c.execute("INSERT INTO trash(project, id) SELECT project, id FROM stored WHERE project=$1 ON CONFLICT DO NOTHING", project)
-        await c.execute("DELETE FROM stored WHERE project=$1", project)
-        await self._recount(project, c)
-        c.later.append(self._kick_reaper)
+    async def _trash_files(self, project: str) -> None:
+        """Holding the project: erase its stored files. Once it commits they no longer count or can be fetched,
+        and their content is erased in the background (see _reap)."""
+        async with self.locked(project) as c:
+            await c.execute("INSERT INTO trash(project, id) SELECT project, id FROM stored WHERE project=$1 ON CONFLICT DO NOTHING", project)
+            await c.execute("DELETE FROM stored WHERE project=$1", project)
+            await self._recount(project)
+            c.later.append(self._kick_reaper)
 
     def _kick_reaper(self) -> None:
         if self._reaper is None or self._reaper.done():
@@ -902,28 +906,29 @@ class Store:
             await self._reaper
         await self._reap()
 
-    async def blob_size(self, project: str, bid: str, c=None) -> int | None:
+    async def blob_size(self, project: str, bid: str) -> int | None:
         """A stored file's size; None if it isn't stored (or is in the trash)."""
-        n = await (c or self.db).fetchval("SELECT size FROM stored WHERE project=$1 AND id=$2", project, bid)
+        n = await self.db.calls().fetchval("SELECT size FROM stored WHERE project=$1 AND id=$2", project, bid)
         return None if n is None else int(n)
 
-    async def has_blob(self, project: str, bid: str, c=None) -> bool:
-        return await self.blob_size(project, bid, c) is not None
+    async def has_blob(self, project: str, bid: str) -> bool:
+        return await self.blob_size(project, bid) is not None
 
     def reserve(self, project: str, n: int) -> None:
         """Count an upload in this server's memory while it's under way (`pending`; put_blob takes it back)."""
         self.pending[project] += n
         self._grew(project, n)
 
-    async def reserve_upload(self, project: str, n: int, c: Tx) -> str:
-        """In `c`, holding the project, once the upload is allowed (Policy.may_store): count it against the
-        project and its owner until put_blob, given the returned id, has stored it (or RESERVE_TIME has passed),
-        so that writes through any server meanwhile see it."""
+    async def reserve_upload(self, project: str, n: int) -> str:
+        """Holding the project, once the upload is allowed (Policy.may_store): count it against the project
+        and its owner until put_blob, given the returned id, has stored it (or RESERVE_TIME has passed), so
+        that writes through any server meanwhile see it."""
         rid = secrets.token_hex(8)
-        owner = await self.owner_of(project, c) or "default"
-        await c.execute("INSERT INTO reserved(id, project, owner, bytes, until) VALUES ($1,$2,$3,$4,$5)",
-                        rid, project, owner, n, time.time() + RESERVE_TIME)
-        c.later.append(lambda: self.reserve(project, n))
+        async with self.locked(project) as c:
+            owner = await self.owner_of(project) or "default"
+            await c.execute("INSERT INTO reserved(id, project, owner, bytes, until) VALUES ($1,$2,$3,$4,$5)",
+                            rid, project, owner, n, time.time() + RESERVE_TIME)
+            c.later.append(lambda: self.reserve(project, n))
         return rid
 
     async def put_blob(self, project: str, bid: str, data: bytes | memoryview, kind: str = "file",
@@ -942,10 +947,14 @@ class Store:
                     return False
                 await self.files.put(key, data)
                 async with self.locked(project) as c:
-                    await c.execute("INSERT INTO stored(project, id, size, kind) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING",
-                                    project, bid, n, kind)
-                    await c.execute("DELETE FROM trash WHERE project=$1 AND id=$2", project, bid)  # not to be erased now
-                    c.later.append(lambda: self.evicted.discard(project))
+                    if await c.execute("INSERT INTO stored(project, id, size, kind) SELECT $1,$2,$3,$4 WHERE NOT EXISTS "
+                                       "(SELECT 1 FROM deleted WHERE project=$1) ON CONFLICT DO NOTHING", project, bid, n, kind) \
+                            or not await c.fetchval("SELECT 1 FROM deleted WHERE project=$1", project):
+                        await c.execute("DELETE FROM trash WHERE project=$1 AND id=$2", project, bid)  # not to be erased now
+                        c.later.append(lambda: self.evicted.discard(project))
+                    else:  # deleted meanwhile, by a server whose word hadn't reached this one: what was uploaded goes too
+                        await c.execute("INSERT INTO trash(project, id) VALUES ($1,$2) ON CONFLICT DO NOTHING", project, bid)
+                        c.later.append(self._kick_reaper)
                 return True
         finally:
             self.pending[project] -= n
@@ -955,11 +964,11 @@ class Store:
             async with self.locked(project) as c:
                 if reservation is not None:
                     await c.execute("DELETE FROM reserved WHERE id=$1", reservation)
-                await self._recount(project, c)
+                await self._recount(project)
 
-    async def mark_file(self, project: str, bid: str, c=None) -> None:
+    async def mark_file(self, project: str, bid: str) -> None:
         """Content uploaded as a project file is a file, even if it was first stored as output."""
-        await (c or self.db).execute("UPDATE stored SET kind='file' WHERE project=$1 AND id=$2 AND kind<>'file'", project, bid)
+        await self.db.calls().execute("UPDATE stored SET kind='file' WHERE project=$1 AND id=$2 AND kind<>'file'", project, bid)
 
     async def delete_blob(self, project: str, bid: str, any_kind: bool) -> bool:
         async with self.locked(project) as c:
@@ -967,7 +976,7 @@ class Store:
                                 project, bid)
             if n:
                 await c.execute("INSERT INTO trash(project, id) VALUES ($1,$2) ON CONFLICT DO NOTHING", project, bid)
-                await self._recount(project, c)
+                await self._recount(project)
                 c.later.append(self._kick_reaper)
         return bool(n)
 

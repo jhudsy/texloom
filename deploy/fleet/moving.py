@@ -8,7 +8,7 @@ import subprocess
 
 from .common import Problem, say
 from .database import PSQL
-from .machines import Remote
+from .machines import File, Remote, put_script
 from .relays import CLI, SERVER, example_settings
 from .settings import Cluster, Machine
 
@@ -63,10 +63,13 @@ def carried(c: Cluster, m: Machine, old: dict) -> list[str]:
 SNAPSHOT = "/var/tmp/texloom-move-in"  # the moving server's database (SQLite) and codes files, on their way in
 
 
-def bucket_env(c: Cluster) -> str:
+def bucket_settings(c: Cluster) -> File:
+    """The bucket's settings, for the moving server's own texloom-server putting its files there: in a file (its secret
+    on a command line would show in `ps`), removed once they are."""
     b = c.bucket
-    return (f"TEXLOOM_S3_ENDPOINT={shlex.quote(b.get('endpoint', ''))} TEXLOOM_S3_REGION={shlex.quote(b.get('region', 'auto'))} "
-            f"TEXLOOM_S3_KEY_ID={shlex.quote(b.get('key_id', ''))} TEXLOOM_S3_SECRET={shlex.quote(c.secrets.get('s3', ''))}")
+    return File(f"{SNAPSHOT}/bucket.toml", "[s3]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in (
+        ("endpoint", b.get("endpoint", "")), ("region", b.get("region", "auto")), ("key_id", b.get("key_id", "")),
+        ("secret", c.secrets.get("s3", "")))), "600", "texloom:texloom")
 
 
 def take_out(c: Cluster, s: Remote, old: dict) -> None:
@@ -81,8 +84,10 @@ def take_out(c: Cluster, s: Remote, old: dict) -> None:
     steps = [f"rm -rf {SNAPSHOT} && install -d -o texloom -g texloom -m 700 {SNAPSHOT}",
              f"{server} --database {snap} --copy-database-from {shlex.quote(old['database'])}"]
     if not old["files"].startswith("s3://"):
-        steps.append(f"runuser -u texloom -- env {bucket_env(c)} {SERVER} --config /dev/null --data {shlex.quote(old['data'])} "
+        steps.append(put_script([bucket_settings(c)]).strip())
+        steps.append(f"runuser -u texloom -- {SERVER} --config {SNAPSHOT}/bucket.toml --data {shlex.quote(old['data'])} "
                      f"--database {snap} --files {shlex.quote(c.bucket['url'])} --files-restore {shlex.quote(old['files'] or old['folder'])}")
+        steps.append(f"rm -f {SNAPSHOT}/bucket.toml")
     elif old["files"].rstrip("/") != c.bucket.get("url", "").rstrip("/"):
         raise Problem(f"{s.m.name} keeps its files in {old['files']}, not the cluster's bucket: copy them across first")
     for i, f in enumerate(old["codes"]):
@@ -92,7 +97,7 @@ def take_out(c: Cluster, s: Remote, old: dict) -> None:
         out = s.run("cp -np /etc/texloom/texloom.toml /etc/texloom/texloom.toml.before-cluster\nsystemctl stop texloom\n"
                     + "\n".join(steps) + "\n")
     except Problem:
-        s.run("systemctl start texloom", check=False)
+        s.run(f"rm -f {SNAPSHOT}/bucket.toml; systemctl start texloom", check=False)
         raise Problem(f"moving {s.m.name}'s server in failed before anything of the cluster's changed, and it was started "
                       "again as it was. What went wrong: see above") from None
     for line in out.splitlines():

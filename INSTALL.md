@@ -410,7 +410,9 @@ It keeps every backup of the last 48 hours and one a day for 30 days (`KEEP_HOUR
 `HEALTHCHECK_URL` to a [healthchecks.io](https://healthchecks.io) check (or any URL pinged after each backup, and at
 `…/fail` when one fails) so that you hear when backups stop. **Keep the restic password somewhere else as well**: the
 backups can't be read without it (the copy in `/etc/texloom`, inside them, opens only with itself). Try a restore now and then (below): it's the only proof
-that the backups work.
+that the backups work. `ALSO_BACK_UP` names more of the machine to keep (another service's records, say), and
+`APPEND_ONLY=yes`, with keys that may only add to the backups, has the server forget and delete nothing, so that
+whoever takes it can't destroy them (old ones are then forgotten from elsewhere: CLUSTER.md, "Backups").
 
 To restore: `restic restore latest --target /root/restore`, then install the server and stop it, and put back
 

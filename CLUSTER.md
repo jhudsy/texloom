@@ -203,9 +203,13 @@ through the doors from then on.
 | monitoring | `/etc/prometheus/prometheus.yml`, `texloom-alerts.yml`, `alertmanager.yml`; Grafana's in `/etc/texloom/grafana.env` and `/etc/grafana/provisioning/` | `prometheus`, `grafana-server`, `prometheus-alertmanager` | `/var/lib/prometheus`, `/var/lib/grafana` |
 
 Everything listens on the machine's WireGuard address (or only on the machine itself), except nginx and SSH, and asks
-for a password where it can change something: PostgreSQL, Valkey, etcd (a user for Patroni, allowed only its own keys)
-and Patroni's API (to change its settings, restart or switch over; reading its state needs none). Valkey has a user
-for the relays, allowed only the commands they send and keys and channels starting `texloom:`. Changes made by hand to
+for a password where it can change something: PostgreSQL, Valkey, etcd (a user for Patroni, allowed only its own keys),
+the Sentinels, and Patroni's API (to change its settings, restart or switch over; reading its state needs none). Valkey
+has a user for the relays, allowed only the commands they send and keys and channels starting `texloom:`; the Sentinels
+one allowed only to say where the primary is, and the relays take only a primary among the settings' Valkey machines
+(`primaries` in their bus address), so a Sentinel misused can't send them, and their password, elsewhere. Asked through
+a door, a relay's `/api/health` says only whether it is well; which relay it is, its connections and what is wrong are
+for the doors' watcher and the tool, which ask on its private address. Changes made by hand to
 a file the tool writes are replaced at the next `apply`; change the settings instead.
 
 ## Day to day
@@ -230,8 +234,8 @@ a file the tool writes are replaced at the next `apply`; change the settings ins
   the secrets too (next).
 - **Changing every secret** (`deploy/cluster.py rotate cluster.toml`): after taking out a machine that is lost or no
   longer trusted, or now and then. It changes every secret the tool made (the database's and Valkey's passwords, the
-  admin token, the monitoring's, the backups' password) while everything runs: Valkey's users take the new passwords
-  beside the old until every part has them, PostgreSQL's roles change and their users follow at once, and the relays
+  admin token, the monitoring's, the backups' password) while everything runs: Valkey's and the Sentinels' users take
+  the new passwords beside the old until every part has them (no secret is put on a command line, where `ps` shows it), PostgreSQL's roles change and their users follow at once, and the relays
   restart one at a time (their apps reconnect to the others). Afterwards the old secrets work nowhere; keep a copy of
   the new `secrets/`. If it stops partway, run it again: it carries on with the same new secrets. It can't change a
   provider's keys (the bucket's, the backups' storage, a mail server's): make a new one there, put it in its file,
@@ -253,6 +257,8 @@ lost.
 repository = "b2:my-bucket:texloom"      # restic's: anywhere it can write, at another provider than the machines'
 keys_file = "secrets/backup-keys"         # its keys, as lines KEY=value (B2_ACCOUNT_ID=…, B2_ACCOUNT_KEY=…)
 healthcheck_url = "https://hc-ping.com/…"  # (optional) pinged after each backup: so you hear when they stop
+also = ["/var/lib/other"]                 # (optional) more of each relay's machine to keep: another service's records
+append_only = true                        # (optional) keys_file's keys may only add: below
 
 [backup.bucket_copy]                      # (optional) the stored files copied to a bucket at another provider
 url = "s3://texloom-copy"
@@ -269,6 +275,13 @@ folder on the relay making the backup (as big as every stored file, and a new re
 sent with restic. The tool makes the restic password, `secrets/restic-password`, the first time: **keep a copy of
 `cluster.toml` and `secrets/` somewhere else** (a password manager): every machine's settings are written from them,
 and the backups can't be read without that password.
+
+**Backups a relay can't delete** (`append_only = true`): whoever takes a relay's machine has the backups' keys. Give
+the relays keys that may only add (on B2, an application key without `deleteFiles`, on a bucket keeping old versions
+for a while; or restic's rest-server with `--append-only`), and they forget, prune and delete nothing, the bucket's copy
+included (what the bucket deletes stays in `current/`). Old backups are then forgotten from a machine of your own with
+keys that may delete, say once a day: `restic forget --tag texloom --group-by tags --keep-hourly 48 --keep-daily 30
+--prune` (and, with `bucket_copy`, `rclone sync` of the bucket to `current/` there, to drop what it deleted).
 
 Nothing else needs backing up: Valkey holds only what is soon out of date (live messages, who is connected where),
 etcd only which PostgreSQL is the primary, each relay's own folder only uploads in progress and its TeX Live cache

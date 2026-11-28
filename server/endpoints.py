@@ -113,7 +113,8 @@ class Endpoints:
             return web.Response(status=400, text="short upload")
         data = memoryview(signed)[len(prefix):]
         # checking the signature reads the whole file: on a worker thread, so live editing carries on
-        if not await asyncio.to_thread(verify, project, signed, sig, await self.store.revoked(project)):
+        revoked = await self.store.revoked(project)
+        if not await asyncio.to_thread(verify, project, signed, sig, revoked):
             return web.Response(status=403, text="bad signature")
         if await self.store.deleted(project):  # deleted while it was uploading
             return web.json_response({"code": "deleted"}, status=410)
@@ -122,16 +123,22 @@ class Endpoints:
         if await self.store.relay_only(project):
             return web.Response(status=409, text="project is relay-only: blobs are exchanged peer to peer")
         kind = "output" if request.headers.get("X-Kind") == "output" else "file"
-        async with self.store.locked(project) as c:  # the check and the reservation; not the (maybe slow) write
-            had, reservation = await self.store.has_blob(project, bid, c), None
+        async with self.store.locked(project):  # the check and the reservation; not the (maybe slow) write
+            # deleted, or a key revoked, through another relay that this one hadn't heard from yet (sent again, it is
+            # checked against what is revoked now)
+            if changed := await self.store.changed(project, revoked):
+                return web.json_response({"code": "deleted"}, status=410) if changed == "deleted" else \
+                    web.Response(status=503, text="try again", headers={"Retry-After": "1"})
+            had, reservation = await self.store.has_blob(project, bid), None
             if had:
                 if kind == "file":
-                    await self.store.mark_file(project, bid, c)
+                    await self.store.mark_file(project, bid)
                 refused = None
             else:
-                refused = await self.policy.may_store(project, len(data), self.policy.codes.check(request.headers.get("X-Create-Code")), c)
+                refused = await self.policy.may_store(project, len(data), self.policy.codes.check(request.headers.get("X-Create-Code")),
+                                                     await self.store.owner_of(project))
                 if not refused:  # counted from here, through any server (put_blob ends it)
-                    reservation = await self.store.reserve_upload(project, len(data), c)
+                    reservation = await self.store.reserve_upload(project, len(data))
         if had:
             return web.Response(status=200)
         if refused:
@@ -245,12 +252,12 @@ class Endpoints:
         if self.store.free_disk() - len(data) < limits.min_free or self.store.total + more > limits.max_bytes:
             return web.json_response({"code": "list-full"}, status=507)  # (the apps know this one)
         # checked and stored holding the owner, so writes under it through any server can't together pass it
-        async with self.store.owner_locked(owner) as c:
-            if allowance != UNLIMITED and more > 0 and await self.store.owner_total(owner, c) + more > allowance:
+        async with self.store.owner_locked(owner):
+            if allowance != UNLIMITED and more > 0 and await self.store.owner_total(owner) + more > allowance:
                 return web.json_response({"code": "list-full"}, status=507)
-            if not row and not await lists.room_for(owner, c):
+            if not row and not await lists.room_for(owner):
                 return web.json_response({"code": "list-full"}, status=507)
-            stored = await lists.put(lid, seq, data, owner, c)
+            stored = await lists.put(lid, seq, data, owner)
         if not stored:  # another update got there first (another server, say)
             now = await lists.meta(lid)
             return web.json_response({"seq": now[0] if now else 0}, status=409)

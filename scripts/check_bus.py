@@ -147,6 +147,12 @@ async def contract(kind: str, make: Callable[[], Bus]) -> None:
     check("setting a field with a time renews the whole hash's", await a.hgetall("alive") == {"a": b"1", "b": b"1"})
     await asyncio.sleep(0.4)
     check("which then runs out", await a.hgetall("alive") == {})
+    await b.hset("c:x", "9", b"other")
+    await a.hset_many({"c:x": {"1": b"a", "2": b"a"}, "c:y": {"3": b"a"}, "c:z": {}}, ttl=0.6)
+    check("many fields of many hashes set at once (a relay renewing its connections), the others' kept",
+          await b.hgetall("c:x") == {"9": b"other", "1": b"a", "2": b"a"} and await b.hgetall("c:y") == {"3": b"a"})
+    await asyncio.sleep(0.8)
+    check("each given the time", await b.hgetall("c:x") == {} and await b.hgetall("c:y") == {})
     check("nothing so far was a break", ea.breaks == 0 and eb.breaks == 0, (ea.breaks, eb.breaks))
     await a.close()
     await b.close()
@@ -325,8 +331,38 @@ def addresses() -> None:
         check(f"{wrong!r} is refused", refused)
 
 
+async def sentinels() -> None:
+    print("\n== asking a Sentinel where the primary is")
+    heard: list[bytes] = []
+
+    async def sentinel(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:  # (names 10.9.9.9:6379)
+        with contextlib.suppress(ConnectionError, asyncio.IncompleteReadError):
+            while line := await reader.readline():
+                heard.append(line)
+                if line.startswith(b"*"):
+                    args = [await reader.readline() and (await reader.readline()).strip() for _ in range(int(line[1:]))]
+                    heard.append(b" ".join(args))
+                    writer.write(b"*0\r\n" if args[0] == b"HELLO" else b"*2\r\n$8\r\n10.9.9.9\r\n$4\r\n6379\r\n")
+                    await writer.drain()
+    server = await asyncio.start_server(sentinel, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    try:
+        ok = await RespBus(f"redis+sentinel://relay:pw@127.0.0.1:{port}/texloom?primaries=10.9.9.9:6379")._address()
+        check("it is asked as the relay's user, with its password", b"HELLO 2 AUTH relay pw" in heard, heard)
+        check("the primary it names is taken if it's among `primaries`", ok == ("10.9.9.9", 6379), ok)
+        try:
+            await RespBus(f"redis+sentinel://relay:pw@127.0.0.1:{port}/texloom?primaries=10.77.0.1:6379,10.77.0.2:6379")._address()
+            why = ""
+        except BusError as e:
+            why = str(e)
+        check("and refused if it isn't", "isn't among `primaries`" in why, why)
+    finally:
+        server.close()
+
+
 async def main() -> int:
     addresses()
+    await sentinels()
     hub = Hub()
     await contract("in-process", lambda: MemoryBus(hub))
     await memory_breaks()

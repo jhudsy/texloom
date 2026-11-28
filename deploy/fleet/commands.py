@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .backups import backup_files, step_backup
 from .bus import (
-    SENTINEL_CLI,
+    sentinel_cli,
     current_valkey_primary,
     step_sentinel,
     step_valkey,
@@ -173,7 +173,7 @@ def status(c: Cluster, remotes: dict[str, Remote]) -> int:
             s += (f'echo "valkey $(u texloom-valkey) $(REDISCLI_AUTH={adm} valkey-cli -h 127.0.0.1 --user admin --no-auth-warning '
                   'info replication 2>/dev/null | grep -E "^role:|^master_link_status:" | tr -d "\\r" | tr "\\n" " " || echo unreachable)"\n')
         if m.has("sentinel"):
-            s += (f'echo "sentinel $(u texloom-sentinel) primary $({SENTINEL_CLI} sentinel get-master-addr-by-name texloom '
+            s += (f'echo "sentinel $(u texloom-sentinel) primary $({sentinel_cli(c)} sentinel get-master-addr-by-name texloom '
                   '2>/dev/null | head -1 || echo unknown)"\n')
         if c.of("monitoring"):
             s += 'echo "exporters $(for x in node postgres redis; do systemctl cat -q prometheus-$x-exporter >/dev/null 2>&1 && printf "%s %s " $x $(u prometheus-$x-exporter); done)"\n'
@@ -235,12 +235,21 @@ def rotate(c: Cluster, remotes: dict[str, Remote]) -> None:
         def valkey_both(r: Remote) -> None:
             r.run(put_script([valkey_users(c, old)]) + vadmin(c.secrets["valkey-admin"], old["valkey-admin"]) + f"""
 v acl load
-v config set masterauth {q(c.secrets['valkey-replica'])}
+printf %s {q(c.secrets['valkey-replica'])} | v -x config set masterauth
 v config rewrite
 """)
         parallel(valkey_both, R(c.of("valkey")))
-        parallel(lambda r: r.run(f"""out=$({SENTINEL_CLI} sentinel set texloom auth-pass {q(c.secrets['valkey-sentinel'])} 2>&1)
-[ "$out" = OK ] || {{ echo "sentinel set: $out" >&2; exit 1; }}
+        admin, was = c.secrets["valkey-admin"], old["valkey-admin"]
+        # the Sentinels' new passwords beside the old on every one first, then each logs in to the others with it
+        parallel(lambda r: r.run(vadmin(admin, was, sentinel=True) + f"""
+printf '>%s' {q(admin)} | s -x acl setuser default
+printf '>%s' {q(c.secrets['valkey-relay'])} | s -x acl setuser relay
+s sentinel flushconfig
+"""), R(c.of("sentinel")))
+        parallel(lambda r: r.run(vadmin(admin, sentinel=True) + f"""
+printf %s {q(admin)} | s -x sentinel config set sentinel-pass
+printf %s {q(c.secrets['valkey-sentinel'])} | s -x sentinel set texloom auth-pass
+s sentinel flushconfig
 """), R(c.of("sentinel")))
     say("== etcd: root's new password, and a new user for Patroni beside its old one")
     member = remotes[c.of("etcd")[0].name]
@@ -269,9 +278,8 @@ fi
         parallel(lambda r: step_exporters(c, r), R(c.machines))
         m = remotes[c.of("monitoring")[0].name]
         if c.monitoring.get("grafana", True):
-            m.run(f"grafana cli --homepath /usr/share/grafana admin reset-admin-password {q(c.secrets['grafana-admin'])} "
-                  ">/dev/null 2>&1 || grafana-cli --homepath /usr/share/grafana admin reset-admin-password "
-                  f"{q(c.secrets['grafana-admin'])} >/dev/null")
+            m.run(f"printf '%s\\n' {q(c.secrets['grafana-admin'])} | grafana cli --homepath /usr/share/grafana admin "
+                  "reset-admin-password --password-from-stdin >/dev/null")
         step_monitoring(c, m)
     if restic:
         say("== backups: restic's repository opened by the new password, not the old")
@@ -284,12 +292,20 @@ if ! RESTIC_PASSWORD_FILE="$new" restic cat config >/dev/null 2>&1; then
   RESTIC_PASSWORD_FILE="$was" restic key add --new-password-file "$new" >/dev/null
 fi
 id=$(RESTIC_PASSWORD_FILE="$was" restic key list --json 2>/dev/null | python3 -c 'import json,sys; print(next(k["id"] for k in json.load(sys.stdin) if k["current"]))' 2>/dev/null || true)
-[ -z "$id" ] || RESTIC_PASSWORD_FILE="$new" restic key remove "$id" >/dev/null
+[ -z "$id" ] || [ "${{APPEND_ONLY:-}}" = yes ] || RESTIC_PASSWORD_FILE="$new" restic key remove "$id" >/dev/null
 """)
+        if c.backup.get("append_only"):
+            say("   (the backups' keys may only add: remove the old password's key from where old backups are forgotten, "
+                "`restic key list`, then `restic key remove ID`)")
         parallel(lambda r: step_backup(c, r), R(c.of("relay")))
     if c.of("valkey"):
         say("== Valkey: the old passwords taken away")
         parallel(lambda r: r.run(put_script([valkey_users(c)]) + vadmin(c.secrets["valkey-admin"]) + "v acl load\n"), R(c.of("valkey")))
+        parallel(lambda r: r.run(vadmin(c.secrets["valkey-admin"], sentinel=True) + f"""
+printf '>%s' {q(c.secrets['valkey-admin'])} | s -x acl setuser default resetpass
+printf '>%s' {q(c.secrets['valkey-relay'])} | s -x acl setuser relay resetpass
+s sentinel flushconfig
+"""), R(c.of("sentinel")))
     for name in names:
         (c.secrets_dir / f"{name}.old").unlink(missing_ok=True)
     say("== done: the old secrets work nowhere now. Keep a copy of the new secrets/ (a password manager).")

@@ -571,7 +571,7 @@ class Relay:
                 **({"q": q, "tl": tl} if q else {})}
         try:
             await self.bus.publish(f"r:{relay}" if relay is not None else f"p:{project}",
-                                   json.dumps(head, separators=(",", ":")).encode() + b"\n" + text.encode())
+                                   json.dumps(head, separators=(",", ":")).encode() + b"\n", text.encode())
         except BusError as e:
             self._bus_trouble(e)
 
@@ -586,9 +586,9 @@ class Relay:
 
     def _from_bus(self, channel: str, data: bytes) -> None:
         """A message from another relay (a callback in the event loop): queued, and passed on in order, per project."""
-        head, _, body = bytes(data).partition(b"\n")
+        cut = data.find(b"\n")  # (the text is decoded from where it lies: no copy of what may be megabytes)
         try:
-            h = json.loads(head)
+            h = json.loads(data[:cut])
             project = h["p"]
         except (ValueError, KeyError, TypeError):
             log.warning("ignoring a message on the bus that isn't one of ours: %r", bytes(data[:80]))
@@ -596,7 +596,7 @@ class Relay:
         self._gone.discard(h.get("r"))  # (a message from a relay taken for gone: it's back, and its connections reachable)
         if h.get("r") == self.number or project not in self.rooms:
             return  # its own (it was passed on here first), or nobody here for it
-        self._inbox.setdefault(project, deque()).append((h, body.decode()))
+        self._inbox.setdefault(project, deque()).append((h, str(memoryview(data)[cut + 1:], "utf-8")))
         if project not in self._draining:
             self._draining[project] = asyncio.get_running_loop().create_task(self._drain(project))
 
@@ -706,10 +706,9 @@ class Relay:
 
     async def _rewrite(self) -> None:
         """Write this relay's entries again (renewing them, and after a bus that failed over and lost them)."""
-        for project, room in list(self.rooms.items()):
-            for ws in list(room):
-                if (c := self.conns.get(ws)) is not None:
-                    await self.bus.hset(f"c:{project}", str(c.id), str(self.number).encode(), ttl=CONN_TTL)
+        me = str(self.number).encode()
+        await self.bus.hset_many({f"c:{project}": {str(c.id): me for ws in room if (c := self.conns.get(ws)) is not None}
+                                  for project, room in list(self.rooms.items())}, ttl=CONN_TTL)
 
     async def _said_left(self, gone: set[int]) -> None:
         """Relays have gone without a word: their connections to projects someone here has open have left. Each relay
@@ -919,11 +918,14 @@ class Relay:
         """Why this relay refuses new connections just now (None: it takes them)."""
         return "stopping" if self.stopping else self.unhealthy()
 
-    async def health(self, _request: web.Request) -> web.Response:
-        """For a front door or a monitor: 200 if this relay takes new connections, else 503 saying why."""
+    async def health(self, request: web.Request) -> web.Response:
+        """For a front door or a monitor: 200 if this relay takes new connections, else 503 saying why. Asked through a
+        door (a reverse proxy naming the client), just that: which relay it is, its connections and what is wrong are
+        for the doors' watcher, the deploy tool and the operator, which ask it on its own address."""
         why = self.refusing()
-        return web.json_response({"ok": why is None, "relay": self.number, "connections": len(self.conns),
-                                  **({"why": why} if why else {})}, status=200 if why is None else 503)
+        details = {} if request.headers.get("X-Real-IP") else {
+            "relay": self.number, "connections": len(self.conns), **({"why": why} if why else {})}
+        return web.json_response({"ok": why is None, **details}, status=200 if why is None else 503)
 
     async def ws_handler(self, request: web.Request) -> web.WebSocketResponse:
         def refuse(why: str, error=web.HTTPServiceUnavailable, text: str = ""):
@@ -1185,7 +1187,7 @@ class Relay:
         finally:
             self.give_memory(conn, cost)
 
-    async def _up(self, project: str, ws, conn: Conn, msg: dict, relay_only: bool) -> None:
+    async def _up(self, project: str, ws, conn: Conn, msg: dict, relay_only: bool, again: bool = False) -> None:
         d, s = field(msg, "d", str), field(msg, "s", str)
         data, sig = b64d(d), b64d(s)
         revoked = await self.store.revoked(project)
@@ -1207,14 +1209,17 @@ class Relay:
         for _ in range(3):
             t0 = time.perf_counter()
             try:
-                async with self.store.locked(project) as c:
-                    dup = await self.store.duplicate(project, data, c)
-                    refused = None if dup is not None else await self.policy.may_store(project, len(data) + len(sig), conn.code, c)
+                async with self.store.locked(project):
+                    # (the timeline is the one this transaction commits on, if it does: it runs on one server)
+                    dup, owner, head, tl, changed = await self.store.before_storing(project, data, revoked)
+                    if changed == "revoked" and again:  # (what's revoked was read again just now: it is checked)
+                        changed = None
+                    refused = None if dup is not None or changed else await self.policy.may_store(
+                        project, len(data) + len(sig), conn.code, owner)
                     seq = None
-                    if dup is None and not refused:
-                        seq = await self.store.append(project, data, sig, c)
-                    recent = dup is not None and dup > 0 and dup > await self.store.head(project, c) - REPUBLISH_RECENT
-                    tl = await c.timeline()
+                    if dup is None and not refused and not changed:
+                        seq = await self.store.append(project, data, sig)
+                    recent = dup is not None and dup > 0 and dup > head - REPUBLISH_RECENT
             except Exception as e:
                 if unavailable(e):  # not stored: collaborators online still get it, and the app is told to try again
                     await self.broadcast(project, {"t": "up", "q": 0, "d": d, "s": s}, ws)
@@ -1222,6 +1227,10 @@ class Relay:
             if seq is not None:
                 METRICS.stored(time.perf_counter() - t0)
                 METRICS.inc("texloom_stores_total")
+            if changed:  # deleted, or a key revoked, through another relay that this one hadn't heard from yet
+                if changed == "revoked":
+                    return await self._up(project, ws, conn, msg, relay_only, again=True)  # (checked against it read again)
+                return await self._deleted_meanwhile(project, ws)
             await self._failover(tl)  # (a later timeline than this relay knew: it failed over before this was stored)
             if refused:
                 METRICS.inc("texloom_stores_refused_total")
@@ -1241,25 +1250,37 @@ class Relay:
                 break
         await ws.send_json({"t": "ack", "q": q, "id": msg.get("id")})
 
+    async def _deleted_meanwhile(self, project: str, ws) -> None:
+        """The project was deleted through another relay, whose word hadn't reached this one: its connection is told
+        (as one that connects after is: _serve), and closed."""
+        if (gone := await self.store.deleted(project)) is not None:
+            with contextlib.suppress(ConnectionError, RuntimeError):
+                await ws.send_json(gone)
+        asyncio.create_task(self.close_or_cut(ws, b"deleted"))
+
     async def _snap(self, project: str, ws, conn: Conn, msg: dict, relay_only: bool) -> None:
         upto = field(msg, "upto", int)
         data, sig = b64d(field(msg, "d", str)), b64d(field(msg, "s", str))
         if relay_only or self.store.owner(project) is None:
             return
-        if len(data) > MAX_SNAPSHOT or not await asyncio.to_thread(
-                verify, project, f"snap:{upto}:".encode() + data, sig, await self.store.revoked(project)):
+        revoked = await self.store.revoked(project)
+        if len(data) > MAX_SNAPSHOT or not await asyncio.to_thread(verify, project, f"snap:{upto}:".encode() + data, sig, revoked):
             await ws.send_json({"t": "err", "m": "rejected snapshot"})
             return
-        async with self.store.locked(project) as c:
+        async with self.store.locked(project):
+            if changed := await self.store.changed(project, revoked):  # (a snapshot sent later is checked again)
+                if changed == "deleted":
+                    await self._deleted_meanwhile(project, ws)
+                return
             # A snapshot must replace part of the log: after the previous snapshot (and anything
             # evicted), up to head.
-            after = max(await self.store.last_snapshot(project, c), await self.store.floor(project, c))
-            fits = after < upto <= await self.store.head(project, c)
+            after = max(await self.store.last_snapshot(project), await self.store.floor(project))
+            fits = after < upto <= await self.store.head(project)
             if fits:
-                delta = await self.store.snapshot_delta(project, upto, len(data) + len(sig), c)
-                if await self.policy.may_store(project, delta, conn.code, c):
+                delta = await self.store.snapshot_delta(project, upto, len(data) + len(sig))
+                if await self.policy.may_store(project, delta, conn.code, await self.store.owner_of(project)):
                     return  # over a limit: skip compaction; the log stays as it is
-                await self.store.snapshot(project, upto, data, sig, c)
+                await self.store.snapshot(project, upto, data, sig)
         if not fits:
             await ws.send_json({"t": "err", "m": "rejected snapshot"})
             return

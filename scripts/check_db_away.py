@@ -55,20 +55,20 @@ def failing(name: str, error: Exception):
 
 
 # as asyncpg raises them: a refused connection, and (what the lab saw, a primary's name gone) a name that doesn't resolve
-_duplicate = Store.duplicate
+_before_storing = Store.before_storing
 
 
-async def _slow_duplicate(self, *a, **kw):
+async def _slow_before_storing(self, *a, **kw):
     if slow:
         await asyncio.sleep(slow)
-    return await _duplicate(self, *a, **kw)
+    return await _before_storing(self, *a, **kw)
 
 
-Store.duplicate = _slow_duplicate  # type: ignore[method-assign]
+Store.before_storing = _slow_before_storing  # type: ignore[method-assign]
 
 for _name, _error in (("touch", ConnectionRefusedError(111, "Connect call failed")),
                       ("catch_up_start", ConnectionRefusedError(111, "Connect call failed")),
-                      ("duplicate", socket.gaierror(-2, "Name or service not known")),
+                      ("before_storing", socket.gaierror(-2, "Name or service not known")),
                       ("heads", ConnectionRefusedError(111, "Connect call failed"))):
     setattr(Store, _name, failing(_name, _error))
 

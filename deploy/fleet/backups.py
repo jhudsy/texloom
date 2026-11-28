@@ -23,6 +23,10 @@ def backup_files(c: Cluster) -> list[File]:
                 if line.strip() and not line.startswith("#")]
     if b.get("healthcheck_url"):
         env.append(f"HEALTHCHECK_URL={b['healthcheck_url']}")
+    if b.get("append_only"):
+        env.append("APPEND_ONLY=yes")
+    if b.get("also"):
+        env.append("ALSO_BACK_UP=" + " ".join(b["also"]))
     files = [File("/etc/texloom/restic-password", read("password_file", pw) + "\n", "600")]
     if copy := b.get("bucket_copy"):
         def remote(name: str, bucket: dict, secret: str) -> str:

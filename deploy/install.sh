@@ -37,6 +37,9 @@ if [ -z "${SKIP_BUILD:-}" ] || [ ! -f "$HERE/web/dist/index.html" ]; then
   (cd "$HERE/web" && npx tsc && npx vite build >/dev/null)
 fi
 (cd "$HERE" && uv export --frozen --no-dev --extra server --no-emit-project --format requirements-txt -q -o deploy/.requirements.txt)
+# TeXLoom itself, built here: built on the server, pip would fetch its build tools (hatchling) unchecked by any hash
+WHEEL=$(mktemp -d); trap 'rm -rf "$WHEEL"' EXIT
+(cd "$HERE" && uv build -q --wheel --out-dir "$WHEEL")
 
 echo "==> Copying code to $TARGET:$APP_DIR"
 # (a fresh machine may lack rsync, which the copy needs at both ends)
@@ -49,8 +52,9 @@ rsync -az --delete -e "ssh $SSH_OPTS" \
   --exclude /dist --exclude /packaging --exclude /.github --exclude .ruff_cache --exclude .pytest_cache \
   --exclude .git --exclude .venv --exclude node_modules --exclude /tex-assets --exclude /data \
   --exclude .claude --exclude '__pycache__' --exclude .DS_Store --exclude /build --exclude '*.egg-info' \
-  --exclude /.python-version --exclude /texloom.toml \
+  --exclude /.python-version --exclude /texloom.toml --exclude /.wheel \
   "$HERE/" "$TARGET:$APP_DIR/"
+rsync -az --delete -e "ssh $SSH_OPTS" "$WHEEL/" "$TARGET:$APP_DIR/.wheel/"
 
 echo "==> Installing on the server"
 ssh_ DOMAIN="$DOMAIN" APP_DIR="$APP_DIR" DATABASE="$DATABASE" TEXLIVE_MIRROR="$TEXLIVE_MIRROR" BUSYTEX_VERSION="$BUSYTEX_VERSION" BUSYTEX_SHA256="$BUSYTEX_SHA256" SKIP_CERT="${SKIP_CERT:-}" CERT_EMAIL="${CERT_EMAIL:-}" CERT_SERVER="${CERT_SERVER:-}" bash -s <<'REMOTE'
@@ -100,9 +104,9 @@ install -d -o texloom -g texloom -m 750 /var/lib/texloom
 install -d -m 700 /root/texloom-backups
 cd "$APP_DIR"
 python3 -m venv .venv
-.venv/bin/pip install -q --no-cache-dir --upgrade pip
+# (the system's pip, as Debian signed it: nothing fetched that isn't checked by its hash)
 .venv/bin/pip install -q --no-cache-dir --require-hashes -r deploy/.requirements.txt
-.venv/bin/pip install -q --no-cache-dir --no-deps .
+.venv/bin/pip install -q --no-cache-dir --no-deps --force-reinstall .wheel/*.whl
 chown -R root:root "$APP_DIR" && chmod -R a+rX "$APP_DIR"
 
 # PostgreSQL: a `texloom` database, which the texloom user reaches over the local socket (no password)

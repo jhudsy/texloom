@@ -62,15 +62,6 @@ Not broken, but costing more the longer it's left (label `tech-debt`), roughly m
   version (before 0.4.30) from reconnecting every second when refused, which goes once the admin page shows none connect.
   Left: renaming the `github` settings, and noting which app versions wrote to each stored project, so that what remains
   can be retired by evidence rather than judgement.
-- **The relays' busiest paths and failover** (found by the review of the `stateless-relays` branch, left for changes
-  of their own since they touch locking or the bus's protocol where every message goes):
-  [fewer database round trips for each stored change](https://github.com/jhudsy/texloom/issues/49),
-  [a project's transaction kept per task](https://github.com/jhudsy/texloom/issues/50),
-  [the bus's renewals in one pipeline, and fewer copies of large messages](https://github.com/jhudsy/texloom/issues/51),
-  [a change in flight to a lost primary retried sooner](https://github.com/jhudsy/texloom/issues/52).
-- **[Security hardening left from the several-relays review](https://github.com/jhudsy/texloom/issues/53)**: Sentinel
-  passwords, a deletion checked inside the store's transaction, the last secrets on command lines, backups a relay
-  can't delete, a pinned Grafana key.
 
 ## Parked
 

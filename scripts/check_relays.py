@@ -322,6 +322,10 @@ async def health(one: TestClient, two: TestClient) -> None:
         r = await client.get("/api/health")
         body = await r.json()
         check("its bus away for a few seconds: it says so (503, why)", r.status == 503 and "bus" in body.get("why", ""), body)
+        r = await client.get("/api/health", headers={"X-Real-IP": "203.0.113.9"})
+        body = await r.json()
+        check("asked through a door, just that (not which relay, its connections, or why)",
+              r.status == 503 and body == {"ok": False}, body)
         refused = False
         try:
             await App(client, keys).join()

@@ -10,6 +10,12 @@
 #   RESTIC_PASSWORD_FILE   the password backups are encrypted with: keep a copy somewhere else (without it they can't
 #                          be read; the copy inside them, with the settings, opens only with itself)
 #   KEEP_HOURLY, KEEP_DAILY  snapshots kept: every one of the last 48 hours, one a day for 30 days (the defaults)
+#   APPEND_ONLY=yes        (optional) this server's keys may only add to the backups (a B2 key without deleteFiles, on a
+#                          bucket keeping old versions; a rest-server --append-only): it forgets nothing, prunes nothing
+#                          and deletes nothing from the bucket's copy, so that whoever takes the server can't destroy the
+#                          backups. Old ones are forgotten from a machine with keys that may delete (INSTALL.md, "Backups")
+#   ALSO_BACK_UP           (optional) more of this machine's folders or files to keep, absolute paths separated by
+#                          spaces (another service's records, say)
 #   HEALTHCHECK_URL        (optional) pinged after each backup, and at …/fail when one fails: so that backups that
 #                          stop are noticed
 #   BUCKET_COPY            (optional) with stored files in a bucket: copy them to this rclone remote:path, in current/ (in
@@ -48,7 +54,11 @@ mapfile -t paths <<<"$out"
 for p in "${paths[@]}"; do
   case "$p" in /*) ;; *) echo "not a path to back up: $p" >&2; false;; esac
 done
-if [ -n "${BUCKET_COPY:-}" ]; then
+append_only=$([ "${APPEND_ONLY:-}" = yes ] && echo yes || true)
+if [ -n "${BUCKET_COPY:-}" ] && [ -n "$append_only" ]; then
+  # (adding only: what the bucket deletes stays in the copy, until it is tidied from elsewhere)
+  rclone --config /etc/texloom/rclone.conf copy --fast-list "source:$BUCKET_SOURCE" "$BUCKET_COPY/current"
+elif [ -n "${BUCKET_COPY:-}" ]; then
   # the bucket's files, copied; one deleted from it is moved aside in the copy and kept as long as the backups
   # (KEEP_DAILY days), not deleted there too: a mistake, or a relay misused, can't empty both
   rclone --config /etc/texloom/rclone.conf sync --fast-list "source:$BUCKET_SOURCE" "$BUCKET_COPY/current" \
@@ -60,11 +70,17 @@ fi
 restic cat config >/dev/null 2>&1 || { [ $? = 10 ] && restic init; }
 extra=(/etc/texloom)
 [ ! -d /etc/letsencrypt ] || extra+=(/etc/letsencrypt)  # (asking Let's Encrypt again after losing every door may wait days)
+read -ra also <<<"${ALSO_BACK_UP:-}"
+for p in "${also[@]}"; do
+  case "$p" in /*) [ ! -e "$p" ] || extra+=("$p");; *) echo "ALSO_BACK_UP: not an absolute path: $p" >&2; false;; esac
+done
 restic backup --retry-lock 30m --quiet --tag texloom --exclude '*/.incoming' -- "${paths[@]}" "${extra[@]}"
-restic forget --retry-lock 30m --quiet --tag texloom --group-by tags \
-  --keep-hourly "${KEEP_HOURLY:-48}" --keep-daily "${KEEP_DAILY:-30}"
-if [ "$(date +%H)" = "${PRUNE_HOUR:-03}" ]; then  # (removing forgotten snapshots' data is the heavy part: once a day)
-  restic prune --retry-lock 30m --quiet
+if [ -z "$append_only" ]; then
+  restic forget --retry-lock 30m --quiet --tag texloom --group-by tags \
+    --keep-hourly "${KEEP_HOURLY:-48}" --keep-daily "${KEEP_DAILY:-30}"
+  if [ "$(date +%H)" = "${PRUNE_HOUR:-03}" ]; then  # (removing forgotten snapshots' data is the heavy part: once a day)
+    restic prune --retry-lock 30m --quiet
+  fi
 fi
 ping ""
 echo "backed up: ${paths[*]} ${extra[*]}"
