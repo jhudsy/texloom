@@ -7,8 +7,9 @@ import shlex
 import subprocess
 
 from .common import Problem, say
+from .database import PSQL
 from .machines import Remote
-from .relays import SERVER, example_settings
+from .relays import CLI, SERVER, example_settings
 from .settings import Cluster, Machine
 
 # What a server install.sh set up used: its database, files and codes files (the settings file, /etc/texloom/env,
@@ -106,9 +107,9 @@ def bring_in(c: Cluster, s: Remote, t: Remote, primary: Remote, old: dict) -> No
     if s is not t:
         say(f"  copying it to {t.m.name}")
         t.run(f"rm -rf {SNAPSHOT} && install -d -m 700 {SNAPSHOT}")
-        send = subprocess.Popen(["ssh", *s.opts, s.target, f"{'' if s.root else 'sudo '}tar -C {SNAPSHOT} -c ."],
+        send = subprocess.Popen(s.argv(f"tar -C {SNAPSHOT} -c ."),
                                 stdout=subprocess.PIPE)
-        got = subprocess.run(["ssh", *t.opts, t.target, f"{'' if t.root else 'sudo '}tar -C {SNAPSHOT} -x"],
+        got = subprocess.run(t.argv(f"tar -C {SNAPSHOT} -x"),
                              stdin=send.stdout, capture_output=True, text=True, timeout=3600)
         send.stdout.close()
         if send.wait() != 0 or got.returncode != 0:
@@ -116,8 +117,8 @@ def bring_in(c: Cluster, s: Remote, t: Remote, primary: Remote, old: dict) -> No
             raise Problem(f"copying {s.m.name}'s database to {t.m.name} failed ({got.stderr.strip()[-500:]}): its server "
                           "was started again as it was")
         t.run(f"chown -R texloom:texloom {SNAPSHOT}")
-    psql = "cd /tmp; runuser -u postgres -- psql -h /var/run/postgresql -qtAX"
-    server = f"runuser -u texloom -- {SERVER} --config /etc/texloom/texloom.toml"
+    psql = f"cd /tmp; {PSQL}"
+    server = CLI
     say(f"  putting it into the cluster's database (from {t.m.name})")
     try:
         t.run("systemctl stop texloom")

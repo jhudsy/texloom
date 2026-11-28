@@ -141,8 +141,14 @@ CREATE TABLE IF NOT EXISTS codes (
 CREATE TABLE IF NOT EXISTS backups (id integer PRIMARY KEY, at double precision NOT NULL);
 """
 SCHEMA_POSTGRESQL = """
--- ciphertext doesn't compress: store it as it is, out of line, without trying
-ALTER TABLE log ALTER COLUMN data SET STORAGE EXTERNAL;
+-- ciphertext doesn't compress: store it as it is, out of line, without trying. Only if it isn't so already: ALTER TABLE
+-- needs the table to itself, so it waits for anything reading it (a backup's copy, for minutes) and every write waits
+-- behind it, on every relay (texloom-server --backup on another relay, in scripts/check_backup.py)
+DO $$ BEGIN
+  IF (SELECT attstorage FROM pg_attribute WHERE attrelid = to_regclass('log') AND attname = 'data') <> 'e' THEN
+    ALTER TABLE log ALTER COLUMN data SET STORAGE EXTERNAL;
+  END IF;
+END $$;
 """
 # Each table's primary key, for copying them in order (db.copy_tables), and the boolean columns
 TABLES = {"log": ("project", "seq"), "head": ("project",), "mode": ("project",), "stored": ("project", "id"),
@@ -650,11 +656,6 @@ class Store:
     async def all_codes(self) -> list[tuple[str, str, str, str]]:
         return await CodeTable(self.db).all()
 
-    async def put_code(self, code: str, size: str, label: str, until: str) -> None:
-        await CodeTable(self.db).put(code, size, label, until)
-
-    async def remove_code(self, code: str) -> bool:
-        return await CodeTable(self.db).remove(code)
 
     async def heads(self, projects: list[str]) -> dict[str, int]:
         """The heads of many projects at once (a relay's periodic check of the projects it has open)."""
@@ -975,13 +976,6 @@ class Store:
         return self.files.get(f"{project}/{bid}")
 
     # --- copies of the stored files, for backups and restores ------------------------
-    async def claim_backup(self, every: float) -> bool:
-        """Whether to make a backup now: none was begun in the last `every` seconds, by this server or another sharing
-        the database. Claimed at once, so that of several trying together, one does."""
-        now = time.time()
-        await self.db.execute("INSERT INTO backups (id, at) VALUES (1, 0) ON CONFLICT (id) DO NOTHING")
-        return await self.db.execute("UPDATE backups SET at = $1 WHERE id = 1 AND at <= $2", now, now - every) == 1
-
     async def files_to_folder(self, dest: Path) -> tuple[int, int]:
         """Make `dest` hold exactly the stored files (<project>/<id>), copying only those it lacks
         (a file never changes, so one already there is the same). Returns (copied, removed)."""
@@ -1047,6 +1041,18 @@ class Store:
             "SELECT l.project, octet_length(l.data) AS n FROM log l JOIN (SELECT project, MAX(seq) AS seq FROM log"
             " WHERE snap GROUP BY project) newest ON l.project = newest.project AND l.seq = newest.seq")}
         return modes, projects, apps, snaps
+
+
+async def claim_backup(url: str, every: float) -> bool:
+    """Whether to make a backup now: none was begun in the last `every` seconds, by this server or another sharing the
+    database. Claimed at once, so that of several trying together, one does (texloom-server --backup)."""
+    db = await connect(url, SCHEMA, SCHEMA_POSTGRESQL)
+    try:
+        now = time.time()
+        await db.execute("INSERT INTO backups (id, at) VALUES (1, 0) ON CONFLICT (id) DO NOTHING")
+        return await db.execute("UPDATE backups SET at = $1 WHERE id = 1 AND at <= $2", now, now - every) == 1
+    finally:
+        await db.close()
 
 
 async def copy_database(src_url: str, dst_url: str, progress=None, live: bool = False) -> dict[str, int]:

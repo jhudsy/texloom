@@ -6,7 +6,7 @@ import json
 import time
 
 from .common import PATRONI_TIMING, PG_VERSION, Problem, say
-from .machines import File, Remote, put_script, shas_script
+from .machines import File, Remote, changed, put_script, wait_script
 from .settings import Cluster, Machine
 
 
@@ -104,9 +104,19 @@ WantedBy=multi-user.target
 """
 
 
+ETCDCTL = "etcdctl --endpoints=http://127.0.0.1:2379"
+PSQL = "runuser -u postgres -- psql -h /var/run/postgresql -qtAX -v ON_ERROR_STOP=1"  # (run from /tmp: postgres can't read cwd)
+
+
+def set_passwords(passwords: dict[str, str]) -> str:
+    """A script setting PostgreSQL roles' passwords: the SQL on psql's input, not its command line (where `ps` shows it)."""
+    sql = "".join(f"ALTER ROLE {role} PASSWORD '{pw.replace(chr(39), chr(39) * 2)}';\n" for role, pw in passwords.items())
+    return f"cd /tmp\n{PSQL} -f - >/dev/null <<'SQL'\n{sql}SQL\n"
+
+
 def step_etcd(c: Cluster, r: Remote, state: str, members: list[Machine] | None = None) -> None:
     conf = etcd_conf(c, r.m, state, members)
-    if r.run(shas_script([conf.path])).split()[-1] == conf.sha and r.run("systemctl is-active etcd || true").strip() == "active":
+    if not changed(r, [conf]) and r.run("systemctl is-active etcd || true").strip() == "active":
         return  # (as it is: a restart would only cost the cluster a member for a moment)
     r.run(put_script([conf]) + """
 install -d -o etcd -g etcd -m 700 /var/lib/etcd/texloom
@@ -117,7 +127,7 @@ systemctl restart etcd --no-block
 
 def etcd_members(r: Remote) -> list[dict]:
     """etcd's members as one of them sees them: id (hex, as etcdctl takes it), name, peer address."""
-    out = json.loads(r.run("etcdctl --endpoints=http://127.0.0.1:2379 member list -w json"))
+    out = json.loads(r.run(f"{ETCDCTL} member list -w json"))
     return [{"id": format(x["ID"], "x"), "name": x.get("name", ""), "peer": (x.get("peerURLs") or [""])[0]}
             for x in out.get("members", [])]
 
@@ -129,7 +139,7 @@ def grow_etcd(c: Cluster, remotes: dict[str, Remote], started: list[Machine]) ->
     for x in etcd_members(live):
         if x["name"] not in wanted or f"http://{wanted[x['name']].wg}:2380" != x["peer"]:
             say(f"  etcd: taking out {x['name'] or x['peer']} (no longer in the settings)")
-            live.run(f"etcdctl --endpoints=http://127.0.0.1:2379 member remove {x['id']}")
+            live.run(f"{ETCDCTL} member remove {x['id']}")
     members = list(started)
     for m in c.of("etcd"):
         if m in started:
@@ -137,20 +147,17 @@ def grow_etcd(c: Cluster, remotes: dict[str, Remote], started: list[Machine]) ->
         say(f"  etcd: adding {m.name}")
         # (etcd refuses a change of members until it has settled after the last one: "unhealthy cluster")
         live.run(f"""for i in $(seq 30); do
-  if out=$(etcdctl --endpoints=http://127.0.0.1:2379 member add {m.name} --peer-urls=http://{m.wg}:2380 2>&1); then exit 0; fi
+  if out=$({ETCDCTL} member add {m.name} --peer-urls=http://{m.wg}:2380 2>&1); then exit 0; fi
   case "$out" in *"unhealthy cluster"*) sleep 2;; *) echo "$out" >&2; exit 1;; esac
 done
 echo "$out" >&2; exit 1""")
         members.append(m)
         step_etcd(c, remotes[m.name], "existing", members)
-        wait_etcd(c, remotes[m.name])
+        wait_etcd(remotes[m.name])
 
 
-def wait_etcd(c: Cluster, r: Remote) -> None:
-    r.run("""
-for i in $(seq 90); do etcdctl --endpoints=http://127.0.0.1:2379 endpoint health >/dev/null 2>&1 && exit 0; sleep 1; done
-echo "etcd didn't become healthy: journalctl -u etcd" >&2; exit 1
-""")
+def wait_etcd(r: Remote) -> None:
+    r.run(wait_script(f"{ETCDCTL} endpoint health >/dev/null 2>&1", 90, "etcd didn't become healthy: journalctl -u etcd"))
 
 
 def step_patroni(c: Cluster, r: Remote) -> None:
@@ -181,19 +188,16 @@ def primary_pg(c: Cluster, r: Remote, wait: float = 180) -> Machine:
 def step_database(c: Cluster, r: Remote) -> None:
     """The relays' role and database, on the primary (idempotent); and Patroni's timing, which a running cluster keeps in
     etcd (its settings file's bootstrap section is read only when the cluster is made)."""
-    r.run("patronictl -c /etc/patroni/config.yml edit-config --force --quiet "
-          + " ".join(f"-s {k}={v}" for k, v in PATRONI_TIMING.items()) + " >/dev/null 2>&1 || "
-          "patronictl -c /etc/patroni/config.yml edit-config --force "
-          + " ".join(f"-s {k}={v}" for k, v in PATRONI_TIMING.items()) + " >/dev/null\n")
-    pw = c.secrets["pg-texloom"].replace("'", "''")
+    timing = " ".join(f"-s {k}={v}" for k, v in PATRONI_TIMING.items())
+    r.run(f"patronictl -c /etc/patroni/config.yml edit-config --force --quiet {timing} >/dev/null 2>&1 || "
+          f"patronictl -c /etc/patroni/config.yml edit-config --force {timing} >/dev/null\n")
+    monitored = bool(c.of("monitoring"))
     r.run(f"""
 cd /tmp
-q() {{ runuser -u postgres -- psql -h /var/run/postgresql -qtAX -v ON_ERROR_STOP=1 "$@"; }}
+q() {{ {PSQL} "$@"; }}
 for i in $(seq 60); do q -c 'SELECT 1' >/dev/null 2>&1 && break; sleep 1; done
 [ "$(q -c "SELECT 1 FROM pg_roles WHERE rolname='texloom'")" = 1 ] || q -c "CREATE ROLE texloom LOGIN"
-q -c "ALTER ROLE texloom PASSWORD '{pw}'" >/dev/null
 [ "$(q -c "SELECT 1 FROM pg_database WHERE datname='texloom'")" = 1 ] || q -c "CREATE DATABASE texloom OWNER texloom"
-""" + ("" if not c.of("monitoring") else f"""
+""" + ("" if not monitored else """
 [ "$(q -c "SELECT 1 FROM pg_roles WHERE rolname='metrics'")" = 1 ] || q -c "CREATE ROLE metrics LOGIN IN ROLE pg_monitor"
-q -c "ALTER ROLE metrics PASSWORD '{c.secrets['pg-metrics'].replace("'", "''")}'" >/dev/null
-"""))
+""") + set_passwords({"texloom": c.secrets["pg-texloom"], **({"metrics": c.secrets["pg-metrics"]} if monitored else {})}))

@@ -8,6 +8,7 @@ import hashlib
 import ipaddress
 import shlex
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -26,9 +27,13 @@ class Remote:
         self.opts = [*c.ssh_opts, *(["-p", port] if port else []), "-o", "BatchMode=yes", "-o", "ControlMaster=auto",
                      "-o", f"ControlPath={control}/%C", "-o", "ControlPersist=120", "-o", "ServerAliveInterval=15"]
 
+    def argv(self, command: str) -> list[str]:
+        """The command line running `command` there, as root."""
+        return ["ssh", *self.opts, "-o", "ConnectTimeout=10", self.target, command if self.root else f"sudo {command}"]
+
     def run(self, script: str, check: bool = True, timeout: float = 1800) -> str:
         """Run a bash script there (as root), returning what it printed."""
-        cmd = ["ssh", *self.opts, "-o", "ConnectTimeout=10", self.target, "bash -s" if self.root else "sudo bash -s"]
+        cmd = self.argv("bash -s")
         p = subprocess.run(cmd, input="set -euo pipefail\nexport DEBIAN_FRONTEND=noninteractive\n" + script,
                            capture_output=True, text=True, timeout=timeout)
         if check and p.returncode != 0:
@@ -68,6 +73,26 @@ def shas_script(paths: list[str]) -> str:
                    for p in paths)
 
 
+def changed(r: Remote, files: list[File]) -> list[File]:
+    """Those of `files` that aren't on the machine as they should be (missing, or different)."""
+    there = dict(line.split(" ", 1) for line in r.run(shas_script([f.path for f in files])).splitlines()) if files else {}
+    return [f for f in files if there.get(f.path) != f.sha]
+
+
+def wait_script(check: str, seconds: int, why: str) -> str:
+    """A script waiting up to `seconds` for `check` (a shell command) to succeed, else failing saying `why`."""
+    return f"for i in $(seq {seconds}); do {check} && exit 0; sleep 1; done\necho {shlex.quote(why)} >&2; exit 1\n"
+
+
+def control_dir():
+    """A folder for SSH's shared connections: short, since macOS allows a socket's path 104 bytes."""
+    return tempfile.TemporaryDirectory(prefix="tl-", dir="/tmp" if Path("/tmp").is_dir() else None)
+
+
+def on(remotes: dict[str, Remote], machines: list[Machine]) -> list[Remote]:
+    return [remotes[m.name] for m in machines]
+
+
 def parallel(fn, items) -> list:
     """fn(item) for each item at once; the first Problem raised is raised here (after all have finished)."""
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(items))) as ex:
@@ -96,9 +121,8 @@ echo "sentinel_conf=$([ -f /etc/valkey/texloom-sentinel.conf ] && echo yes || ec
 echo "installed=$(dpkg-query -W -f='${Package} ${db:Status-Status}\n' 2>/dev/null | awk '$2=="installed"{print $1}' | tr '\n' ' ')"
 echo "ssh_port=$(sshd -T 2>/dev/null | awk '$1=="port"{print $2; exit}')"
 if [ -d /var/lib/postgresql ] && ls /etc/postgresql/*/* >/dev/null 2>&1; then echo "pg_clusters=$(ls -d /etc/postgresql/*/* | tr '\n' ' ')"; fi
-# the door's certificate: Let's Encrypt's (and how it is renewed), or one copied from a server that moved in
-if [ -d "/etc/letsencrypt/live/$SITE_NAME" ]; then
-  echo "cert=$(sed -n 's/^authenticator = //p' "/etc/letsencrypt/renewal/$SITE_NAME.conf" 2>/dev/null)"
+# the door's certificate: its own (Let's Encrypt's), or one copied from a server moving in
+if [ -d "/etc/letsencrypt/live/$SITE_NAME" ]; then echo "cert=own"
 elif [ -f "/etc/texloom/tls/$SITE_NAME.crt" ]; then echo "cert=copied"; fi
 """
 
@@ -153,6 +177,8 @@ def connect(c: Cluster, control: Path, tolerate: bool = False) -> dict[str, Remo
             m.facts = {"unreachable": str(e).splitlines()[-1][:200], "installed": set()}
     parallel(get, c.machines)
     give_wg_addresses(c)
+    for m in c.machines:
+        m.pubkey = m.facts.get("pubkey", "")
     if c.outside:
         remotes[c.outside.name] = Remote(c, c.outside, control)
     return remotes

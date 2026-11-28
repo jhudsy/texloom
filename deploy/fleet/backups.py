@@ -2,31 +2,20 @@
 
 from __future__ import annotations
 
-import secrets
 import shlex
 
-from .common import Problem, say
 from .machines import File, Remote, put_script
-from .settings import Cluster
+from .settings import RESTIC_PASSWORD, Cluster, read_beside
 
 
 def backup_files(c: Cluster) -> list[File]:
     """A relay's backup settings (deploy/texloom-backup): restic's repository, password and keys, and rclone's for the
     bucket's copy. Every relay has them: each tries every hour, and the first to begin makes the hour's backup."""
-    b, d = c.backup, c.path.parent
+    b = c.backup
 
     def read(setting: str, path: str) -> str:
-        try:
-            return (d / path).expanduser().read_text().strip()
-        except OSError as e:
-            raise Problem(f"[backup] {setting} {path}: {e.strerror}") from None
-    pw = b.get("password_file", "secrets/restic-password")
-    if not (d / pw).expanduser().exists() and pw == "secrets/restic-password":  # (made the first time, as the other secrets)
-        f = d / pw
-        f.parent.mkdir(mode=0o700, exist_ok=True)
-        f.write_text(secrets.token_urlsafe(32) + "\n")
-        f.chmod(0o600)
-        say(f"  backups: made a password for them in {f}: keep a copy somewhere else (without it they can't be read)")
+        return read_beside(c, f"[backup] {setting}", path)
+    pw = b.get("password_file", RESTIC_PASSWORD)
     env = [f"RESTIC_REPOSITORY={b['repository']}", "RESTIC_PASSWORD_FILE=/etc/texloom/restic-password",
            f"KEEP_HOURLY={int(b.get('keep_hourly', 48))}", f"KEEP_DAILY={int(b.get('keep_daily', 30))}"]
     if b.get("keys_file"):

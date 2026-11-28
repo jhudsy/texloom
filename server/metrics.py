@@ -71,7 +71,7 @@ class Metrics:
                 self.store_buckets[i] += 1
 
     def text(self, relay: Relay) -> str:
-        why = "stopping" if relay.stopping else relay.unhealthy()
+        why = relay.refusing()
         apps: dict[tuple, int] = defaultdict(int)
         for conn in relay.conns.values():
             apps[(("app", conn.app), ("version", conn.version))] += 1

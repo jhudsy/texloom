@@ -14,6 +14,7 @@ texloom-door-watch.service; needs nothing but Python.
 
 from __future__ import annotations
 
+import concurrent.futures
 import os
 import subprocess
 import sys
@@ -54,9 +55,9 @@ def render(listed: list[str], down: set[str]) -> str:
 
 
 def apply(text: str) -> None:
-    if UPSTREAM.exists() and UPSTREAM.read_text() == text:
-        return
     old = UPSTREAM.read_text() if UPSTREAM.exists() else None
+    if old == text:
+        return
     UPSTREAM.write_text(text)
     if subprocess.run(["nginx", "-t", "-q"], capture_output=True).returncode != 0:
         print("nginx refused the new upstream: put back", file=sys.stderr, flush=True)
@@ -72,8 +73,11 @@ def main() -> None:
     while True:
         listed = relays()
         if listed:
+            # every relay asked at once: one that doesn't answer (frozen) doesn't hold up noticing another
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(listed)) as ex:
+                answers = dict(zip(listed, ex.map(well, listed)))
             for a in listed:
-                ok = well(a)
+                ok = answers[a]
                 if ok == (a not in down):
                     streak[a] = 0
                     continue

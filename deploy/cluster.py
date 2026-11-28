@@ -31,13 +31,12 @@ from __future__ import annotations
 
 import argparse
 import sys
-import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # (deploy/fleet/, beside this file)
 from fleet.commands import apply, plan, retire, rotate, status  # noqa: E402
 from fleet.common import Problem, say  # noqa: E402
-from fleet.machines import connect  # noqa: E402
+from fleet.machines import connect, control_dir  # noqa: E402
 from fleet.settings import load, load_secrets, warnings  # noqa: E402
 
 
@@ -57,19 +56,14 @@ def main() -> int:
                 raise Problem("retire: name the machine (its address)")
             retire(c, a.machine)
             return 0
-        # (SSH's control sockets: a short path, since macOS allows 104 bytes for one)
-        with tempfile.TemporaryDirectory(prefix="tl-", dir="/tmp" if Path("/tmp").is_dir() else None) as control:
+        with control_dir() as control:
             remotes = connect(c, Path(control), tolerate=a.command in ("status", "rotate"))
             if a.command == "plan":
                 plan(c, remotes)
                 return 0
-            if a.command == "apply":
-                apply(c, remotes)
-                return 1 if status(c, remotes) else 0
-            if a.command == "rotate":
-                rotate(c, remotes)
-                return 1 if status(c, remotes) else 0
-            return 1 if status(c, remotes) else 0
+            if a.command in ("apply", "rotate"):
+                (apply if a.command == "apply" else rotate)(c, remotes)
+            return 1 if status(c, remotes) else 0  # (after apply and rotate too: whether every part is well)
     except Problem as e:
         print(f"cluster: {e}", file=sys.stderr)
         return 2

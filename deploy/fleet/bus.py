@@ -7,7 +7,7 @@ import shlex
 import time
 
 from .common import METRICS_ACL, RELAY_COMMANDS, REPLICA_ACL, SENTINEL_ACL, Problem, say
-from .machines import File, Remote, put_script, shas_script
+from .machines import File, Remote, changed, on, parallel, put_script
 from .settings import Cluster, Machine
 
 
@@ -50,13 +50,20 @@ def valkey_conf(c: Cluster, m: Machine, primary: Machine | None) -> File:
     return File("/etc/valkey/texloom-valkey.conf", "\n".join(lines) + "\n", "640", "valkey:valkey", once=True)
 
 
+SENTINEL_CLI = "valkey-cli -h 127.0.0.1 -p 26379"  # (a Sentinel listens on WireGuard and on the machine itself)
+
+
+def quorum(c: Cluster) -> int:
+    """How many Sentinels must agree that Valkey's primary is gone: a majority of them."""
+    return len(c.of("sentinel")) // 2 + 1
+
+
 def sentinel_conf(c: Cluster, m: Machine, primary: Machine) -> File:
-    quorum = len(c.of("sentinel")) // 2 + 1
     return File("/etc/valkey/texloom-sentinel.conf", "\n".join([
         "# Written once by deploy/cluster.py; the Sentinel keeps what it learns here.",
         f"bind {m.wg} 127.0.0.1", "port 26379", "protected-mode no", f"sentinel announce-ip {m.wg}",
         "dir /var/lib/valkey",
-        f"sentinel monitor texloom {primary.wg} 6379 {quorum}",
+        f"sentinel monitor texloom {primary.wg} 6379 {quorum(c)}",
         "sentinel auth-user texloom sentinel", f"sentinel auth-pass texloom {c.secrets['valkey-sentinel']}",
         "sentinel down-after-milliseconds texloom 5000", "sentinel failover-timeout texloom 60000",
         "sentinel parallel-syncs texloom 1", ""]), "640", "valkey:valkey", once=True)
@@ -89,7 +96,7 @@ def current_valkey_primary(c: Cluster, remotes: dict[str, Remote]) -> Machine:
     for m in c.of("sentinel"):
         if not m.facts.get("sentinel_conf") == "yes":
             continue
-        out = remotes[m.name].run("valkey-cli -h 127.0.0.1 -p 26379 sentinel get-master-addr-by-name texloom 2>/dev/null || true")
+        out = remotes[m.name].run(f"{SENTINEL_CLI} sentinel get-master-addr-by-name texloom 2>/dev/null || true")
         host = out.split()[0] if out.split() else ""
         for v in c.of("valkey"):
             if v.wg == host:
@@ -99,12 +106,12 @@ def current_valkey_primary(c: Cluster, remotes: dict[str, Remote]) -> Machine:
 
 def step_valkey(c: Cluster, r: Remote, primary: Machine) -> None:
     acl = valkey_users(c)
-    before = r.run(shas_script([acl.path])).split()[-1]
+    new_users = bool(changed(r, [acl]))
     r.run(put_script([acl, valkey_conf(c, r.m, primary), File("/etc/systemd/system/texloom-valkey.service", valkey_unit("valkey"))]) + f"""
 systemctl daemon-reload
 systemctl enable -q texloom-valkey
 if systemctl is-active -q texloom-valkey; then
-  {vadmin(c.secrets['valkey-admin']) + "v acl load" if before != acl.sha else ":"}
+  {vadmin(c.secrets['valkey-admin']) + "v acl load" if new_users else ":"}
 else systemctl start texloom-valkey; fi
 """)
 
@@ -117,7 +124,7 @@ systemctl is-active -q texloom-sentinel || systemctl start texloom-sentinel
 """)
 
 SENTINEL_KNOWS = r"""
-q() { valkey-cli -h 127.0.0.1 -p 26379 --json "$@"; }
+q() { valkey-cli -h 127.0.0.1 -p 26379 --json "$@"; }  # (SENTINEL_CLI)
 echo "replicas=$(q sentinel replicas texloom | tr -d '\n')"
 echo "sentinels=$(q sentinel sentinels texloom | tr -d '\n')"
 echo "primary=$(q sentinel master texloom | tr -d '\n')"
@@ -143,15 +150,15 @@ def tidy_sentinels(c: Cluster, remotes: dict[str, Remote]) -> None:
     in the settings told to forget it (SENTINEL RESET: one Sentinel at a time, waiting until it has found the rest
     again, so that they are never all relearning at once)."""
     valkeys, sentinels = {m.wg for m in c.of("valkey")}, {m.wg for m in c.of("sentinel")}
-    quorum = len(c.of("sentinel")) // 2 + 1
+    knows = dict(zip([m.name for m in c.of("sentinel")], parallel(sentinel_knows, on(remotes, c.of("sentinel")))))
     for m in c.of("sentinel"):
         r = remotes[m.name]
-        replicas, others, primary = sentinel_knows(r)
-        if str(primary.get("quorum")) != str(quorum):
-            r.run(f"valkey-cli -h 127.0.0.1 -p 26379 sentinel set texloom quorum {quorum} >/dev/null")
+        replicas, others, primary = knows[m.name]
+        if str(primary.get("quorum")) != str(quorum(c)):
+            r.run(f"{SENTINEL_CLI} sentinel set texloom quorum {quorum(c)} >/dev/null")
         if replicas - valkeys or others - sentinels:
             say(f"  {m.name}: its Sentinel forgets {', '.join(sorted((replicas - valkeys) | (others - sentinels)))} (no longer in the settings)")
-            r.run("valkey-cli -h 127.0.0.1 -p 26379 sentinel reset texloom >/dev/null")
+            r.run(f"{SENTINEL_CLI} sentinel reset texloom >/dev/null")
             t0 = time.monotonic()
             while time.monotonic() - t0 < 90:
                 time.sleep(3)

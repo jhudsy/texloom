@@ -39,7 +39,14 @@ def acme_files(c: Cluster, m: Machine) -> list[File]:
             File("/etc/letsencrypt/renewal-hooks/deploy/texloom-nginx", door_template("texloom-nginx"), "755")]
 
 
-def tls_file(c: Cluster, crt: str, key: str) -> File:
+# The door's certificate (the file tls.conf names) and when it expires (seconds since 1970; empty if none): for
+# `status` and for Prometheus (monitoring's CERT_METRIC)
+CERT_EXPIRY = r"""crt=$(sed -n 's/^ssl_certificate \(.*\);$/\1/p' /etc/texloom/door/tls.conf 2>/dev/null)
+end=$([ -n "$crt" ] && date -d "$(openssl x509 -enddate -noout -in "$crt" | cut -d= -f2)" +%s || true)
+"""
+
+
+def tls_file(crt: str, key: str) -> File:
     return File("/etc/texloom/door/tls.conf", door_template("tls.conf", CERT=crt, KEY=key))
 
 RELOAD = "if nginx -t -q 2>/dev/null; then systemctl reload nginx; else nginx -t; exit 1; fi\n"
@@ -69,14 +76,15 @@ def door_certificate(c: Cluster, r: Remote, outside: Remote | None) -> None:
             f"--non-interactive --agree-tos --quiet "
             + (f"--email {shlex.quote(c.acme['email'])} " if c.acme.get("email") else "--register-unsafely-without-email ")
             + (f"--server {shlex.quote(c.acme['server'])} " if c.acme.get("server") else ""))
-    have = r.m.facts.get("cert", "")  # ("webroot": its own; one certbot's nginx plugin got is converted by install.sh)
-    if have != "webroot":
+    have = r.m.facts.get("cert", "")  # ("own", "copied", or none)
+    if have != "own":
         out = r.run(f"certbot {args} 2>&1 && echo got || true")
         if "got" in out.split():
             say(f"  {r.m.name}: has its certificate from Let's Encrypt")
-            have = "webroot"
-        elif outside and outside.run(f"[ -f {live}/privkey.pem ] && echo yes || true").strip() == "yes":
-            crt, key = (outside.run(f"cat {live}/fullchain.pem"), outside.run(f"cat {live}/privkey.pem"))
+            have = "own"
+        elif outside and "-----END" in (pem := outside.run(f"cat {live}/fullchain.pem {live}/privkey.pem 2>/dev/null || true")):
+            cut = pem.index("-----BEGIN PRIVATE KEY") if "-----BEGIN PRIVATE KEY" in pem else pem.index("-----BEGIN EC PRIVATE KEY")
+            crt, key = pem[:cut], pem[cut:]
             r.run(put_script([File(f"/etc/texloom/tls/{c.name}.crt", crt), File(f"/etc/texloom/tls/{c.name}.key", key, "600")]))
             say(f"  {r.m.name}: uses the certificate of the server moving in until it can get its own (once {c.name} "
                 "points at the doors: run `apply` again then)")
@@ -86,9 +94,9 @@ def door_certificate(c: Cluster, r: Remote, outside: Remote | None) -> None:
                 f"point at them?); HTTPS waits for the next `apply`\n{out.strip()[-600:]}")
             return
     if have == "copied":
-        files, tidy = [tls_file(c, f"/etc/texloom/tls/{c.name}.crt", f"/etc/texloom/tls/{c.name}.key")], ""
+        files, tidy = [tls_file(f"/etc/texloom/tls/{c.name}.crt", f"/etc/texloom/tls/{c.name}.key")], ""
     else:
-        files, tidy = [tls_file(c, f"{live}/fullchain.pem", f"{live}/privkey.pem")], "rm -rf /etc/texloom/tls\n"
+        files, tidy = [tls_file(f"{live}/fullchain.pem", f"{live}/privkey.pem")], "rm -rf /etc/texloom/tls\n"
     r.run(put_script(files) + """if ! nginx -t -q 2>/dev/null; then
   nginx -t || true; rm -f /etc/texloom/door/tls.conf; systemctl reload nginx
   echo "nginx refused the door's HTTPS settings (above): left without HTTPS" >&2; exit 1

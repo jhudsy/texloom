@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import json
 
-from .common import HERE, Problem, say
+from .common import EXPORTER_PORTS, HERE, Problem, say
+from .doors import CERT_EXPIRY
 from .machines import File, Remote, put_script
 from .settings import Cluster, Machine
 
@@ -12,11 +13,8 @@ UNITS_WATCHED = r"(texloom.*|etcd|nginx|wg-quick@texloom|prometheus.*|grafana-se
 
 TEXTFILES = "/var/lib/prometheus/node-exporter"  # numbers node_exporter passes on from files (a door's certificate)
 
-CERT_METRIC = f"""#!/bin/sh
-# Written by deploy/cluster.py: this door's certificate's expiry, for Prometheus (node_exporter's textfile collector)
-crt=$(sed -n 's/^ssl_certificate \\(.*\\);$/\\1/p' /etc/texloom/door/tls.conf 2>/dev/null)
-[ -n "$crt" ] || exit 0
-end=$(date -d "$(openssl x509 -enddate -noout -in "$crt" | cut -d= -f2)" +%s)
+CERT_METRIC = "#!/bin/sh\n# Written by deploy/cluster.py: this door's certificate's expiry, for Prometheus (node_exporter's " \
+    "textfile collector)\n" + CERT_EXPIRY + f"""[ -n "$end" ] || exit 0
 printf '# HELP texloom_certificate_expiry_seconds when the door'"'"'s certificate expires\\n# TYPE texloom_certificate_expiry_seconds gauge\\ntexloom_certificate_expiry_seconds %s\\n' "$end" > {TEXTFILES}/texloom-cert.prom.new
 mv {TEXTFILES}/texloom-cert.prom.new {TEXTFILES}/texloom-cert.prom
 """
@@ -56,19 +54,19 @@ def step_exporters(c: Cluster, r: Remote) -> None:
     each of the cluster's services is running), PostgreSQL's and Valkey's exporters. Patroni, etcd and the relays
     have their own /metrics."""
     m, s = r.m, c.secrets
-    node = f"--web.listen-address={m.wg}:9100 --collector.systemd --collector.systemd.unit-include='{UNITS_WATCHED}' " \
+    node = f"--web.listen-address={m.wg}:{EXPORTER_PORTS['prometheus-node-exporter']} --collector.systemd --collector.systemd.unit-include='{UNITS_WATCHED}' " \
            f"--collector.textfile.directory={TEXTFILES}"
     files = [File("/etc/default/prometheus-node-exporter", f'# Written by deploy/cluster.py\nARGS="{node}"\n')]
     units = ["prometheus-node-exporter"]
     if m.has("postgresql"):
         files.append(File("/etc/default/prometheus-postgres-exporter", "# Written by deploy/cluster.py\n"
                           f"DATA_SOURCE_NAME='postgresql://metrics:{s['pg-metrics']}@127.0.0.1:5432/postgres?sslmode=disable'\n"
-                          f'ARGS="--web.listen-address={m.wg}:9187"\n', "640", "root:prometheus"))
+                          f'ARGS="--web.listen-address={m.wg}:{EXPORTER_PORTS["prometheus-postgres-exporter"]}"\n', "640", "root:prometheus"))
         units.append("prometheus-postgres-exporter")
     if m.has("valkey"):
         files.append(File("/etc/default/prometheus-redis-exporter", "# Written by deploy/cluster.py\n"
                           f"REDIS_ADDR=redis://127.0.0.1:6379\nREDIS_USER=metrics\nREDIS_PASSWORD={s['valkey-metrics']}\n"
-                          f'ARGS="--web.listen-address={m.wg}:9121"\n', "640", "root:prometheus"))
+                          f'ARGS="--web.listen-address={m.wg}:{EXPORTER_PORTS["prometheus-redis-exporter"]}"\n', "640", "root:prometheus"))
         units.append("prometheus-redis-exporter")
     files += [File(f"/etc/systemd/system/{u}.service.d/texloom.conf", AFTER_WG) for u in units]
     timer = ""
@@ -91,9 +89,10 @@ def prometheus_conf(c: Cluster) -> File:
                 "rule_files:\n  - /etc/prometheus/texloom-alerts.yml\n"
                 + ("alerting:\n  alertmanagers:\n    - static_configs:\n        - targets: ['127.0.0.1:9093']\n" if email else "")
                 + "scrape_configs:\n"
-                + job("node", 9100, c.machines) + job("relay", 8787, c.of("relay")) + job("patroni", 8008, c.of("postgresql"))
-                + job("postgresql", 9187, c.of("postgresql")) + job("etcd", 2379, c.of("etcd"))
-                + job("valkey", 9121, c.of("valkey")))
+                + job("node", EXPORTER_PORTS["prometheus-node-exporter"], c.machines) + job("relay", 8787, c.of("relay"))
+                + job("patroni", 8008, c.of("postgresql"))
+                + job("postgresql", EXPORTER_PORTS["prometheus-postgres-exporter"], c.of("postgresql"))
+                + job("etcd", 2379, c.of("etcd")) + job("valkey", EXPORTER_PORTS["prometheus-redis-exporter"], c.of("valkey")))
 
 
 def alertmanager_conf(c: Cluster) -> File:

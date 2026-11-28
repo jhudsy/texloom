@@ -14,6 +14,7 @@ import asyncio
 import sqlite3
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -56,6 +57,28 @@ def consistent(path: Path) -> tuple[bool, str]:
     return bool(rows) and not bad, f"{len(rows)} project(s), mismatched: {bad[:3]}"
 
 
+async def copy_holds_nothing(url: str, app: App) -> None:
+    """While a backup's copy reads the log (a snapshot, for minutes on a big database), another relay starts (its
+    tables made if missing) and a change is stored, at once. PostgreSQL's one-off ALTER TABLE, run on every start,
+    used to wait for the copy, and every write behind it."""
+    reading = await connect(url)
+    try:
+        async with reading.snapshot() as seen:
+            await seen.fetch("SELECT seq FROM log LIMIT 1")
+            t0 = time.monotonic()
+            try:
+                other = await asyncio.wait_for(connect(url, SCHEMA, SCHEMA_POSTGRESQL), 8)
+                await other.close()
+                await asyncio.wait_for(app.edit("while a copy reads"), 8)
+                ok = True
+            except (TimeoutError, AssertionError):
+                ok = False
+            check(f"while a backup's copy reads the database, another relay starts and a change is stored at once "
+                  f"({time.monotonic() - t0:.1f} s)", ok)
+    finally:
+        await reading.close()
+
+
 async def one(kind: str) -> None:
     print(f"{kind}:")
     with server(f"backup-{kind}", "--default-allowance", "unlimited", kind=kind) as srv:
@@ -66,6 +89,8 @@ async def one(kind: str) -> None:
         for i in range(3):
             await app.edit(f"before {i}")
         await fill(srv.database)
+        if kind == "postgresql":
+            await copy_holds_nothing(srv.database, app)
         writing = True
 
         async def keep_writing() -> None:

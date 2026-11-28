@@ -319,12 +319,15 @@ class Relay:
 
     async def connected(self, project: str) -> int:
         """How many connections the project has, on every relay (the bus's list; this relay's own if it can't be read)."""
+        here = len(self.rooms.get(project, ()))
         try:
+            if not self._gone:  # (the usual case: every entry counts, so its length is enough)
+                return max(here, await self.bus.hlen(f"c:{project}"))
             entries = await self.bus.hgetall(f"c:{project}")
         except BusError as e:
             self._bus_trouble(e)
-            return len(self.rooms.get(project, ()))
-        return max(len(self.rooms.get(project, ())), sum(1 for r in entries.values() if int(r) not in self._gone))
+            return here
+        return max(here, sum(1 for r in entries.values() if int(r) not in self._gone))
 
     # --- memory for big work: the server's budget, and each address's share of it -----------
     async def take_memory(self, conn: Conn, n: int) -> None:
@@ -518,8 +521,11 @@ class Relay:
 
         await self.bus.subscribe(f"r:{self.number}")  # (messages for one of this relay's connections)
         self._beating = asyncio.get_running_loop().create_task(self._beat())
-        self._checking = asyncio.get_running_loop().create_task(self._check_heads())
         self._pinging = asyncio.get_running_loop().create_task(self._ping_all())
+
+    def database_open(self) -> None:
+        """The database is open (after the bus is joined, at start-up): the head check starts."""
+        self._checking = asyncio.get_running_loop().create_task(self._check_heads())
 
     async def leave_bus(self) -> None:
         """When the server stops: no more heartbeats, and the other relays told at once that it has gone."""
@@ -527,9 +533,13 @@ class Relay:
             if task:
                 task.cancel()
         try:  # (marked long gone, so that the others tidy up anything of it left on the bus)
-            await self.bus.hset("alive", str(self.number), b"0", ttl=GONE_AFTER * 30)
+            await self._say_alive(0)
         except BusError:
             pass
+
+    async def _say_alive(self, at: float) -> None:
+        """This relay's heartbeat on the bus: when it was last alive (0: gone for good)."""
+        await self.bus.hset("alive", str(self.number), str(at).encode() if at else b"0", ttl=GONE_AFTER * 30)
 
     async def _ping_all(self) -> None:
         async def ping(ws) -> None:
@@ -673,7 +683,7 @@ class Relay:
             self._note_bus()
             try:
                 now = time.time()
-                await self.bus.hset("alive", str(self.number), str(now).encode(), ttl=GONE_AFTER * 30)
+                await self._say_alive(now)
                 if time.monotonic() - renewed > RENEW:
                     renewed = time.monotonic()
                     await self._rewrite()
@@ -735,7 +745,7 @@ class Relay:
             # have taken it for gone), so that the answers to what follows can reach its connections; then what other
             # relays passed on meanwhile, which was missed: stored projects read it from the database, and the apps of
             # sync-only ones (nothing stored to read) catch up from each other
-            await self.bus.hset("alive", str(self.number), str(time.time()).encode(), ttl=GONE_AFTER * 30)
+            await self._say_alive(time.time())
             await self._keep_number()
             await self._rewrite()
             await self._check_heads(once=True)
@@ -810,11 +820,8 @@ class Relay:
                 if self.bus.connected and not self._db_trouble and time.monotonic() - last < HEAD_CHECK:
                     continue
                 last = time.monotonic()
-            if self.policy.store is None:  # (the bus is joined before the database is open: nothing to read yet)
-                if once:
-                    return
-                last = 0.0
-                continue
+            if self.policy.store is None:  # (a break in the bus mended before the database was open: nothing to read)
+                return
             projects = [p for p in self.tracks if p in self.rooms]
             try:
                 await self._failover(await self.store.db.timeline())
@@ -908,9 +915,13 @@ class Relay:
             return "the database is unavailable"
         return None
 
+    def refusing(self) -> str | None:
+        """Why this relay refuses new connections just now (None: it takes them)."""
+        return "stopping" if self.stopping else self.unhealthy()
+
     async def health(self, _request: web.Request) -> web.Response:
         """For a front door or a monitor: 200 if this relay takes new connections, else 503 saying why."""
-        why = "stopping" if self.stopping else self.unhealthy()
+        why = self.refusing()
         return web.json_response({"ok": why is None, "relay": self.number, "connections": len(self.conns),
                                   **({"why": why} if why else {})}, status=200 if why is None else 503)
 
@@ -1053,6 +1064,8 @@ class Relay:
         waiting up to COMMAND_TIMEOUT), tell an app that keeps its connection alive to wait. Messages on a connection
         are handled in turn, so its pings wait too, and without this every app whose change was waiting took its
         relay for gone and connected again, all at once (the lab: collab:cut:a)."""
+        if not conn.ka:  # (an app that doesn't keep its connection alive isn't told to wait)
+            return await work
         task = asyncio.ensure_future(work)
         try:
             while True:

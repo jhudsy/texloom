@@ -100,12 +100,13 @@ def make_app(s: Settings) -> web.Application:
     opened: list[Store] = []
     sharing: list[asyncio.Task] = []  # keeping the creation codes up to date (Policy.keep_codes)
     bus = open_bus(s.bus)
+    alone = isinstance(bus, MemoryBus) and not bus.shared  # (one server: no other shares its database)
     held = contextlib.AsyncExitStack()  # the database's ALONE_LOCK, while it's held
 
     async def open_store() -> None:
         store = await Store.open(s.database, s.files, s.data, serving=True)
         log.info("database: %s", redact(s.database))
-        if isinstance(bus, MemoryBus) and not bus.shared and store.db.kind == "postgresql":
+        if alone and store.db.kind == "postgresql":
             # With no bus, a second server on this database would split each project's people into rooms that
             # never hear each other: refuse it (SQLite allows one server anyway). A connection holds the lock.
             if not await held.enter_async_context(store.db.lock(ALONE_LOCK)):
@@ -117,7 +118,8 @@ def make_app(s: Settings) -> web.Application:
         store.on_back = relay.db_back
         await store.start()
         await policy.load_codes()  # (before serving)
-        if s.codes.paths and not (isinstance(bus, MemoryBus) and not bus.shared):
+        relay.database_open()
+        if s.codes.paths and not alone:
             log.warning("codes files count on this server only, not on the others sharing its database: move their codes "
                         "into the database (texloom-server --import-codes-file FILE), then remove codes_file")
         sharing.append(asyncio.get_running_loop().create_task(policy.keep_codes()))

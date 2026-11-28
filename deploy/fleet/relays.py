@@ -9,7 +9,7 @@ import subprocess
 import tomllib
 
 from .common import HERE, ROOT, Problem, say
-from .machines import File, Remote, put_script
+from .machines import File, Remote, put_script, wait_script
 from .settings import Cluster, Machine
 
 
@@ -50,26 +50,36 @@ def database_url(c: Cluster) -> str:
 SERVER = "/var/www/texloom/.venv/bin/texloom-server"
 
 
+CLI = f"runuser -u texloom -- {SERVER} --config /etc/texloom/texloom.toml"  # (a relay's own command line)
+SETTINGS_GROUP = "chgrp texloom /etc/texloom/texloom.toml /etc/texloom/admin-token\n"  # (the relay reads them)
+
+
+def relay_files(c: Cluster, m: Machine) -> list[File]:
+    """A relay's settings and admin token (secrets in both: readable by root and the relay alone)."""
+    return [relay_settings(c, m), File("/etc/texloom/admin-token", c.secrets["admin-token"] + "\n", "640")]
+
+
+def wait_well(m: Machine, after: str = "") -> str:
+    """A script waiting until the relay on `m` says it's well."""
+    return wait_script(f"curl -sf --max-time 2 http://{m.wg}:8787/api/health >/dev/null", 60,
+                       f"the relay isn't well{after}: journalctl -u texloom")
+
+
 def step_relay(c: Cluster, r: Remote, first: bool) -> None:
     """The relay (and, on a door, nginx): install.sh itself, given this machine's settings first."""
-    files = [relay_settings(c, r.m), File("/etc/texloom/admin-token", c.secrets["admin-token"] + "\n", "640")]
-    r.run(put_script(files)
-          + "getent group texloom >/dev/null && chgrp texloom /etc/texloom/texloom.toml /etc/texloom/admin-token || true\n")
+    r.run(put_script(relay_files(c, r.m)) + f"getent group texloom >/dev/null && {SETTINGS_GROUP.strip()} || true\n")
     env = {**os.environ, "SSH_OPTS": " ".join(shlex.quote(o) for o in r.opts), "SKIP_CERT": "1",
            "SKIP_BUILD": "" if first else "1"}
     say(f"  {r.m.name}: install.sh")
     p = subprocess.run([str(HERE / "install.sh"), r.target, c.name], env=env, capture_output=True, text=True, timeout=3600)
     if p.returncode != 0:
         raise Problem(f"{r.m.name}: install.sh failed:\n{(p.stdout + p.stderr).strip()[-2500:]}")
-    r.run(f"""chgrp texloom /etc/texloom/texloom.toml /etc/texloom/admin-token
-for i in $(seq 60); do curl -sf --max-time 2 http://{r.m.wg}:8787/api/health >/dev/null && exit 0; sleep 1; done
-echo "the relay isn't well: journalctl -u texloom" >&2; exit 1
-""")
+    r.run(SETTINGS_GROUP + wait_well(r.m))
 
 
 def owner_code(c: Cluster, r: Remote) -> None:
     """The owner's creation code, once (codes are in the database: the same for every relay)."""
-    server = f"runuser -u texloom -- {SERVER} --config /etc/texloom/texloom.toml"
+    server = CLI
     out = r.run(f"""
 if ! {server} --list-codes | grep -qE '^[0-9A-Z]{{4}}-[0-9A-Z]{{4}}-'; then
   echo "owner=$({server} --add-code owner --allowance unlimited)"

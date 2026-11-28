@@ -220,6 +220,11 @@ async def _files_command(a: argparse.Namespace, files: Files) -> None:
         await store.close()
 
 
+def _until(a: argparse.Namespace):
+    """A new code's last day: --months from today, or --until (or none)."""
+    return add_months(today(), a.months) if a.months else a.until
+
+
 async def _code_change(a: argparse.Namespace, codes: CodeBook) -> None:
     """--add-code, --renew-code and --remove-code, in the database (its codes table alone)."""
     from .store import CodeTable
@@ -228,7 +233,7 @@ async def _code_change(a: argparse.Namespace, codes: CodeBook) -> None:
         rows = {r[0]: r for r in await store.all()}
         if a.add_code is not None:
             code = CodeBook.new_code()
-            until = add_months(today(), a.months) if a.months else a.until
+            until = _until(a)
             await store.put(CodeBook.normalize(code), a.allowance or "1G", a.add_code, until.isoformat() if until else "")
             print(code)
             return
@@ -343,13 +348,13 @@ async def _codes_command(a: argparse.Namespace, codes: CodeBook, files: Files) -
 async def _backup_command(a: argparse.Namespace, files: Files) -> int:
     """--backup: the database (as an SQLite file, whatever it is) and the stored files, as they are now."""
     from .files import FolderFiles
-    from .store import copy_database
+    from .store import claim_backup, copy_database
+    if not await claim_backup(a.database, a.backup_every * 60):
+        print(f"no backup: one was begun less than {a.backup_every:g} minutes ago (by this server, or another sharing "
+              "its database)", file=sys.stderr)
+        return 75
     store = await Store.open(a.database, files, a.data)
     try:
-        if not await store.claim_backup(a.backup_every * 60):
-            print(f"no backup: one was begun less than {a.backup_every:g} minutes ago (by this server, or another sharing "
-                  "its database)", file=sys.stderr)
-            return 75
         dest = a.backup.resolve()
         dest.mkdir(parents=True, exist_ok=True)
         dest.chmod(0o700)
@@ -444,11 +449,12 @@ def main() -> None:
     if a.files_for_backup is not None or a.files_restore is not None:
         asyncio.run(_files_command(a, files))
         return
+    if a.remove_code is not None:  # (a codes file named and no database: --remove-code is the database's)
+        sys.exit("--remove-code removes a code from the database: a codes file's code is removed by deleting its line there")
     if any(x is not None for x in (a.add_code, a.renew_code, a.purge_code)) or a.list_codes:
         # (--add-code and --renew-code here: a codes file named and no database, as servers kept codes before)
         if a.add_code is not None:
-            until = add_months(today(), a.months) if a.months else a.until
-            print(codes.add(a.add_code, a.allowance or "1G", until))
+            print(codes.add(a.add_code, a.allowance or "1G", _until(a)))
             return
         if a.renew_code is not None:
             try:

@@ -8,7 +8,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .common import PARTS, SECRETS, Problem
+from .common import PARTS, SECRETS, Problem, say
 
 
 @dataclass
@@ -169,24 +169,40 @@ def warnings(c: Cluster) -> list[str]:
     return out
 
 
+RESTIC_PASSWORD = "secrets/restic-password"  # (unless [backup] password_file names another)
+
+
+def new_secret(path: Path, nbytes: int = 24) -> str:
+    """A new secret, written to `path` (which only its owner may read), and returned."""
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    value = secrets.token_urlsafe(nbytes)
+    path.write_text(value + "\n")
+    path.chmod(0o600)
+    return value
+
+
+def read_beside(c: Cluster, setting: str, path: str) -> str:
+    """What the file a setting names holds (beside the settings file, if not absolute)."""
+    p = (c.path.parent / path).expanduser()
+    try:
+        return p.read_text().strip()
+    except OSError as e:
+        raise Problem(f"{setting} {p}: {e.strerror}") from None
+
+
 def load_secrets(c: Cluster, make: bool) -> None:
-    """The cluster's secrets, from secrets/ beside the settings (made there the first time, if `make`)."""
+    """The cluster's secrets, from secrets/ beside the settings (made there the first time, if `make`; the backups'
+    password too, with [backup], unless it names its own)."""
     d = c.secrets_dir
     for name in SECRETS:
         f = d / name
         if f.exists():
             c.secrets[name] = f.read_text().strip()
-        elif make:
-            d.mkdir(mode=0o700, exist_ok=True)
-            value = secrets.token_urlsafe(24)
-            f.write_text(value + "\n")
-            f.chmod(0o600)
-            c.secrets[name] = value
         else:
-            c.secrets[name] = "(made at apply)"
+            c.secrets[name] = new_secret(f) if make else "(made at apply)"
+    if make and c.backup and "password_file" not in c.backup and not (c.path.parent / RESTIC_PASSWORD).exists():
+        new_secret(c.path.parent / RESTIC_PASSWORD, 32)
+        say(f"  backups: made a password for them in {c.path.parent / RESTIC_PASSWORD}: keep a copy somewhere else "
+            "(without it they can't be read)")
     if sf := c.bucket.get("secret_file"):
-        p = (c.path.parent / sf).expanduser()
-        try:
-            c.secrets["s3"] = p.read_text().strip()
-        except OSError as e:
-            raise Problem(f"[bucket] secret_file {p}: {e.strerror}") from None
+        c.secrets["s3"] = read_beside(c, "[bucket] secret_file", sf)

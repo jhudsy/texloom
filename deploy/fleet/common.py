@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent  # deploy/ (install.sh, door/, monitoring/ beside the tool)
@@ -49,8 +50,10 @@ SECRETS = ("pg-superuser", "pg-replicator", "pg-texloom", "valkey-admin", "valke
            "valkey-replica", "admin-token", "pg-metrics", "valkey-metrics", "grafana-admin")
 
 # what the relays may send to Valkey (server/bus.py's COMMANDS), and what Sentinels and replicas need
-RELAY_COMMANDS = ("hello", "ping", "publish", "subscribe", "unsubscribe", "get", "set", "del", "incrby", "pexpire",
-                  "hset", "hget", "hdel", "hgetall", "hlen", "multi", "exec")
+sys.path.insert(0, str(ROOT))  # (the server's own list: server/bus.py needs nothing beyond Python's standard library)
+from server.bus import COMMANDS  # noqa: E402
+
+RELAY_COMMANDS = COMMANDS  # what the relays send Valkey: their Valkey user may send only these
 
 SENTINEL_ACL = ("+client +subscribe +publish +ping +info +multi +slaveof +replicaof +config +exec +role "
                 "&__sentinel__:hello")
