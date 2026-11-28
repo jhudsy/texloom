@@ -341,14 +341,22 @@ for i in $(seq 30); do curl -sf http://127.0.0.1:8787/api/health >/dev/null && e
     return out.returncode == 0
 
 
-def certificate_on_old(lab: Lab) -> bool:
-    """old's certificate, as install.sh gets one (certbot's nginx plugin), from Pebble."""
-    out = lab.on("old", f"certbot --nginx -d {NAME} --non-interactive --redirect --quiet --agree-tos "
-                        f"--register-unsafely-without-email --server {ACME}")
+def certificate_on_old(lab: Lab, plugin: bool) -> bool:
+    """old's certificate, from Pebble: as servers got one before deploy/door/ (`plugin`: certbot's nginx plugin, which
+    rewrote the site), or as install.sh gets one now (run again, as an update: certbot's webroot, the doors' way)."""
+    if plugin:
+        out = lab.on("old", f"certbot --nginx -d {NAME} --non-interactive --redirect --quiet --agree-tos "
+                            f"--register-unsafely-without-email --server {ACME}")
+        what = "it gets its certificate as servers did before (certbot's nginx plugin; Let's Encrypt being Pebble here)"
+    else:
+        env = {**os.environ, "CERT_SERVER": ACME, "SKIP_BUILD": "1",
+               "SSH_OPTS": " ".join([*lab.ssh[1:], "-p", str(SSH_PORT + NUMBER["old"])])}
+        out = subprocess.run([str(ROOT / "deploy" / "install.sh"), "root@127.0.0.1", NAME], env=env, capture_output=True,
+                             text=True, timeout=3600)
+        what = "install.sh, run again, gets it its certificate (the doors' way; Let's Encrypt being Pebble here)"
     lab.https = True
     ok = out.returncode == 0 and bool(lab.served("old")) and code_valid(lab.url("old"), OLD_CODE)
-    check("it gets its certificate as install.sh does (certbot's nginx plugin; Let's Encrypt being Pebble here)", ok,
-          out.stdout + out.stderr)
+    check(what, ok, (out.stdout + out.stderr)[-2000:])
     return ok
 
 
@@ -388,7 +396,7 @@ async def rehearse(lab: Lab, outside: bool) -> None:
     data = os.urandom(300_000)
     bid = put_file(lab.url("old"), keys, data)
     check("it keeps a project and a stored file", seen and get_file(lab.url("old"), keys, bid) == data)
-    if not certificate_on_old(lab):
+    if not certificate_on_old(lab, plugin=not outside):
         return
     olds = lab.served("old")
 
@@ -421,11 +429,23 @@ async def rehearse(lab: Lab, outside: bool) -> None:
         check("each door has its own certificate, though the name points only at old: each check is passed to the door "
               "that asked", own_certificates(lab, doors, ""), "")
         renewal = lab.on("old", f"grep '^authenticator' /etc/letsencrypt/renewal/{NAME}.conf").stdout
+        site = lab.on("old", f"grep -c 'managed by Certbot' /etc/nginx/sites-available/{NAME} || true").stdout.strip()
+        renewed = lab.on("old", f"certbot renew --cert-name {NAME} --force-renewal --no-random-sleep-on-renew --quiet "
+                                "&& echo renewed")
+        check("old's site, which certbot's nginx plugin had rewritten, is the doors' way now (its lines out, its own "
+              "kept), and its certificate renews through the doors", site == "0" and "renewed" in renewed.stdout,
+              (site, renewed.stdout + renewed.stderr[-500:]))
         check("old's certificate (certbot's nginx plugin's) is renewed through the doors from now on",
               "webroot" in renewal, renewal)
         print("again:")
     redirect = lab.on("b", f"curl -s -o /dev/null -w '%{{http_code}}' -H 'Host: {NAME}' http://127.0.0.1/").stdout
     check("plain HTTP is sent to HTTPS", redirect == "301", redirect)
+    wasm = lab.on("b", f"""f=/var/www/texloom/tex-assets/busytex/busytex.wasm
+size=$(curl -sk --resolve {NAME}:443:127.0.0.1 -H 'Accept-Encoding: gzip' -o /tmp/w.gz -w '%{{size_download}}' https://{NAME}/core/busytex/busytex.wasm)
+[ "$(gunzip -c /tmp/w.gz | sha256sum)" = "$(sha256sum < $f)" ] && echo "same $size $(stat -c %s $f)" || echo "differs $size" """).stdout.split()
+    check(f"the TeX engine is sent compressed ({int(wasm[1]) // 10**6 if len(wasm) > 1 else '?'} MB rather than "
+          f"{int(wasm[2]) // 10**6 if len(wasm) > 2 else '?'}), the same once unpacked",
+          len(wasm) == 3 and wasm[0] == "same" and int(wasm[1]) < int(wasm[2]) // 2, wasm)
     want = 2 * len(doors) + 3 * 2 + 3  # node and relay on each machine (all doors); Patroni, PostgreSQL, Valkey on a and b; etcd on 3
     up = []
     for _ in range(40):  # (Prometheus was just restarted: each target shows once it has been scraped)

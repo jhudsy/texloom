@@ -367,7 +367,6 @@ if [ -d /var/lib/postgresql ] && ls /etc/postgresql/*/* >/dev/null 2>&1; then ec
 if [ -d "/etc/letsencrypt/live/$SITE_NAME" ]; then
   echo "cert=$(sed -n 's/^authenticator = //p' "/etc/letsencrypt/renewal/$SITE_NAME.conf" 2>/dev/null)"
 elif [ -f "/etc/texloom/tls/$SITE_NAME.crt" ]; then echo "cert=copied"; fi
-echo "certbot_site=$(grep -qs 'managed by Certbot' "/etc/nginx/sites-available/$SITE_NAME" && echo yes || echo no)"
 """
 
 
@@ -1062,12 +1061,7 @@ def bring_in(c: Cluster, s: Remote, t: Remote, primary: Remote, old: dict) -> No
 def step_relay(c: Cluster, r: Remote, first: bool) -> None:
     """The relay (and, on a door, nginx): install.sh itself, given this machine's settings first."""
     files = [relay_settings(c, r.m), File("/etc/texloom/admin-token", c.secrets["admin-token"] + "\n", "640")]
-    site = f"/etc/nginx/sites-available/{c.name}"
-    tidy = ""
-    if c.certbot and r.m.facts.get("certbot_site") == "yes":  # (the doors' certificates are the tool's: see step_door)
-        say(f"  {r.m.name}: its nginx site, with certbot's lines, is kept as {site}.before-cluster and written afresh")
-        tidy = f"mv {shlex.quote(site)} {shlex.quote(site + '.before-cluster')}\n"
-    r.run(put_script(files) + tidy
+    r.run(put_script(files)
           + "getent group texloom >/dev/null && chgrp texloom /etc/texloom/texloom.toml /etc/texloom/admin-token || true\n")
     env = {**os.environ, "SSH_OPTS": " ".join(shlex.quote(o) for o in r.opts), "SKIP_CERT": "1",
            "SKIP_BUILD": "" if first else "1"}
@@ -1075,7 +1069,6 @@ def step_relay(c: Cluster, r: Remote, first: bool) -> None:
     p = subprocess.run([str(HERE / "install.sh"), r.target, c.name], env=env, capture_output=True, text=True, timeout=3600)
     if p.returncode != 0:
         raise Problem(f"{r.m.name}: install.sh failed:\n{(p.stdout + p.stderr).strip()[-2500:]}")
-    r.m.facts["certbot_site"] = "no"
     r.run(f"""chgrp texloom /etc/texloom/texloom.toml /etc/texloom/admin-token
 for i in $(seq 60); do curl -sf --max-time 2 http://{r.m.wg}:8787/api/health >/dev/null && exit 0; sleep 1; done
 echo "the relay isn't well: journalctl -u texloom" >&2; exit 1
@@ -1095,54 +1088,25 @@ fi
             say(f"  the owner's creation code (unlimited): {line[6:]} (keep it: it lets you store projects)")
 
 
+def door_template(name: str, **values: str) -> str:
+    """One of the door's nginx files (deploy/door/), as install.sh writes them for one server: @NAME@ filled in."""
+    text = (HERE / "door" / name).read_text()
+    for k, v in {"ACME_PORT": str(ACME_PORT), "ACME_DIR": ACME_DIR, **values}.items():
+        text = text.replace(f"@{k}@", v)
+    return text
+
+
 def acme_files(c: Cluster, m: Machine) -> list[File]:
     """Let's Encrypt's checks on a door: answered from its own folder, else passed to the other doors (whichever asked
     for a certificate has the answer); and the doors' own server for those, reached only over WireGuard."""
     others = "".join(f"    server {d.wg}:{ACME_PORT};\n" for d in c.of("door") if d is not m) or f"    server 127.0.0.1:{ACME_PORT};\n"
-    return [File("/etc/nginx/conf.d/texloom-acme.conf", f"""# Written by deploy/cluster.py: Let's Encrypt's checks, passed between the doors
-# plain HTTP goes to HTTPS (once a door has a certificate: /etc/texloom/door/tls.conf), but not a check
-map "$scheme:$request_uri" $texloom_to_https {{
-    "~^http:/\\.well-known/acme-challenge/" 0;
-    "~^http:" 1;
-    default 0;
-}}
-# the other doors, asked for a check this one has no answer to
-upstream texloom_acme_doors {{
-{others}}}
-# where the other doors ask this one (the firewall keeps this port to WireGuard)
-server {{
-    listen {ACME_PORT};
-    root {ACME_DIR};
-    location /.well-known/acme-challenge/ {{ try_files $uri =404; }}
-    location / {{ return 404; }}
-}}
-"""), File("/etc/texloom/door/acme.conf", f"""# Written by deploy/cluster.py, included in the site: Let's Encrypt's checks, answered here or by another door
-location ^~ /.well-known/acme-challenge/ {{
-    root {ACME_DIR};
-    try_files $uri @texloom_acme_doors;
-}}
-location @texloom_acme_doors {{
-    proxy_pass http://texloom_acme_doors;
-    proxy_next_upstream error timeout http_404;
-    proxy_connect_timeout 2s;
-}}
-"""), File("/etc/letsencrypt/renewal-hooks/deploy/texloom-nginx", "#!/bin/sh\n# Written by deploy/cluster.py: a renewed "
-           "certificate is used at once\nsystemctl reload nginx\n", "755")]
+    return [File("/etc/nginx/conf.d/texloom-acme.conf", door_template("texloom-acme.conf", DOORS=others)),
+            File("/etc/texloom/door/acme.conf", door_template("acme.conf")),
+            File("/etc/letsencrypt/renewal-hooks/deploy/texloom-nginx", door_template("texloom-nginx"), "755")]
 
 
 def tls_file(c: Cluster, crt: str, key: str) -> File:
-    return File("/etc/texloom/door/tls.conf", f"""# Written by deploy/cluster.py, included in the site: HTTPS, with this door's certificate
-listen 443 ssl;
-listen [::]:443 ssl;
-ssl_certificate {crt};
-ssl_certificate_key {key};
-ssl_protocols TLSv1.2 TLSv1.3;
-ssl_session_cache shared:texloom_tls:10m;
-ssl_session_timeout 1d;
-if ($texloom_to_https) {{
-    return 301 https://$host$request_uri;
-}}
-""")
+    return File("/etc/texloom/door/tls.conf", door_template("tls.conf", CERT=crt, KEY=key))
 
 
 RELOAD = "if nginx -t -q 2>/dev/null; then systemctl reload nginx; else nginx -t; exit 1; fi\n"
@@ -1213,22 +1177,15 @@ systemctl restart texloom-door-watch
 
 
 def door_certificate(c: Cluster, r: Remote, outside: Remote | None) -> None:
-    """This door's own certificate from Let's Encrypt (checked through any door), renewed by certbot's timer. One that
-    nginx's certbot plugin got (a server moved in) is renewed again through the doors from now on. A door that can't get
-    one yet (the name still points at a server moving in from outside) uses that server's, until it can."""
+    """This door's own certificate from Let's Encrypt (checked through any door), renewed by certbot's timer. A door that
+    can't get one yet (the name still points at a server moving in from outside) uses that server's, until it can."""
     live = f"/etc/letsencrypt/live/{c.name}"
     args = (f"certonly --webroot -w {ACME_DIR} -d {shlex.quote(c.name)} --cert-name {shlex.quote(c.name)} "
             f"--non-interactive --agree-tos --quiet "
             + (f"--email {shlex.quote(c.acme['email'])} " if c.acme.get("email") else "--register-unsafely-without-email ")
             + (f"--server {shlex.quote(c.acme['server'])} " if c.acme.get("server") else ""))
-    have = r.m.facts.get("cert", "")
-    if have and have != "copied" and have != "webroot":
-        say(f"  {r.m.name}: its certificate is renewed through the doors from now on (until now: {have})")
-        out = r.run(f"certbot {args} --force-renewal 2>&1 && echo got || true")
-        if "got" not in out.split():
-            say(f"  {r.m.name}: !! couldn't renew it through the doors yet, so certbot still renews it its old way, which "
-                f"fails with several doors: run `apply` again once {c.name} points at the doors\n{out.strip()[-600:]}")
-    elif have != "webroot":
+    have = r.m.facts.get("cert", "")  # ("webroot": its own; one certbot's nginx plugin got is converted by install.sh)
+    if have != "webroot":
         out = r.run(f"certbot {args} 2>&1 && echo got || true")
         if "got" in out.split():
             say(f"  {r.m.name}: has its certificate from Let's Encrypt")
@@ -1446,12 +1403,8 @@ def plan(c: Cluster, remotes: dict[str, Remote]) -> int:
         if m.name == c.move_in and (mover := moving(c, remotes)):
             lines[:0] = moving_lines(c, *mover)
         if m.has("door") and c.certbot:
-            if m.facts.get("certbot_site") == "yes":
-                lines.append(f"keep its nginx site (certbot's) as {c.name}.before-cluster: install.sh writes it afresh")
             if not m.facts.get("cert") or m.facts["cert"] == "copied":
                 lines.append(f"get a certificate for {c.name} from Let's Encrypt")
-            elif m.facts["cert"] != "webroot":
-                lines.append(f"renew its certificate through the doors (until now: {m.facts['cert']})")
         say(f"{m.name} ({m.address}, {m.wg}: {', '.join(m.runs)})")
         for line in lines or ["nothing to change"]:
             say(f"  {line}")

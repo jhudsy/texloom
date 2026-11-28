@@ -9,7 +9,7 @@
 # in /etc/texloom (texloom.toml, written once: edit it there), a systemd service on 127.0.0.1:8787
 # and an nginx site for the domain, plus a Let's Encrypt certificate via certbot. Other sites are
 # left alone. It keeps no backups: see INSTALL.md. Extra ssh options can be passed in SSH_OPTS;
-# set SKIP_CERT=1 to skip certbot, and SKIP_BUILD=1 to use the web app as last built. DATABASE=postgresql on the first install uses PostgreSQL (with a
+# set SKIP_CERT=1 to skip certbot (CERT_EMAIL for Let's Encrypt's notices), and SKIP_BUILD=1 to use the web app as last built. DATABASE=postgresql on the first install uses PostgreSQL (with a
 # `texloom` database) instead of SQLite; afterwards, the settings file says which it is, and a
 # `database` naming another machine (a hosted PostgreSQL) installs no PostgreSQL here.
 set -euo pipefail
@@ -53,7 +53,7 @@ rsync -az --delete -e "ssh $SSH_OPTS" \
   "$HERE/" "$TARGET:$APP_DIR/"
 
 echo "==> Installing on the server"
-ssh_ DOMAIN="$DOMAIN" APP_DIR="$APP_DIR" DATABASE="$DATABASE" TEXLIVE_MIRROR="$TEXLIVE_MIRROR" BUSYTEX_VERSION="$BUSYTEX_VERSION" BUSYTEX_SHA256="$BUSYTEX_SHA256" SKIP_CERT="${SKIP_CERT:-}" bash -s <<'REMOTE'
+ssh_ DOMAIN="$DOMAIN" APP_DIR="$APP_DIR" DATABASE="$DATABASE" TEXLIVE_MIRROR="$TEXLIVE_MIRROR" BUSYTEX_VERSION="$BUSYTEX_VERSION" BUSYTEX_SHA256="$BUSYTEX_SHA256" SKIP_CERT="${SKIP_CERT:-}" CERT_EMAIL="${CERT_EMAIL:-}" CERT_SERVER="${CERT_SERVER:-}" bash -s <<'REMOTE'
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 export PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1  # leave no caches behind
@@ -132,6 +132,11 @@ if [ "$(cat tex-assets/.version 2>/dev/null)" != "$BUSYTEX_VERSION" ]; then
 fi
 # fixes to the engine (e.g. biber and .bib files in folders); idempotent, on every deploy
 python3 deploy/patch-busytex.py tex-assets
+# a compressed copy of each large file, which nginx sends a browser that takes one (gzip_static): a new user's first
+# compile downloads ~80 MB rather than ~125 MB. Made again only for a file changed since (once per version)
+find tex-assets -type f \( -name '*.wasm' -o -name '*.data' -o -name '*.js' \) -size +100k | while read -r f; do
+  [ "$f.gz" -nt "$f" ] || gzip -6 -k -f "$f"
+done
 
 # settings: written once, then yours to edit (texloom-server --help lists every setting)
 install -d -o root -g texloom -m 750 /etc/texloom
@@ -260,6 +265,21 @@ upstream texloom_relays {
 UPSTREAM
 fi
 
+# Certificates, the same way on one server as on several doors (deploy/door/; CLUSTER.md, "Certificates"): Let's
+# Encrypt's checks answered from $ACME_DIR (and, with several doors, passed between them), HTTPS from
+# /etc/texloom/door/tls.conf once there is a certificate, certbot's timer renewing it the same way. Written once:
+# deploy/cluster.py rewrites them for several doors.
+ACME_DIR=/var/lib/texloom-acme
+door() {  # one of deploy/door/'s files, for this server alone: door NAME [CERT KEY]
+  sed -e "s#@ACME_PORT@#8788#g" -e "s#@ACME_DIR@#$ACME_DIR#g" -e 's#@DOORS@#    server 127.0.0.1:8788;\n#' \
+      -e "s#@CERT@#${2:-}#g" -e "s#@KEY@#${3:-}#g" "$APP_DIR/deploy/door/$1"
+}
+install -d -m 755 "$ACME_DIR" /etc/texloom/door /etc/letsencrypt/renewal-hooks/deploy
+[ -f /etc/nginx/conf.d/texloom-acme.conf ] || door texloom-acme.conf > /etc/nginx/conf.d/texloom-acme.conf
+[ -f /etc/texloom/door/acme.conf ] || door acme.conf > /etc/texloom/door/acme.conf
+door texloom-nginx > /etc/letsencrypt/renewal-hooks/deploy/texloom-nginx && chmod 755 /etc/letsencrypt/renewal-hooks/deploy/texloom-nginx
+LIVE=/etc/letsencrypt/live/$DOMAIN
+
 # nginx site. Static files are served by nginx; only /ws/ and /blob/ reach Python.
 # Written only on first install: certbot adds the TLS lines to this file afterwards.
 SITE=/etc/nginx/sites-available/$DOMAIN
@@ -290,6 +310,8 @@ server {
     expires \$texloom_html_expires;
     gzip on;
     gzip_types text/css application/javascript application/json image/svg+xml;
+    gzip_static on;  # (the TeX engine's large files, compressed once by install.sh)
+    gzip_vary on;
 
     # security headers (a location that sets its own add_header loses these: it repeats them all)
     add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https: wss: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" always;
@@ -413,10 +435,36 @@ else
   # Updating: add routes introduced since the site
   # was first written, before the catch-all /api/ location (certbot's lines stay as they are).
   cp "$SITE" "/root/texloom-backups/nginx-$DOMAIN.bak"
-  python3 - "$SITE" "$APP_DIR" <<'PY'
+  python3 - "$SITE" "$APP_DIR" "$DOMAIN" "$LIVE" <<'PY'
+import os
 import sys
-path, app_dir = sys.argv[1], sys.argv[2]
+path, app_dir, domain, live = sys.argv[1:5]
 site = open(path).read()
+# certbot's nginx plugin's HTTPS (how install.sh got certificates before deploy/door/): its lines (marked "managed by
+# Certbot") and its redirecting server block taken out, the site's own lines kept, `listen 80` put back. HTTPS is then
+# /etc/texloom/door/tls.conf, with the same certificate, as on several doors.
+if "# managed by Certbot" in site:
+    lines, blocks, depth, start = site.split("\n"), [], 0, None
+    for i, line in enumerate(lines):
+        if depth == 0 and line.startswith("server {"):
+            start = i
+        depth += line.count("{") - line.count("}")
+        if depth == 0 and start is not None:
+            blocks.append((start, i))
+            start = None
+    drop = {i for a, b in blocks if "return 404; # managed by Certbot" in "\n".join(lines[a:b + 1]) for i in range(a, b + 1)}
+    site = "\n".join(line for i, line in enumerate(lines) if i not in drop and "# managed by Certbot" not in line)
+    if "    listen 80;" not in site:
+        site = site.replace(f"    server_name {domain};\n", f"    listen 80;\n    listen [::]:80;\n    server_name {domain};\n", 1)
+    while "\n\n\n" in site:
+        site = site.replace("\n\n\n", "\n\n")
+    open(path, "w").write(site)
+    tls = "/etc/texloom/door/tls.conf"
+    if os.path.isdir(live) and not os.path.exists(tls):
+        text = open(f"{app_dir}/deploy/door/tls.conf").read()
+        open(tls, "w").write(text.replace("@CERT@", f"{live}/fullchain.pem").replace("@KEY@", f"{live}/privkey.pem"))
+        open("/root/texloom-backups/tls-new", "w").close()  # (taken away again if nginx refuses the change)
+    print("    nginx: HTTPS the doors' way (deploy/door/): certbot's lines taken out of the site, its certificate kept")
 blocks = {
     "location /api/list/": """    # project lists: slows anyone trying passwords or creation codes
     location /api/list/ {
@@ -493,6 +541,11 @@ if "include /etc/texloom/door/" not in site and f"    root {app_dir}/web/dist;\n
                         "    include /etc/texloom/door/*.conf;\n" + root, 1)
     open(path, "w").write(site)
     print("    nginx: the site includes /etc/texloom/door/ (several doors' certificates; nothing there on one server)")
+if "gzip_static on;" not in site and "    gzip on;\n" in site:  # the TeX engine's files sent compressed
+    site = site.replace("    gzip on;\n", "    gzip on;\n    gzip_static on;  # (the TeX engine's large files, compressed once by install.sh)\n"
+                        "    gzip_vary on;\n", 1)
+    open(path, "w").write(site)
+    print("    nginx: the TeX engine's files sent compressed (gzip_static)")
 anchor = "    location /api/ {"
 missing = "".join(b for k, b in blocks.items() if k not in site)
 if missing and anchor in site:
@@ -562,6 +615,7 @@ fi
 # (started if it isn't running: a package's service isn't always started when it is installed)
 if ! nginx -t -q || ! systemctl reload-or-restart nginx; then
   if [ -f "/root/texloom-backups/nginx-$DOMAIN.bak" ]; then
+    [ ! -f /root/texloom-backups/tls-new ] || rm -f /etc/texloom/door/tls.conf
     cp "/root/texloom-backups/nginx-$DOMAIN.bak" "$SITE"; systemctl reload-or-restart nginx; echo "nginx update failed: restored"
   else
     echo "nginx refused the site: nginx -t, and journalctl -u nginx"
@@ -570,9 +624,39 @@ if ! nginx -t -q || ! systemctl reload-or-restart nginx; then
 fi
 rm -rf /root/texloom-backups  # only needed until nginx accepted the change
 
-# TLS certificate (uses the server's existing Let's Encrypt account if there is one)
-if [ -z "$SKIP_CERT" ] && [ ! -d "/etc/letsencrypt/live/$DOMAIN" ]; then
-  certbot --nginx -d "$DOMAIN" --non-interactive --redirect --quiet
+# The certificate (registering with Let's Encrypt the first time, accepting its subscriber agreement; CERT_EMAIL for its
+# notices, CERT_SERVER for another ACME server, e.g. its staging one)
+if [ -z "$SKIP_CERT" ] && [ ! -d "$LIVE" ]; then
+  if certbot certonly --webroot -w "$ACME_DIR" -d "$DOMAIN" --cert-name "$DOMAIN" --non-interactive --agree-tos --quiet \
+       $([ -n "${CERT_EMAIL:-}" ] && echo "--email $CERT_EMAIL" || echo --register-unsafely-without-email) \
+       ${CERT_SERVER:+--server "$CERT_SERVER"}; then
+    echo "    certificate: from Let's Encrypt"
+  else
+    echo "    no certificate yet: Let's Encrypt couldn't reach $DOMAIN here (does its DNS point at this server?). Run this again then"
+  fi
+fi
+# one certbot's nginx plugin got: renewed the doors' way from now on (its renewal settings changed; nothing is asked)
+if grep -qs '^authenticator = nginx' "/etc/letsencrypt/renewal/$DOMAIN.conf"; then
+  python3 - "/etc/letsencrypt/renewal/$DOMAIN.conf" "$ACME_DIR" "$DOMAIN" <<'PY'
+import re
+import sys
+path, folder, name = sys.argv[1:4]
+s = open(path).read()
+s = re.sub(r"(?m)^authenticator = nginx$", "authenticator = webroot", s)
+s = re.sub(r"(?m)^installer = nginx\n", "", s)
+if "webroot_path" not in s:
+    s = s.replace("[renewalparams]\n", f"[renewalparams]\nwebroot_path = {folder},\n", 1)
+if "[[webroot_map]]" not in s:
+    s = s.rstrip("\n") + f"\n[[webroot_map]]\n{name} = {folder}\n"
+open(path, "w").write(s)
+PY
+  echo "    certificate: renewed the doors' way from now on (certbot's webroot, not its nginx plugin)"
+fi
+if [ -z "$SKIP_CERT" ] && [ -d "$LIVE" ] && [ ! -f /etc/texloom/door/tls.conf ]; then
+  door tls.conf "$LIVE/fullchain.pem" "$LIVE/privkey.pem" > /etc/texloom/door/tls.conf
+  if nginx -t -q 2>/dev/null; then systemctl reload nginx; else
+    nginx -t || true; rm -f /etc/texloom/door/tls.conf; systemctl reload nginx; echo "nginx refused HTTPS (above)"; exit 1
+  fi
 fi
 
 sleep 1

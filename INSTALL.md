@@ -48,16 +48,23 @@ checksum, so allow a few GB of disk):
 | the database (SQLite), stored files, TeX Live packages fetched on demand | `/var/lib/texloom` |
 | settings, the admin password | `/etc/texloom/texloom.toml`, `admin-token` (creation codes are in the database) |
 | a sandboxed systemd service on 127.0.0.1:8787, using at most 1 GB of memory (`MemoryMax`) | `texloom.service` |
-| an nginx site with rate limits and security headers, and a Let's Encrypt certificate | `/etc/nginx/sites-available/<domain>` |
+| an nginx site with rate limits and security headers | `/etc/nginx/sites-available/<domain>` |
+| a Let's Encrypt certificate (certbot, renewed by its timer), and HTTPS in the site, the same way as on [several doors](CLUSTER.md#certificates) | `/etc/letsencrypt`, `/etc/texloom/door/` |
 
 The first run prints the owner's creation code (unlimited storage) and where the admin page is.
 `texloom.toml` is written once, from then on it's yours: later runs don't change it. Options:
-`SSH_OPTS="-p 2222"`, `SKIP_CERT=1` (no certificate yet, e.g. before DNS points at the server),
+`SSH_OPTS="-p 2222"`, `SKIP_CERT=1` (no certificate yet, e.g. before DNS points at the server; without it, a run
+that can't get one says so, and the next run tries again), `CERT_EMAIL=you@example.org` (Let's Encrypt's notices;
+the first certificate registers with Let's Encrypt, accepting its subscriber agreement),
 `TEXLIVE_MIRROR=https://…/systems/texlive/tlnet/` (a TeX Live mirror near the server, used first),
 `DATABASE=postgresql` (first install only: PostgreSQL instead of SQLite, with a `texloom` database
 the `texloom` user reaches over the local socket, no password).
 
-Then [set up backups](#backups): the script keeps none.
+A server whose certificate certbot's nginx plugin got (install.sh's way before) is moved to this way on its next
+update: certbot's lines come out of the site (anything else you added stays), and the same certificate is used and
+renewed. The site is backed up first, and put back if nginx refuses the change.
+
+Then [set up backups](#backups): the script installs the hourly job, which waits until you say where they go.
 
 ## Other ways to give it HTTPS
 

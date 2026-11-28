@@ -196,7 +196,8 @@ through the doors from then on.
 | Valkey | `/etc/valkey/texloom-valkey.conf` (written once: Sentinels change it), users in `texloom-users.acl` | `texloom-valkey` | none kept (`save ""`): it holds only what is soon out of date |
 | Sentinel | `/etc/valkey/texloom-sentinel.conf` (written once: it keeps what it learns) | `texloom-sentinel` | |
 | relay | `/etc/texloom/texloom.toml`, `/etc/texloom/admin-token`; with `[backup]`, `backup.env`, `restic-password` (and `rclone.conf`) there | `texloom`, `texloom-backup.timer` | `/var/lib/texloom` (spooled uploads, the TeX Live cache, the backup's copy) |
-| door | nginx's site (install.sh's), which includes `/etc/texloom/door/*.conf` (HTTPS, and the certificate checks: `tls.conf`, `acme.conf`); the relays in `/etc/texloom/relays`, the upstream the watcher writes in `/etc/nginx/conf.d/texloom-relays.conf`; the checks passed between doors in `texloom-acme.conf` there | `nginx`, `texloom-door-watch`, certbot's timer | `/etc/letsencrypt` |
+| door | nginx's site (install.sh's), which includes `/etc/texloom/door/*.conf` (HTTPS, and the certificate checks: `tls.conf`, `acme.conf`, from
+[`deploy/door/`](deploy/door/), as on one server); the relays in `/etc/texloom/relays`, the upstream the watcher writes in `/etc/nginx/conf.d/texloom-relays.conf`; the checks passed between doors in `texloom-acme.conf` there | `nginx`, `texloom-door-watch`, certbot's timer | `/etc/letsencrypt` |
 | exporters (with `monitoring`) | `/etc/default/prometheus-node-exporter`, `-postgres-exporter`, `-redis-exporter` | those | |
 | monitoring | `/etc/prometheus/prometheus.yml`, `texloom-alerts.yml`, `alertmanager.yml`; Grafana's in `/etc/texloom/grafana.env` and `/etc/grafana/provisioning/` | `prometheus`, `grafana-server`, `prometheus-alertmanager` | `/var/lib/prometheus`, `/var/lib/grafana` |
 
