@@ -19,7 +19,9 @@ PG_VERSION = "17"  # Debian 13's
 # takes over once it has expired (15-25 s after the primary's machine is lost; Patroni's defaults, 30/10/10, took
 # 20-40 s, and apps waited about a minute in the rehearsal). Patroni asks that loop_wait + 2 * retry_timeout <= ttl.
 # Shorter would fail over at a network hiccup between the primary and etcd.
-PATRONI_TIMING = {"ttl": 20, "loop_wait": 5, "retry_timeout": 5}
+# And check_timeline: a standby on an older timeline than the primary's (one that was cut off and hasn't been
+# rewound yet) is never promoted, nor switched over to: it would bring back a history the cluster has left.
+PATRONI_DCS = {"ttl": 20, "loop_wait": 5, "retry_timeout": 5, "check_timeline": "true"}
 
 PACKAGES = {  # what each part needs, on Debian 13 (the relay's own are install.sh's)
     "base": ["wireguard-tools", "nftables", "curl", "python3", "rsync", "iputils-ping"],

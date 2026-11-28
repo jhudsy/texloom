@@ -200,7 +200,8 @@ fi
         say(f"{m.name} ({m.wg})")
         for line in lines:
             unwell = (" DOWN" in f" {line}" or "unreachable" in line or "unhealthy" in line or '"ok": false' in line
-                      or "EXPIRING" in line or "NONE" in line)
+                      or "EXPIRING" in line or "NONE" in line
+                      or line.startswith("postgresql") and " replica " in line and "lag streaming" not in line)  # (copying nothing)
             bad += unwell
             say(f"  {'!! ' if unwell else ''}{line}")
     return bad

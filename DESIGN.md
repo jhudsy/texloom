@@ -581,7 +581,11 @@ first, so nothing arriving meanwhile is missed.
 sent to it would wait for the statement's limit (20 s). Each database connection is set (TCP keepalives and
 `TCP_USER_TIMEOUT`, `GONE_AFTER` in `server/db.py`) to fail within 6 s once its host stops acknowledging what
 it was sent, so a change in flight to a lost primary is retried on the new one as soon as Patroni has promoted
-it; a database that is slow but there acknowledges at once, so a long statement isn't cut short.
+it; a database that is slow but there acknowledges at once, so a long statement isn't cut short. Reconnecting, a
+relay tries every host at once (`connect_any`), and none takes writes until the standby is promoted: a try then waits
+for the host that is gone, for at most `CONNECT_TIMEOUT` (4 s). In the deploy rehearsal, changes were stored again
+26–29 s after the machine with both primaries was lost: Patroni's promotion (17–22 s), the relays well again within
+a few seconds, and the apps' next try (at most 4 s apart while a relay answers "not now").
 
 **The bus or the database away.** While the bus is away, stored projects keep syncing through the database
 (the head check every second); presence, sync-only projects and peer-to-peer messages pause. While the database

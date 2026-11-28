@@ -38,8 +38,8 @@ in the database, so every relay has the same.
 Three machines running everything (a smaller third can run just a relay, a door, etcd and a Sentinel) keep working
 when any one of them is lost: the apps on it reconnect to another door within seconds, a lost PostgreSQL primary is
 replaced in 15–25 s (Patroni's wait, shortened from its default), a lost Valkey primary in a few seconds. In the
-deploy rehearsal, losing the machine holding both primaries left changes waiting 36 s before they were stored again
-and reached the others.
+deploy rehearsal, losing the machine holding both primaries left changes waiting 26–29 s before they were stored again
+and reached the others (most of it Patroni's wait).
 
 ## What you need
 
@@ -124,7 +124,10 @@ code the first time (keep it). It's safe to run again whenever: it changes only 
 error when something is unwell (or a machine can't be reached), so a script or a timer can watch it.
 
 `scripts/rehearse_deploy.py` does all of this, and the jobs below, on Docker containers standing in for new
-machines (with Pebble, Let's Encrypt's test server, for the certificates).
+machines (with Pebble, Let's Encrypt's test server, for the certificates). `scripts/rehearse_hosts.py` does much the
+same on real machines rented for an afternoon, from your own `cluster.toml`: it sets them up, checks apps through
+every door and a backup, cuts off the machine holding both primaries (timing the recovery), reboots one and rotates
+every secret while apps edit.
 
 ## DNS
 

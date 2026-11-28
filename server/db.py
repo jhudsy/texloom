@@ -52,9 +52,11 @@ START_LOCK = 7316  # PostgreSQL advisory lock taken while creating the tables (s
 MAINTENANCE_LOCK = 7317  # held while a server does the upkeep that must run on one server at a time
 ALONE_LOCK = 7318  # held for as long as a server with no bus (one server alone) uses the database
 NOTIFY_MAX = 7000  # bytes: PostgreSQL's limit on a notification is 8000
-# Seconds to reach one of the database's hosts. With several (a Patroni cluster: `host1,host2`), every one is tried at
-# once, each given this long (connect_any)
-CONNECT_TIMEOUT = 10
+# Seconds to reach one of the database's hosts (normally milliseconds, on a private network). With several (a Patroni
+# cluster: `host1,host2`), every one is tried at once, each given this long (connect_any): until a standby is promoted,
+# none takes writes, and a try then waits for a host that is gone, so this is how long after the promotion a relay
+# may still be off the database (the deploy rehearsal: 10 s left relays off it until 9 s after the promotion)
+CONNECT_TIMEOUT = 4
 # Seconds after which a connection whose host stopped answering is given up (the kernel's TCP settings, set on each
 # connection): what a relay sent unacknowledged that long, or no reply to keepalive probes on a quiet connection. A
 # machine lost with the primary on it then costs a change in flight this long, not COMMAND_TIMEOUT; a database that is

@@ -330,6 +330,7 @@ server {
         limit_conn texloom_ws64 30;
         proxy_pass http://texloom_relays;
         proxy_next_upstream error timeout http_503;  # (a relay refusing new connections: the next one)
+        proxy_connect_timeout 3s;  # (one that is gone: the next, well before an app's own wait to connect, 15 s)
         proxy_http_version 1.1;
         proxy_set_header Upgrade \$http_upgrade;
         proxy_set_header Connection "upgrade";
@@ -614,6 +615,12 @@ if "proxy_pass http://127.0.0.1:8787;" in site:
             "proxy_pass http://texloom_relays;\n", "proxy_pass http://texloom_relays;\n        proxy_next_upstream error timeout http_503;\n", 1), 1)
     open(path, "w").write(site)
     print("    nginx: the relays by name (texloom_relays)")
+ws = re.search(r"(\n    location /ws/ \{\n.*?\n    \}\n)", site, re.S)
+if ws and "proxy_next_upstream" in ws.group(1) and "proxy_connect_timeout" not in ws.group(1):
+    site = site.replace(ws.group(1), re.sub(r"(\n        proxy_next_upstream [^\n]*\n)",
+                                            r"\1        proxy_connect_timeout 3s;\n", ws.group(1), 1), 1)
+    open(path, "w").write(site)
+    print("    nginx: a relay that is gone given up on after 3 s (the next tried)")
 PY
 fi
 # (started if it isn't running: a package's service isn't always started when it is installed)

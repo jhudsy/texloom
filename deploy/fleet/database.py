@@ -7,7 +7,7 @@ import json
 import shlex
 import time
 
-from .common import PATRONI_TIMING, PG_VERSION, Problem, say
+from .common import PATRONI_DCS, PG_VERSION, Problem, say
 from .machines import File, Remote, changed, put_script, wait_script
 from .settings import Cluster, Machine
 
@@ -48,10 +48,7 @@ etcd3:
 
 bootstrap:
   dcs:
-    ttl: {PATRONI_TIMING["ttl"]}
-    loop_wait: {PATRONI_TIMING["loop_wait"]}
-    retry_timeout: {PATRONI_TIMING["retry_timeout"]}
-    maximum_lag_on_failover: 1048576
+{"".join(f"    {k}: {v}\n" for k, v in PATRONI_DCS.items())}    maximum_lag_on_failover: 1048576
     postgresql:
       use_pg_rewind: true
       parameters:
@@ -87,6 +84,7 @@ postgresql:
   pg_hba:
     - local all all peer
     - host all all 127.0.0.1/32 scram-sha-256
+    - host replication replicator 127.0.0.1/32 scram-sha-256
     - host replication replicator {net} scram-sha-256
     - host all all {net} scram-sha-256
 """, "600", "postgres:postgres")
@@ -222,7 +220,7 @@ def primary_pg(c: Cluster, r: Remote, wait: float = 180) -> Machine:
 def step_database(c: Cluster, r: Remote) -> None:
     """The relays' role and database, on the primary (idempotent); and Patroni's timing, which a running cluster keeps in
     etcd (its settings file's bootstrap section is read only when the cluster is made)."""
-    timing = " ".join(f"-s {k}={v}" for k, v in PATRONI_TIMING.items())
+    timing = " ".join(f"-s {k}={v}" for k, v in PATRONI_DCS.items())
     r.run(f"patronictl -c /etc/patroni/config.yml edit-config --force --quiet {timing} >/dev/null 2>&1 || "
           f"patronictl -c /etc/patroni/config.yml edit-config --force {timing} >/dev/null\n")
     monitored = bool(c.of("monitoring"))
