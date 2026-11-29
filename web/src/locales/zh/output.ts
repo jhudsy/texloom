@@ -28,6 +28,7 @@ const zh: Catalog = {
   'Downloading TeX (once per browser) — {{percent}}%': '正在下载 TeX（每个浏览器一次）— {{percent}}%',
   '{{loaded}} / {{total}} MB': '{{loaded}} / {{total}} MB',
   'Compiling…': '正在编译…',
+  'Fetching TeX packages… {{file}} ({{n}} files)': { other: '正在获取 TeX 宏包… {{file}}（{{n}} 个文件）' },
   'Compiling is turned off on this device (⚙ Settings → Compiling).': '此设备已关闭编译（⚙ 设置 → 编译）。',
   'No .tex file with \\documentclass found.': '未找到包含 \\documentclass 的 .tex 文件。',
   'A compile is already running; try again in a moment.': '已有编译正在进行；请稍后再试。',

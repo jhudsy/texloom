@@ -14,7 +14,7 @@ const BASE = '/core/busytex'
 let runner: Promise<BusyTexRunner> | null = null
 let available: Promise<boolean> | null = null
 
-export type Progress = { phase: 'download' | 'compile'; percent?: number; loaded?: number; total?: number }
+export type Progress = { phase: 'download' | 'compile' | 'fetch'; percent?: number; loaded?: number; total?: number; file?: string; files?: number }
 
 /** Does the server (or the offline cache) have this TeX asset? */
 export async function hasAsset(path: string): Promise<boolean> {
@@ -41,6 +41,7 @@ export async function clearEngineCache() {
 }
 
 let progressCb: ((p: Progress) => void) | undefined
+let fetches = 0 // TeX Live files fetched from the server during this compile
 
 // TeX Live files on demand: when the server offers it (/api/info → texlive), the engine asks
 // it for any file it lacks (GET <endpoint>/<kpathsea format>/<name>), so the basic bundle is
@@ -131,6 +132,10 @@ async function getRunner(level: Level | null): Promise<BusyTexRunner> {
       onDownloadProgress: (p) => progressCb?.({ phase: 'download', ...p }),
     })
     await r.initialize(true)
+    // each TeX Live file the engine fetches from the server as TeX reaches it (deploy/patch-busytex.py, "fetch notice")
+    ;(r as unknown as { worker?: Worker }).worker?.addEventListener('message', ({ data }) => {
+      if (typeof data?.texlive_fetch === 'string') progressCb?.({ phase: 'fetch', file: data.texlive_fetch, files: ++fetches })
+    })
     return r
   })().catch((e) => { runner = null; runnerLevel = null; throw e }))
 }
@@ -242,6 +247,7 @@ async function compiling(
   onProgress?: (p: Progress) => void,
 ): Promise<CompileResult> {
   progressCb = onProgress
+  fetches = 0
   try {
     const r = await getRunner(await levelFor(files))
     if (mine.stopped) throw new CompileStopped()

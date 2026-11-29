@@ -59,11 +59,31 @@ ARGV_NODECODE = """        // texloom patch: biber accents (macros left to LaTeX
         const argv = [this.bin_biber, '--output-format=bbl', `--outfile=${bbl}`, '--nolog', '--decodecharsset=null', ...verbose_args, bcf];
 """
 
+# The download's progress counted the bytes as fetch() hands them over (always decompressed) against the
+# response's Content-Length, which is the compressed size when nginx sends the .gz copy (gzip_static): it went past
+# 100% (issue 54). The package's own size, from its metadata, is the decompressed one: take it first.
+TOTAL = """        const total = Number(headers.get('Content-Length') || packageSize);
+"""
+TOTAL_PACKAGE = """        // texloom patch: download size (the package's own, not a compressed response's Content-Length)
+        const total = Number(packageSize || headers.get('Content-Length'));
+"""
+
+# A TeX Live file the engine lacks is fetched from the server one at a time, as TeX reaches it, with a blocking
+# request inside the worker: a first compile can spend most of its time there while the page said only "Compiling…"
+# (issue 55). Tell the page each one as it starts (web/src/compile.ts listens), so it can say what it's fetching.
+FETCH = """              var url = endpoint + (endpoint.endsWith('/') ? '' : '/') + format + '/' + encodeURIComponent(name);
+"""
+FETCH_NOTICE = """              var url = endpoint + (endpoint.endsWith('/') ? '' : '/') + format + '/' + encodeURIComponent(name);
+              // texloom patch: fetch notice (the page says which TeX file is being fetched)
+              if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) postMessage({ texlive_fetch: name });
+"""
+
 PATCHES = [
     # (file, name, [texts it replaces], new text)
     ("busytex/busytex_biber.js", "bib files in folders v2", [ORIGINAL], V2),
     ("busytex/busytex_biber.js", "biber accents", [ARGV], ARGV_NODECODE),
-]
+    ("busytex/busytex.js", "fetch notice", [FETCH], FETCH_NOTICE),
+] + [(f"busytex/texlive-{level}.js", "download size", [TOTAL], TOTAL_PACKAGE) for level in ("basic", "recommended", "extra")]
 
 
 def main() -> int:

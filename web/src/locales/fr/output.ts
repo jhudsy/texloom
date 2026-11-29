@@ -27,6 +27,7 @@ const fr: Catalog = {
   'Downloading TeX (once per browser) — {{percent}}%': 'Téléchargement de TeX (une seule fois par navigateur) — {{percent}} %',
   '{{loaded}} / {{total}} MB': '{{loaded}} / {{total}} Mo',
   'Compiling…': 'Compilation…',
+  'Fetching TeX packages… {{file}} ({{n}} files)': ['Récupération des paquets TeX… {{file}} ({{n}} fichier)', 'Récupération des paquets TeX… {{file}} ({{n}} fichiers)'],
   'Compiling is turned off on this device (⚙ Settings → Compiling).': 'La compilation est désactivée sur cet appareil (⚙ Paramètres → Compilation).',
   'No .tex file with \\documentclass found.': 'Aucun fichier .tex contenant \\documentclass n’a été trouvé.',
   'A compile is already running; try again in a moment.': 'Une compilation est déjà en cours ; réessayez dans un instant.',

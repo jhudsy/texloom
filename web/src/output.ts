@@ -246,18 +246,25 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
   renderLatest().catch(console.error)
 
   const MB = (b?: number) => ((b ?? 0) / 1048576).toFixed(0)
+  let fetchQuiet: ReturnType<typeof setTimeout> | undefined
   function showProgress(p: Progress | null, label?: string) {
+    clearTimeout(fetchQuiet)
     progress.hidden = !p
     if (!p) return
     const bar = progress.firstChild as HTMLElement, text = progress.lastChild as HTMLElement
     if (p.phase === 'download') {
       bar.style.width = `${p.percent ?? 0}%`
       text.textContent = t('Downloading TeX (once per browser) — {{percent}}%', { percent: Math.round(p.percent ?? 0) }) + (p.total ? ` · ${t('{{loaded}} / {{total}} MB', { loaded: MB(p.loaded), total: MB(p.total) })}` : '')
+    } else if (p.phase === 'fetch') {
+      // TeX asks for files one at a time as it reaches them: once it stops asking, it's compiling again
+      bar.style.width = '100%'
+      text.textContent = tn(p.files ?? 0, 'Fetching TeX packages… {{file}} ({{n}} file)', 'Fetching TeX packages… {{file}} ({{n}} files)', { file: p.file ?? '' })
+      fetchQuiet = setTimeout(() => showProgress({ phase: 'compile' }), 1500)
     } else {
       bar.style.width = '100%'
       text.textContent = label ?? t('Compiling…')
     }
-    progress.classList.toggle('busy', p.phase === 'compile')
+    progress.classList.toggle('busy', p.phase !== 'download')
   }
 
   /** Compile per this device's setting. `interactive` shows alerts (button, ⌘S) instead of returning them (assistant).
