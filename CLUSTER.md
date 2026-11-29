@@ -40,9 +40,12 @@ when any one of them is lost: the apps on it reconnect to another door within se
 replaced in 15–25 s (Patroni's wait, shortened from its default), a lost Valkey primary in a few seconds. In the
 deploy rehearsal, losing the machine holding both primaries left changes waiting 26–29 s before they were stored again
 and reached the others (most of it Patroni's wait); on three real machines (two in one city, the third 9 ms away),
-23 s. Keep the machines close: a relay stores a change in 7–9 round trips to the database's primary, so through a
-relay 9 ms from it (measured) a stored change takes about 70–80 ms, against 7–9 ms next to it (live changes, one
-round trip on the bus, about 10 ms more).
+23 s. Distance between the machines costs little: a relay stores a change in 7–9 round trips to the database's
+primary, so through a relay 9 ms from it (measured) a change is acknowledged about 70–80 ms later than next to it, and
+a live change, one round trip on the bus, reaches the others about 10 ms later; nobody waits for either, as an app
+shows its own edits at once. So choose where they are by what you want to outlast: two machines in one city survive
+losing a machine or a datacentre, not the city (the third alone isn't a majority); three cities 5–15 ms apart (e.g.
+Frankfurt, Amsterdam and Paris) survive losing any one of them.
 
 ## What you need
 
