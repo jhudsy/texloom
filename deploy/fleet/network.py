@@ -36,10 +36,15 @@ def firewall(c: Cluster, m: Machine) -> File:
                 "table inet texloom\ndelete table inet texloom\ntable inet texloom {\n    chain input {\n%s    }\n}\n"
                 % (c.firewall, chain))
 
+# Early in the boot, before any network (as Debian's nftables.service): without DefaultDependencies=no it would wait for
+# basic.target, after sysinit.target, which cloud-init's network stage is part of, and that waits for the network: a
+# loop systemd breaks by dropping one of its jobs (seen: cloud-init's, its boot never finished; it may as well drop this)
 FIREWALL_UNIT = """[Unit]
 Description=TeXLoom's firewall table (deploy/cluster.py)
-Before=network-pre.target
+DefaultDependencies=no
 Wants=network-pre.target
+Before=network-pre.target shutdown.target
+Conflicts=shutdown.target
 
 [Service]
 Type=oneshot
@@ -48,7 +53,7 @@ ExecStart=/usr/sbin/nft -f /etc/texloom/firewall.nft
 ExecStop=/usr/sbin/nft delete table inet texloom
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=sysinit.target
 """
 
 
@@ -91,7 +96,8 @@ systemctl daemon-reload
 if systemctl is-active -q wg-quick@{WG}; then
   wg syncconf {WG} <(wg-quick strip {WG} | sed "/^.Interface.$/a PrivateKey = $(cat /etc/wireguard/{WG}.key)")
 else systemctl enable -q --now wg-quick@{WG}; fi
-systemctl enable -q texloom-firewall && systemctl restart texloom-firewall
+systemctl reenable -q texloom-firewall && systemctl restart texloom-firewall  # (reenable: an earlier one was
+# wanted by multi-user.target)
 """)
 
 

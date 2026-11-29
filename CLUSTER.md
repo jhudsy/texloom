@@ -39,7 +39,10 @@ Three machines running everything (a smaller third can run just a relay, a door,
 when any one of them is lost: the apps on it reconnect to another door within seconds, a lost PostgreSQL primary is
 replaced in 15–25 s (Patroni's wait, shortened from its default), a lost Valkey primary in a few seconds. In the
 deploy rehearsal, losing the machine holding both primaries left changes waiting 26–29 s before they were stored again
-and reached the others (most of it Patroni's wait).
+and reached the others (most of it Patroni's wait); on three real machines (two in one city, the third 9 ms away),
+23 s. Keep the machines close: a relay stores a change in 7–9 round trips to the database's primary, so through a
+relay 9 ms from it (measured) a stored change takes about 70–80 ms, against 7–9 ms next to it (live changes, one
+round trip on the bus, about 10 ms more).
 
 ## What you need
 

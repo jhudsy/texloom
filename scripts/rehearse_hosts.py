@@ -252,19 +252,26 @@ async def step_reboot(h: Hosts, keys: Keys) -> None:
     h.on(m, "systemd-run --on-active=2 systemctl reboot >/dev/null")
     t0 = time.monotonic()
     time.sleep(15)
-    back = None
+    back, state = None, ""
     while back is None and time.monotonic() - t0 < 600:
-        if h.on(m, "systemctl is-system-running --wait >/dev/null 2>&1; echo up").stdout.strip() == "up":
+        # (its boot finished: "running", or "degraded" with a unit failed; "starting" while one is still waited for)
+        state = h.on(m, "timeout 20 systemctl is-system-running --wait 2>/dev/null; true").stdout.strip()
+        if state in ("running", "degraded"):
             back = time.monotonic() - t0
         else:
             time.sleep(5)
     if back is None:
-        check(f"{m} rebooted: back within 10 min", False, "not back (a Docker container doesn't come back by itself)")
+        why = h.on(m, "systemctl list-jobs --no-pager; journalctl -b --no-pager -t systemd | grep -A12 'ordering cycle'").stdout
+        check(f"{m} rebooted: its boot finished within 10 min", False,
+              (f"state {state!r}\n{why}" if state else "not back (a Docker container doesn't come back by itself)")[-2500:])
         return
+    cycles = h.on(m, "journalctl -b --no-pager -t systemd | grep -A12 'ordering cycle'; "
+                     "systemctl --failed --no-legend --no-pager").stdout.strip()
+    check(f"{m}'s boot: no ordering cycle, no unit failed", state == "running" and not cycles, cycles[-2500:])
     ok, out = h.well(300)
     check(f"{m} rebooted: back after {back:.0f} s, every part well after {time.monotonic() - t0:.0f} s", ok, out[-1500:])
-    if m in h.doors:
-        h.open(m)
+    for d in h.doors:  # (its own again, and the others' if no earlier step opened them: --only reboot)
+        h.open(d)
     check("and apps through every door agree", await apps_agree(h, keys, h.doors, "rebooted"))
 
 
