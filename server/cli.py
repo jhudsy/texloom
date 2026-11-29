@@ -158,7 +158,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--files-restore", type=Path, metavar="DIR",
                    help="put back into the file store every stored file it lacks, from DIR (a restored backup, "
                         "or the folder when moving to a bucket), then exit")
-    # compat(data 0.4.67): settings naming the retired lease failover; not converted: accepted with a warning, so the server starts
+    # compat(data 0.5.0): settings naming the retired lease failover; not converted: accepted with a warning, so the server starts
     # (two servers taking over from each other gave way to several relays sharing a database and a bus)
     p.add_argument("--failover", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--failover-name", default="", help=argparse.SUPPRESS)

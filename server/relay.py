@@ -555,7 +555,7 @@ class Relay:
             try:
                 await asyncio.wait_for(ws.ping(), WS_PING)
             except Exception:  # (one that is closing, or not reading: its own checks deal with it)
-                pass
+                log.debug("a ping wasn't answered", exc_info=True)
         while True:
             await asyncio.sleep(WS_PING)
             for ws in list(self.conns):
@@ -889,8 +889,8 @@ class Relay:
             if conn.rs:
                 await self.send(ws, json.dumps({"t": t}))
             else:
-                # compat(app 0.4.67): apps that don't say "rs" in their hello (0.4.67 and older) are closed instead: they connect
-                # again and do the same. (Set VERSION to the release that first sends "rs" when the stateless-relays branch is merged.)
+                # compat(app 0.5.0): apps that don't say "rs" in their hello (0.4.67 and older) are closed instead: they connect
+                # again and do the same.
                 asyncio.create_task(self.close_or_cut(ws, b"catch up again"))
             await asyncio.sleep(gap)
 
