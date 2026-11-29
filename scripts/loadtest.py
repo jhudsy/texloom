@@ -17,6 +17,14 @@ bus. The spread scenarios compare one relay alone with --relays of them, at the 
 
   uv run --extra server python scripts/loadtest.py spread spread-room p2p --relays 3
 
+A server already running (a cluster, or one server set up by deploy/install.sh), from a machine of its own near it
+(idle, rooms, one-room, files): each project's people spread over its doors, each door reached at its own address
+under the server's name (so its certificate holds), and, with --ssh, each machine's CPU and its relay's memory read
+over SSH. Its doors limit connections per address: exempt the load machine's address for the test.
+
+  python3 scripts/loadtest.py rooms one-room --server https://app.example.org --doors 192.0.2.1,192.0.2.2 \
+      --ssh root@192.0.2.1,root@192.0.2.2
+
 LOADTEST_PROFILE=DIR runs the (first) relay under cProfile, writing its profile into DIR when it stops.
 """
 import argparse
@@ -27,6 +35,7 @@ import multiprocessing as mp
 import os
 import random
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -39,6 +48,7 @@ from hashlib import sha256
 from pathlib import Path
 
 import aiohttp
+import aiohttp.abc
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
@@ -46,6 +56,11 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 import testdb  # noqa: E402  (a throwaway database for the server)
+try:
+    from texloom import __version__ as VERSION
+except ImportError:
+    VERSION = "9999"
+HELLO = {"t": "hello", "since": 0, "v": VERSION}  # (a server with --min-version refuses a hello naming no version)
 MiB = 1 << 20
 MAX_SAMPLES = 40_000  # per process and kind of latency
 TOO_SLOW_MS = 200  # a step fails if the slowest 5% of edits take longer than this to arrive
@@ -131,6 +146,8 @@ async def reader(ws, spec: dict, c: dict, st: Stats, pending: dict) -> None:
                 st.sample(st.p2p, (now - sent) * 1e3)
         elif kind == "err":
             st.refused += 1
+            why = f"refused: {msg.get('code') or msg.get('m') or '?'}"
+            st.why[why] = st.why.get(why, 0) + 1
     if time.monotonic() < spec["stop"]:
         st.dropped += 1
 
@@ -153,7 +170,7 @@ async def client(http, spec: dict, c: dict, st: Stats) -> None:
     while ws is None:  # as the web app does when a connection attempt fails
         try:
             ws = await http.ws_connect(f"{c.get('url') or spec['url']}/ws/{c['project']}", max_msg_size=32 * MiB)
-            await ws.send_json({"t": "hello", "since": 0})
+            await ws.send_json(HELLO)
         except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as e:
             ws = None
             st.retried += 1
@@ -206,7 +223,7 @@ async def returning(http, spec: dict, c: dict, st: Stats) -> None:
     while time.monotonic() < spec["stop"]:
         try:
             async with http.ws_connect(f"{spec['url']}/ws/{c['project']}", max_msg_size=32 * MiB) as ws:
-                await ws.send_json({"t": "hello", "since": 0})
+                await ws.send_json(HELLO)
                 async for m in ws:
                     if m.type == aiohttp.WSMsgType.TEXT and json.loads(m.data).get("t") == "log":
                         st.logs.append(time.monotonic())
@@ -222,7 +239,7 @@ async def joiner(http, spec: dict, project: str, st: Stats) -> None:
     t0 = time.monotonic()
     try:
         async with http.ws_connect(f"{spec['url']}/ws/{project}", max_msg_size=32 * MiB) as ws:
-            await ws.send_json({"t": "hello", "since": 0})
+            await ws.send_json(HELLO)
             async for m in ws:
                 if m.type == aiohttp.WSMsgType.TEXT and json.loads(m.data).get("t") == "log":
                     st.joins.append((time.monotonic() - t0) * 1e3)
@@ -267,12 +284,30 @@ async def transfer(http, spec: dict, st: Stats) -> None:
     st.transfer = time.monotonic() - t0
 
 
+class OneAddress(aiohttp.abc.AbstractResolver):
+    """A server's name resolved to one of its doors (--doors): the name stays in the request and the TLS handshake."""
+
+    def __init__(self, ip: str):
+        self.ip = ip
+
+    async def resolve(self, host: str, port: int = 0, family: int = socket.AF_INET) -> list[dict]:
+        return [{"hostname": host, "host": self.ip, "port": port, "family": socket.AF_INET6 if ":" in self.ip else socket.AF_INET,
+                 "proto": 0, "flags": socket.AI_NUMERICHOST}]
+
+    async def close(self) -> None:
+        pass
+
+
 async def run_clients(spec: dict) -> dict:
     st = Stats()
     timeout = aiohttp.ClientTimeout(total=None, sock_connect=30)
-    async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(limit=0), timeout=timeout) as http:
+    async with contextlib.AsyncExitStack() as stack:
+        sessions = [await stack.enter_async_context(aiohttp.ClientSession(
+            connector=aiohttp.TCPConnector(limit=0, **({"resolver": OneAddress(ip)} if ip else {})), timeout=timeout))
+            for ip in (spec.get("doors") or [None])]
+        http = sessions[0]
         run = returning if spec.get("returning") else client
-        jobs = [run(http, spec, c, st) for c in spec["clients"]]
+        jobs = [run(sessions[c.get("door", 0) % len(sessions)], spec, c, st) for c in spec["clients"]]
         if spec.get("transfer"):
             jobs.append(transfer(http, spec, st))
         if spec.get("joiners"):
@@ -420,6 +455,53 @@ class Server:
         return secs, int(out[1]) / 1024
 
 
+class Remote:
+    """A server already running (--server), with its doors' addresses (--doors) and, to watch its machines, SSH to
+    them (--ssh): each machine's CPU (all of it: relay, database, bus, nginx) and its relay's memory."""
+    bus = None
+    sample_every = 1.0  # (each reading is an SSH round trip to every machine)
+
+    def __init__(self, a):
+        self.url = a.server.rstrip("/")
+        self.doors = [d.strip() for d in a.doors.split(",") if d.strip()] if a.doors else []
+        self.urls = [self.url] * max(1, len(self.doors))  # (which door: the client's "door", by the same index)
+        self.ssh = [h.strip() for h in a.ssh.split(",") if h.strip()] if a.ssh else []
+        self.ssh_opts = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ControlMaster=auto", "-o", f"ControlPath={tempfile.gettempdir()}/lt-%C",
+                         "-o", "ControlPersist=300", *(["-i", a.ssh_key] if a.ssh_key else [])]
+
+    def start(self) -> float:
+        return 0.0
+
+    def stop(self) -> float:
+        return 0.0
+
+    def close(self) -> None:
+        pass
+
+    def usage(self) -> tuple[float, float]:
+        each = self.usage_each()
+        return sum(c for c, _ in each), sum(m for _, m in each)
+
+    def usage_each(self) -> list[tuple[float, float]]:
+        """Each machine's busy CPU seconds so far, and its relay's memory in MB."""
+        if not self.ssh:
+            return []
+        read = "head -1 /proc/stat; getconf CLK_TCK; ps -C texloom-server -o rss= | awk '{s+=$1} END {print s+0}'"
+        procs = [subprocess.Popen(["ssh", *self.ssh_opts, h, read], stdout=subprocess.PIPE, text=True) for h in self.ssh]
+        out = []
+        for p in procs:
+            lines = p.communicate(timeout=30)[0].split("\n")
+            cpu = [int(x) for x in lines[0].split()[1:]]  # user nice system idle iowait irq softirq steal ...
+            busy = cpu[0] + cpu[1] + cpu[2] + cpu[5] + cpu[6] + (cpu[7] if len(cpu) > 7 else 0)
+            out.append((busy / int(lines[1]), int(lines[2]) / 1024))
+        return out
+
+
+def serve(a, **kw):
+    """The server under test: one started here, or the one --server names."""
+    return Remote(a) if a.server else Server(a.port, **kw)
+
+
 class Watch(threading.Thread):
     """Samples the server's CPU over the measured window (all relays', and the busiest one's), its peak memory, and
     what the bus did meanwhile."""
@@ -428,6 +510,7 @@ class Watch(threading.Thread):
         super().__init__(daemon=True)
         self.server, self.frm, self.to = server, frm, to
         self.peak, self.cpu, self.cpu_max, self.start_mb = 0.0, float("nan"), float("nan"), float("nan")
+        self.cpu_each: list[float] = []  # each relay's (or, with --server and --ssh, each machine's) CPU %
         self.bus_cpu = self.bus_mbps = float("nan")
         self.done = threading.Event()
 
@@ -438,6 +521,8 @@ class Watch(threading.Thread):
                 each = self.server.usage_each()
             except (IndexError, ValueError, OSError, AttributeError):
                 break
+            if not each:  # (a server elsewhere, without --ssh: nothing to read)
+                break
             now = time.monotonic()
             rss = sum(m for _, m in each)
             self.peak = max(self.peak, rss)
@@ -447,12 +532,12 @@ class Watch(threading.Thread):
             if at_start and now >= self.to and self.cpu != self.cpu:
                 secs = now - at_start[1]
                 used = [(c - c0) / secs * 100 for (c, _), c0 in zip(each, at_start[0])]
-                self.cpu, self.cpu_max = sum(used), max(used)
+                self.cpu, self.cpu_max, self.cpu_each = sum(used), max(used), [round(u) for u in used]
                 if at_start[2]:
                     cpu, out = self.server.bus.stats()
                     self.bus_cpu = (cpu - at_start[2][0]) / secs * 100
                     self.bus_mbps = (out - at_start[2][1]) / secs / MiB
-            time.sleep(0.2)
+            time.sleep(getattr(self.server, "sample_every", 0.2))
 
 
 class Valkey:
@@ -486,16 +571,18 @@ class Valkey:
 def step(server: Server, a, label: str, clients: list[dict], warm=3.0, dur=8.0, connect=None, extra: dict | None = None) -> dict:
     """Connects `clients`, measures for `dur` seconds and returns one row of results."""
     probe_room = new_project()
-    probe = [dict(probe_room, probe=True, cursors=20, others=1, url=server.urls[0]),
-             dict(probe_room, probe=True, others=1, url=server.urls[-1])]  # (across the bus, with several relays)
+    probe = [dict(probe_room, probe=True, cursors=20, others=1, url=server.urls[0], door=0),
+             dict(probe_room, probe=True, others=1, url=server.urls[-1], door=len(server.urls) - 1)]  # (across the bus, with several relays)
     room, at = None, -1
     for i, c in enumerate(clients):  # each project's people spread over the relays (rooms_of lists them together),
         if c["project"] != room:     # starting at the next relay for each project (its first people are the typists)
             room, at = c["project"], at + 1
-        c["url"] = server.urls[(at if server.grouped else i + at) % len(server.urls)]
+        c["door"] = (at if getattr(server, "grouped", False) else i + at) % len(server.urls)
+        c["url"] = server.urls[c["door"]]
     connect = connect if connect is not None else 6 + len(clients) / 100
     now = time.monotonic()
-    spec = {"url": server.url, "start": now + connect, "from": now + connect + warm, "to": now + connect + warm + dur}
+    spec = {"url": server.url, "doors": getattr(server, "doors", None), "start": now + connect, "from": now + connect + warm,
+            "to": now + connect + warm + dur}
     spec["stop"] = spec["to"] + 2.5
     n = max(1, a.workers)
     parts = [{**spec, "clients": clients[i::n]} for i in range(n)]
@@ -525,7 +612,7 @@ def step(server: Server, a, label: str, clients: list[dict], warm=3.0, dur=8.0, 
         "deliveries_per_s": round(delivered / dur), "delivered_pct": round(100 * delivered / sent, 1) if sent else None,
         "edit_p50": percentile(pick("edit"), 0.5), "edit_p95": percentile(pick("edit"), 0.95), "edit_p99": percentile(pick("edit"), 0.99),
         "ack_p95": percentile(pick("ack"), 0.95), "quiet_p95": percentile(pick("quiet"), 0.95),
-        "quiet_max": max(pick("quiet"), default=float("nan")), "cpu_pct": watch.cpu, "cpu_max": watch.cpu_max,
+        "quiet_max": max(pick("quiet"), default=float("nan")), "cpu_pct": watch.cpu, "cpu_max": watch.cpu_max, "cpu_each": watch.cpu_each,
         "bus_cpu": watch.bus_cpu, "bus_mbps": watch.bus_mbps, "relays": len(server.urls),
         "p2p_p95": percentile(pick("p2p"), 0.95), "p2p_mbps": total("p2p_bytes") / dur / MiB, "start_mb": watch.start_mb, "peak_mb": watch.peak, "after_mb": after_mb,
         "errors": total("errors"), "dropped": total("dropped"), "refused": total("refused"),
@@ -553,6 +640,8 @@ def show(r: dict, a, extra: str = "") -> dict:
     for key, name, fmt in COLUMNS:
         v = r[key]
         cells.append(f"{name}=" + ("-" if v is None or v != v else fmt.format(v)))
+    if len(r.get("cpu_each") or []) > 1:
+        cells.append("cpu_each=" + "/".join(map(str, r["cpu_each"])))
     note = " !! TOO SLOW" if failed(r) else ""
     if r["client_busy"] > 0.8:
         note += " ?? simulated clients overloaded: not a valid reading"
@@ -589,7 +678,7 @@ SEVERAL = {"spread", "spread-room", "p2p"}  # (not in "all": they need Docker an
 @scenario("idle")
 def idle(a):
     """What just being connected costs (long enough to include the 30-second heartbeat)."""
-    s = Server(a.port)
+    s = serve(a)
     try:
         s.start()
         alone = s.usage()[1]
@@ -604,11 +693,12 @@ def idle(a):
 @scenario("rooms")
 def rooms(a):
     """Many small projects: how many edits per second before typing feels slow?"""
-    for n, rate in [(50, 2), (100, 2), (200, 2), (400, 2), (650, 2), (650, 4), (650, 8), (650, 16)]:
-        s = Server(a.port)
+    steps = [(int(n), 2) for n in a.rooms.split(",")] if a.rooms else [(50, 2), (100, 2), (200, 2), (400, 2), (650, 2), (650, 4), (650, 8), (650, 16)]
+    for n, rate in steps:
+        s = serve(a)
         try:
             s.start()
-            r = show(step(s, a, f"{n} rooms x3, {rate}/s", rooms_of(n, 3, 2, rate, 2)), a)
+            r = show(step(s, a, f"{n} rooms x3, {rate}/s", rooms_of(n, 3, 2, rate, 2), dur=a.measure), a)
         finally:
             s.close()
         if failed(r):
@@ -632,7 +722,7 @@ def projects(a):
 def one_room(a):
     """One project, everyone typing and moving their cursor; then mostly watching."""
     for n in (5, 10, 20, 50, 100):
-        s = Server(a.port)
+        s = serve(a)
         try:
             s.start()
             r = show(step(s, a, f"{n} typing", rooms_of(1, n, n, 2, 2)), a)
@@ -641,7 +731,7 @@ def one_room(a):
         if failed(r):
             break
     for n in (50, 200):
-        s = Server(a.port)
+        s = serve(a)
         try:
             s.start()
             show(step(s, a, f"{n} people, 3 typing", rooms_of(1, n, 3, 2, 2)), a)
@@ -686,7 +776,7 @@ def files(a):
     jobs = [("no transfers", None, 0, 0), ("4 x 5 MB up", "put", 5 * MiB, 4), ("4 x 50 MB up", "put", 50 * MiB, 4),
             ("4 x 50 MB up, again", "put", 50 * MiB, 4), ("20 x 50 MB down", "get", 50 * MiB, 20)]
     for label, kind, size, count in jobs:
-        s = Server(a.port)
+        s = serve(a)
         try:
             s.start()
             extra = {"transfer": {"kind": kind, "size": size, "count": count, "room": new_project()}} if kind else None
@@ -700,7 +790,7 @@ async def seed_snapshot(url: str, room: dict, size: int) -> None:
     sk = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(room["seed"]))
     async with aiohttp.ClientSession() as http:
         async with http.ws_connect(f"{url}/ws/{room['project']}", max_msg_size=32 * MiB) as ws:
-            await ws.send_json({"t": "hello", "since": 0})
+            await ws.send_json(HELLO)
             data = stamped(80)
             await ws.send_json({"t": "up", "id": "1", "d": b64e(data), "s": b64e(sk.sign(b"upd:" + data))})
             async for m in ws:
@@ -756,7 +846,7 @@ async def crowd(url: str, keys, people: int, seconds: float, rate: float) -> Non
         body = json.dumps({"user": {"name": f"sim {i}", "color": "#88aacc", "colorLight": "#88aacc33"}}).encode()
         clock = 0
         async with http.ws_connect(f"{url}/ws/{keys.project}", max_msg_size=32 * MiB) as ws:
-            await ws.send_json({"t": "hello", "since": 0})
+            await ws.send_json(HELLO)
             end = time.monotonic() + seconds
             await asyncio.sleep(random.random() / rate)
             while time.monotonic() < end:
@@ -770,7 +860,7 @@ async def crowd(url: str, keys, people: int, seconds: float, rate: float) -> Non
 
     async with aiohttp.ClientSession() as http:
         async with http.ws_connect(f"{url}/ws/{keys.project}") as ws:
-            await ws.send_json({"t": "hello", "since": 0})
+            await ws.send_json(HELLO)
             await ws.send_json(signed(seed))
             await asyncio.sleep(0.5)
         await asyncio.gather(*(person(http, i) for i in range(people)))
@@ -876,6 +966,12 @@ def main():
     p.add_argument("--lead", type=float, default=20, help="browser: seconds to open the link first")
     p.add_argument("--rate", type=float, default=2, help="browser: edits and cursor updates per second, each")
     p.add_argument("--relays", type=int, default=3, help="spread, spread-room, p2p: how many relays (compared with one)")
+    p.add_argument("--measure", type=float, default=8.0, help="rooms: seconds each step is measured (longer: to break something meanwhile)")
+    p.add_argument("--rooms", help="rooms: these numbers of projects, comma-separated (each with 3 people, 2 typing at 2 edits/s)")
+    p.add_argument("--server", help="a server already running, e.g. https://app.example.org (idle, rooms, one-room, files)")
+    p.add_argument("--doors", help="with --server: its doors' addresses, comma-separated (each project's people spread over them)")
+    p.add_argument("--ssh", help="with --server: user@host of each of its machines, comma-separated, to read their CPU and memory")
+    p.add_argument("--ssh-key", help="with --ssh: the key to use")
     a = p.parse_args()
     a.rows = []
     a.stack = contextlib.ExitStack()
@@ -883,6 +979,10 @@ def main():
         browser(a)
         return
     names = [n for n in SCENARIOS if n not in SEVERAL] if a.scenarios == ["all"] else a.scenarios
+    if a.server:
+        names = ["idle", "rooms", "one-room", "files"] if a.scenarios == ["all"] else names
+        if other := [n for n in names if n not in ("idle", "rooms", "one-room", "files")]:
+            raise SystemExit(f"--server: only idle, rooms, one-room and files (not {', '.join(other)}: they start their own)")
     with a.stack:
         for n in names:
             print(f"== {n}: {SCENARIOS[n].__doc__}", flush=True)
