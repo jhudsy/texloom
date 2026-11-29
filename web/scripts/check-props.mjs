@@ -27,7 +27,7 @@ import { EditorState } from '@codemirror/state'
 import { browser, load, report } from './lib.mjs'
 
 browser({ location: { origin: 'https://app.texloom.org', protocol: 'https:' } })
-const [{ editorText }, { applyText, setText, merge3, merge3Strict }, { lf, keepLF }, { mathSpans }, { normalServer, fragmentOfLink, fragmentFor, awayServer }] = await load('src/editortext.ts', 'src/diff.ts', 'src/lineends.ts', 'src/mathpreview.ts', 'src/servers.ts')
+const [{ editorText }, { applyText, setText, merge3, merge3Strict }, { lf, keepLF }, { mathSpans }, { normalServer, fragmentOfLink, fragmentFor, awayServer }, { moreOf }, { Keys }] = await load('src/editortext.ts', 'src/diff.ts', 'src/lineends.ts', 'src/mathpreview.ts', 'src/servers.ts', 'src/projects.ts', 'src/crypto.ts')
 
 if (process.argv[2] === '--same') { // cases from scripts/check_props.py: the web app's answers
   const cases = JSON.parse(readFileSync(process.argv[3], 'utf8'))
@@ -160,6 +160,22 @@ const serverCases = [ // [what, got, want]: projects on other servers (src/serve
   ['keys and server round-trip', new URLSearchParams(fragmentFor('p=A&k=B', 'https://other.org')).get('s'), 'https://other.org'],
 ]
 for (const [what, got, want] of serverCases) if (got !== want) { console.error(`props: servers, ${what}: got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`); process.exit(1) }
+// which keys open a project in your list (src/projects.ts moreOf, used by addressbar.ts): never fewer than the list's
+const own = Keys.generate(), other = Keys.generate()
+const ownerF = own.fragment(), readF = own.fragment(false), personalF = own.personal('Ann').keys.fragment()
+const keyCases = [ // [what, got, want]
+  ['a read-only link to your own project opens it with your owner keys', moreOf(readF, ownerF), ownerF],
+  ['a tab that opened a read-only link doesn\'t hide your owner keys', moreOf(readF, ownerF), ownerF],
+  ['a personal edit link to your own project: your owner keys', moreOf(personalF, ownerF), ownerF],
+  ['a read-only list entry, an edit link opened: the edit link', moreOf(ownerF, readF), ownerF],
+  ['a read-only list entry, a personal edit link opened: that link', moreOf(personalF, readF), personalF],
+  ['the same access: the link as it is', moreOf(readF, own.fragment(false)), readF],
+  ['another project\'s keys: left as they are', moreOf(other.fragment(false), ownerF), other.fragment(false)],
+  ['nothing listed: the link', moreOf(readF, null), readF],
+  ['no link or tab keys: the list\'s', moreOf(null, ownerF), ownerF],
+  ['unusable keys in the tab: the list\'s', moreOf('p=x', ownerF), ownerF],
+]
+for (const [what, got, want] of keyCases) if (got !== want) { console.error(`props: keys, ${what}: got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`); process.exit(1) }
 // whole characters, by hand: the editor's filter on half of 😀, and setText changing one emoji for another
 const emoji = EditorState.create({ doc: 'a😀b', extensions: editorText })
 const typed = (spec) => emoji.update(spec).state.doc.toString()

@@ -4,7 +4,7 @@
 import { Keys } from './crypto'
 import { dialog, h } from './dom'
 import { t } from './i18n'
-import { projects, sameKeys, tabKeysItem } from './projects'
+import { moreOf, projects, sameKeys, tabKeysItem } from './projects'
 import { fragmentFor, normalServer, serverName, serverOr } from './servers'
 import { session } from './store'
 
@@ -14,7 +14,7 @@ function rememberForTab(project: string, fragment: string): boolean {
 }
 
 function linkKnownHere(project: string): string | null {
-  return session.get(tabKeysItem(project)) || projects.fragmentOf(project)
+  return moreOf(session.get(tabKeysItem(project)), projects.fragmentOf(project))
 }
 
 export interface Opened { keys: Keys; server: string }
@@ -30,12 +30,12 @@ function opened(fragment: string): Opened | null {
 /** A link to a project already in the list. Anyone can make a link naming a project you have and a
  *  server of their own: it opens on the server the list has unless the user says otherwise (for
  *  this tab only; the list keeps its server), and with the list's keys if the link's aren't this
- *  project's as the list has them. */
+ *  project's as the list has them, or give less access (a read-only link to your own project). */
 function forKnown(project: string, fragment: string): string {
   const stored = projects.list().find((x) => x.project === project)
   if (!stored) return fragment
   const keys = Keys.fromFragment(fragment)
-  const own = keys && sameKeys(stored.fragment, keys.fragment()) ? keys.fragment() : stored.fragment
+  const own = keys && sameKeys(stored.fragment, keys.fragment()) ? moreOf(keys.fragment(), stored.fragment)! : stored.fragment
   const linked = serverOr(new URLSearchParams(fragment).get('s')), mine = serverOr(stored.server)
   if (linked === mine) return fragmentFor(own, mine)
   const keep = confirm(t('This link opens “{{name}}” on {{server}}, but your project list has it on {{stored}}. A link naming another server could come from someone who runs that server: only open it there if you trust it.\n\nOK: open it on {{stored}}, as before.\nCancel: open it on {{server}}, in this tab only.',

@@ -64,6 +64,14 @@ export function moreAccess(stored: string, next: string): boolean {
   return sameKeys(stored, next) && b.level > a.level
 }
 
+/** Of a link's or this tab's keys and the list's for the same project, those giving more access: a
+ *  read-only link to your own project opens it as your list has it (and a tab that opened one doesn't
+ *  hide your edit keys afterwards, from the list either). Another project's keys, or none listed: `other`. */
+export function moreOf(other: string | null | undefined, listed: string | null | undefined): string | null {
+  if (!other) return listed ?? null
+  return listed && moreAccess(other, listed) ? listed : other
+}
+
 /** Short, readable project code derived from its id, e.g. "K7P2-QX4M" (Crockford
  *  base32: no lookalike letters, no '-' or '_' from the base64 id). */
 export function projectCode(id: string): string {
