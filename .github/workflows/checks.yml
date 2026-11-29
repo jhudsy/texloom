@@ -71,6 +71,8 @@ jobs:
         run: uv run --extra server python scripts/check_relays_failover.py
       - name: "Projects across several database groups: each in its bucket's, allowances across them, a moved bucket fenced (issue 58; two throwaway PostgreSQL)"
         run: uv run --extra server python scripts/check_groups.py
+      - name: "Moving buckets of projects between database groups while they're written to, a move that stopped, a relay's map two moves old (issue 58)"
+        run: uv run --extra server python scripts/check_moves.py
       - name: "The bus's contract: in-process, and a real Valkey (Docker) as a user allowed only what the relays send"
         run: uv run --extra server python scripts/check_bus.py --valkey
       - name: "The database away for a while: changes passed on live and sent again, apps asked to try again; a server that never answers given up on"

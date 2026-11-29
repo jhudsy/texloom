@@ -152,12 +152,13 @@ CREATE TABLE IF NOT EXISTS codes (
 -- When the last backup was begun (one row; texloom-server --backup): of several servers sharing the database, each
 -- trying every hour, the first makes it
 CREATE TABLE IF NOT EXISTS backups (id integer PRIMARY KEY, at double precision NOT NULL);
--- Which database group holds each bucket of projects (BUCKETS), in the shared database; a bucket not listed is in the
--- shared database itself (MAIN)
-CREATE TABLE IF NOT EXISTS buckets (bucket integer PRIMARY KEY, grp text NOT NULL);
--- Buckets moved away from this group, which it refuses (Store.locked): a relay that hasn't heard of the move can't
--- store there
-CREATE TABLE IF NOT EXISTS fenced (bucket integer PRIMARY KEY, at double precision NOT NULL);
+-- Which database group holds each bucket of projects (BUCKETS), in the shared database, and the bucket's generation
+-- (one more at each move); a bucket not listed is in the shared database itself (MAIN), generation 0
+CREATE TABLE IF NOT EXISTS buckets (bucket integer PRIMARY KEY, grp text NOT NULL, gen bigint NOT NULL);
+-- The generation of each bucket this group holds (none listed: 0; -1: moved away). A store is refused unless it is
+-- the one the relay's map names (Store._unfenced), so a relay whose map is out of date can't store here
+-- (models/moves)
+CREATE TABLE IF NOT EXISTS held (bucket integer PRIMARY KEY, gen bigint NOT NULL);
 """
 SCHEMA_POSTGRESQL = """
 -- ciphertext doesn't compress: store it as it is, out of line, without trying. Only if it isn't so already: ALTER TABLE
@@ -174,7 +175,7 @@ TABLES = {"log": ("project", "seq"), "head": ("project",), "mode": ("project",),
           "trash": ("project", "id"), "revoked": ("project", "pub"), "projects": ("project",), "gone": ("project", "h"),
           "kept": ("project", "h"), "floor": ("project",), "deleted": ("project",), "clients": ("app", "version"), "lists": ("id",),
           "usage": ("project",), "reserved": ("id",), "codes": ("code",), "backups": ("id",), "buckets": ("bucket",),
-          "fenced": ("bucket",)}
+          "held": ("bucket",)}
 BOOLEANS = frozenset({"snap", "relay"})
 
 
@@ -221,6 +222,10 @@ CURRENT = ("EXISTS (SELECT 1 FROM deleted WHERE project=$1) AS deleted, "
            "(SELECT COUNT(*) FROM revoked WHERE project=$1) AS revocations")
 DUPLICATE = ("COALESCE((SELECT seq FROM log WHERE project=$1 AND h=$2 LIMIT 1),"
              " (SELECT 0 FROM gone WHERE project=$1 AND h=$2), (SELECT 0 FROM kept WHERE project=$1 AND h=$2))")
+
+
+# the generation of bucket $2 a group holds (Store._unfenced)
+HELD = "COALESCE((SELECT gen FROM held WHERE bucket=$2), 0)"
 
 
 def bucket(project: str) -> int:
@@ -291,6 +296,7 @@ class Store:
         self.groups: dict[str, Database] = {MAIN: db, **(groups or {})}  # where projects are, by name
         self.split = len(self.groups) > 1  # (one group: everything as it always was, owners' totals exact)
         self.map: list[str] = [MAIN] * BUCKETS  # bucket -> group
+        self.gens: list[int] = [0] * BUCKETS  # bucket -> its generation (one more at each move)
         self.on_moved: Callable[[set[int]], None] = lambda buckets: None  # told when buckets have moved group
         self._owner_totals: dict[str, list] = {}  # with several groups: owner -> [what its projects store, read when]
         self._map_task: asyncio.Task | None = None
@@ -360,15 +366,15 @@ class Store:
         """Read which group holds each bucket from the shared database; returns the buckets that moved since last read
         (the relay closes their projects' connections: Store.on_moved). A bucket in a group this server doesn't know
         is an error: its settings lack that group."""
-        rows = await self.db.fetch("SELECT bucket, grp FROM buckets")
-        new = [MAIN] * BUCKETS
+        rows = await self.db.fetch("SELECT bucket, grp, gen FROM buckets")
+        new, gens = [MAIN] * BUCKETS, [0] * BUCKETS
         for r in rows:
             if r["grp"] not in self.groups:
                 raise DatabaseError(f"bucket {r['bucket']} is in database group {r['grp']!r}, which isn't in this "
                                     "server's settings (database_group)")
-            new[int(r["bucket"])] = r["grp"]
-        moved = {b for b in range(BUCKETS) if new[b] != self.map[b]}
-        self.map = new
+            new[int(r["bucket"])], gens[int(r["bucket"])] = r["grp"], int(r["gen"])
+        moved = {b for b in range(BUCKETS) if (new[b], gens[b]) != (self.map[b], self.gens[b])}
+        self.map, self.gens = new, gens
         return moved
 
     async def _keep_map(self) -> None:
@@ -481,10 +487,10 @@ class Store:
 
     async def _unfenced(self, c, project: str) -> None:
         """With several groups, in a transaction holding a project: hold its bucket too (shared: a move holds it alone
-        while it fences the bucket), and refuse (Moved) if the bucket was moved away from this group."""
+        while it copies what changed and fences it), and refuse (Moved) unless this group holds the bucket's generation
+        this server's map names (models/moves: a fence alone isn't enough, once a bucket can move back)."""
         b = bucket(project)
-        if await c.fetchval("SELECT EXISTS (SELECT 1 FROM fenced WHERE bucket=$2) FROM pg_advisory_xact_lock_shared($1)",
-                            key("bucket", str(b)), b):
+        if await c.fetchval(f"SELECT {HELD} <> $3 FROM pg_advisory_xact_lock_shared($1)", key("bucket", str(b)), b, self.gens[b]):
             asyncio.get_running_loop().create_task(self._map_again())
             raise Moved(f"project {project[:8]}…'s bucket moved to another database group")
 
@@ -982,8 +988,8 @@ class Store:
             "SELECT COALESCE((SELECT seq FROM head WHERE project=$1), 0) AS head,"
             " COALESCE((SELECT seq FROM floor WHERE project=$1), 0) AS floor,"
             " (SELECT COUNT(*) FROM log WHERE project=$1) AS count,"
-            " EXISTS (SELECT 1 FROM fenced WHERE bucket=$2) AS fenced", project, bucket(project))
-        if r["fenced"]:
+            f" {HELD} <> $3 AS moved", project, bucket(project), self.gens[bucket(project)])
+        if r["moved"]:
             asyncio.get_running_loop().create_task(self._map_again())
             raise Moved(f"project {project[:8]}…'s bucket moved to another database group")
         return r["head"], r["floor"], r["count"]
@@ -1005,8 +1011,9 @@ class Store:
             return True
         if len(known) >= MAX_REVOKED:
             return False
-        await self.at(project).execute("INSERT INTO revoked(project, pub, sig, at) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING",
-                                project, pub, sig, time.time())
+        async with self.locked(project) as c:  # (with several groups, refused in a bucket moved meanwhile: not lost)
+            await c.execute("INSERT INTO revoked(project, pub, sig, at) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING",
+                            project, pub, sig, time.time())
         self._revoked.drop(project)
         await self._told(project)  # (the other servers drop what they knew of its revocations)
         return True
@@ -1188,7 +1195,8 @@ class Store:
 
     async def mark_file(self, project: str, bid: str) -> None:
         """Content uploaded as a project file is a file, even if it was first stored as output."""
-        await self.at(project).calls().execute("UPDATE stored SET kind='file' WHERE project=$1 AND id=$2 AND kind<>'file'", project, bid)
+        async with self.locked(project) as c:  # (with several groups, refused in a bucket moved meanwhile: not lost)
+            await c.execute("UPDATE stored SET kind='file' WHERE project=$1 AND id=$2 AND kind<>'file'", project, bid)
 
     async def delete_blob(self, project: str, bid: str, any_kind: bool) -> bool:
         async with self.locked(project) as c:

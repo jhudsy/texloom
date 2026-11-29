@@ -7,7 +7,7 @@ one process sharing a bus, a shared PostgreSQL (group main) and another (group g
 - an owner's allowance counts its projects in both groups (an edit against a total a moment old, an upload
   exactly), and an upload's reservation is in the shared database while it's under way;
 - the admin page's rows, the heads of open projects and deleting a project work in either group;
-- a bucket fenced in its old group (a move, issue 58's stage 2) refuses stores and catch-ups there: the app is
+- a bucket given up by its group (a move: server/moves.py) refuses stores and catch-ups there: the app is
   asked to try again, and the relay isn't taken for unwell; a change to the map closes the connections of the
   projects that moved, and their apps catch up from the new group;
 - the bus says which group numbered a stored change, and each relay keeps each group's timeline;
@@ -164,17 +164,17 @@ async def across(one: TestClient, two: TestClient, main: str, g1: str) -> None:
 
 
 async def fenced(one: TestClient, two: TestClient, main: str, g1: str) -> None:
-    print("a bucket fenced, and the map changed:")
+    print("a bucket given up, and the map changed:")
     k = keys_in("g1")
     a = App(one, k, CODE)
     await a.join()
     ack = await put(a, k, b"before", "1")
     check("stored in g1", ack is not None and ack["t"] == "ack", ack)
     b = bucket(k.project)
-    await sql(g1, "INSERT INTO fenced(bucket, at) VALUES ($1, 0)", b)
+    await sql(g1, "INSERT INTO held(bucket, gen) VALUES ($1, -1)", b)
     await a.send({"t": "up", "id": "2", "d": b64e(b"after"), "s": signed(k, b"upd:", b"after")})
     await until(lambda: a.closed, 5)
-    check("a store in a fenced bucket: the app is asked to try again", a.closed and a.ws.close_code == 1013, a.ws.close_code)
+    check("a store in a bucket its group gave up: the app is asked to try again", a.closed and a.ws.close_code == 1013, a.ws.close_code)
     check("nothing stored there", await rows(g1, "log", k.project) == 1)
     check("and the relay isn't taken for unwell", relays[0].unhealthy() is None, relays[0].unhealthy())
     c = App(two, k)
@@ -199,10 +199,11 @@ async def fenced(one: TestClient, two: TestClient, main: str, g1: str) -> None:
     finally:
         await src.close()
     d = App(one, k, CODE)
-    await sql(g1, "DELETE FROM fenced WHERE bucket=$1", b)  # (an app connected before the map changes)
+    await sql(g1, "DELETE FROM held WHERE bucket=$1", b)  # (an app connected before the map changes)
     await d.join()
-    await sql(g1, "INSERT INTO fenced(bucket, at) VALUES ($1, 0)", b)
-    await dst.execute("INSERT INTO buckets(bucket, grp) VALUES ($1, 'main') ON CONFLICT (bucket) DO UPDATE SET grp='main'", b)
+    await dst.execute("INSERT INTO held(bucket, gen) VALUES ($1, 1)", b)
+    await sql(g1, "INSERT INTO held(bucket, gen) VALUES ($1, -1) ON CONFLICT (bucket) DO UPDATE SET gen=-1", b)
+    await dst.execute("INSERT INTO buckets(bucket, grp, gen) VALUES ($1, 'main', 1) ON CONFLICT (bucket) DO UPDATE SET grp='main', gen=1", b)
     await dst.execute("SELECT pg_notify('texloom_map', '')")
     await dst.close()
     await until(lambda: d.closed, 5)
@@ -253,7 +254,7 @@ async def main() -> int:
         codes.write_text(f"default 0\n{CODE} 100K one\nDDDDEEEEFFFF 10M two\n")
         # half the buckets in g1, before the relays start (with them running, a change is a move)
         s = await Store.open(main_url, data=tmp / "setup", groups={"g1": g1})
-        await s.db.execute("INSERT INTO buckets(bucket, grp) SELECT b, 'g1' FROM generate_series(1, 4095, 2) b")
+        await s.db.execute("INSERT INTO buckets(bucket, grp, gen) SELECT b, 'g1', 0 FROM generate_series(1, 4095, 2) b")
         await s.close()
 
         def server(name: str) -> TestServer:

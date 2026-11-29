@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Model-checks the design of several relays with TLA+ (models/relays): relays sharing a database and a bus,
-relays dying, breaks in the bus and a database failover, and whether every change is kept and reaches everyone.
+relays dying, breaks in the bus and a database failover, and whether every change is kept and reaches everyone;
+and moving a bucket of projects between database groups while it's in use (models/moves).
 
 Each configuration (models/*/*.cfg) says what is expected: some hold, and some are expected to be
 violated, which shows the model notices when the design is wrong (a part of it taken away). A
@@ -53,8 +54,17 @@ RELAYS_CASES = {
 }
 
 # model -> (its module, {configuration: the invariant expected to be violated, or None if everything should hold})
+# Moving a bucket of projects between database groups (models/moves, issue 58)
+MOVES_CASES = {
+    "moves": None,
+    "no-fence": "NoLostAck",
+    "no-hold": "NoLostAck",
+    "no-generations": "NoLostAck",
+}
+
 CASES = {
     "relays": ("Relays", RELAYS_CASES),
+    "moves": ("Moves", MOVES_CASES),
 }
 
 

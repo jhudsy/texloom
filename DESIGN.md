@@ -637,7 +637,7 @@ them).
 
 ### Projects across several databases
 
-Being built ([issue 58](https://github.com/jhudsy/texloom/issues/58)). Every change of every project is written by
+Being built ([issue 58](https://github.com/jhudsy/texloom/issues/58)): groups, the map and moves are done (`server/moves.py`, `texloom-server --move-buckets`, `--spread-buckets`); the deploy tool and backups across groups are next. Every change of every project is written by
 one primary, so past what it can write, projects are split across database **groups**, each a primary with its
 standbys as above. Projects never talk to each other, so nothing a project does needs another group.
 
@@ -654,17 +654,21 @@ with many projects per bucket the load evens out by numbers, and a project is ne
 **Moving a bucket, in use.**
 1. Its rows are copied to the new group while its projects go on being used, and copied again for what changed
    meanwhile, until little is left.
-2. The bucket is **fenced** in the old group. Every transaction that reads or writes a project holds its bucket
-   shared (an advisory lock) and checks the fence in the same statement; the move holds it exclusively, copies the
-   rest, fences it and changes the map. A store refused meanwhile is answered as when the database is briefly away:
-   the app keeps the change and sends it again, and live edits still pass between people over the bus. This takes
-   a second or two.
+2. Holding the bucket alone in the old group, the move copies what changed and commits it in the new group with
+   the bucket's next **generation**; the old group then gives the bucket up. Every transaction that writes a
+   project holds its bucket shared (an advisory lock) and, in the same statement, checks that its group holds the
+   generation the relay's map names, as does a catch-up's start. A store refused meanwhile is answered as when the
+   database is briefly away: the app keeps the change and sends it again, and live edits still pass between people
+   over the bus. This takes a second or two.
 3. Those projects' connections are closed, and their apps reconnect and catch up from the new group, as after a
    restart. Changes keep their numbers.
 4. The old group's rows are deleted.
 
-Nothing acknowledged is lost: a change is acknowledged only once stored, and once fenced the old group refuses the
-bucket, so a relay with an out-of-date map can't store there (it reads the map again and goes to the new group).
+Nothing acknowledged is lost: a change is acknowledged only once stored, and a group refuses a relay whose map names
+another generation than the one it holds, so a relay with an out-of-date map can't store anywhere but where the
+bucket is (it reads the map again). The TLA+ model `models/moves` checks this, with the mover stopping at any step;
+it found that a fence alone, lifted when a bucket moves back, loses changes from a relay whose map is two moves old.
+A move that stops is finished, or started again, by running it again.
 Stored files don't move (the file store is keyed by project). A move waits for a backup, and a backup for a move,
 so the groups' backups agree on where each bucket is. Each group fails over on its own, so relays keep a timeline
 per group, and a change on the bus says which group numbered it.

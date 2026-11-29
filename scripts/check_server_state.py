@@ -86,7 +86,7 @@ STATE = {
     "Store._totals": "per-server",
     # projects across several database groups (issue 58): the groups and the bucket map are settings read from the
     # shared database (and read again when it says they changed); owners' totals across groups, a few seconds old
-    "Store.groups": "setting", "Store.split": "setting", "Store.map": "setting", "Store.on_moved": "setting",
+    "Store.groups": "setting", "Store.split": "setting", "Store.map": "setting", "Store.gens": "setting", "Store.on_moved": "setting",
     "Store._map_task": "per-server", "Store._owner_totals": "per-server",
     # background work
     "Store._reaper": "maintenance",

@@ -146,6 +146,17 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--import-codes-file", type=Path, metavar="FILE",
                    help="copy a codes file's codes into the database (those it hasn't already), then exit; then take "
                         "the file out of codes_file. Its default line, if any, is printed: set default_allowance to it")
+    p.add_argument("--buckets", action="store_true",
+                   help="with several database groups (database_group): how many buckets of projects each holds, and what "
+                        "they store, then exit")
+    p.add_argument("--move-buckets", metavar="BUCKETS",
+                   help="move these buckets of projects (e.g. 7, 0-99, 1,5,9) to the database group --to, while they're in "
+                        "use, then exit. Their apps reconnect, and catch up, within seconds (DESIGN.md, \"Moving a bucket, "
+                        "in use\")")
+    p.add_argument("--to", metavar="GROUP", help="for --move-buckets: the group (main: the shared database)")
+    p.add_argument("--spread-buckets", action="store_true",
+                   help="move buckets so that every database group holds as many as each other (after adding a group), "
+                        "the ones that store least first, then exit")
     p.add_argument("--files-for-backup", type=Path, metavar="DIR",
                    help="print the folder that holds the stored files, for a backup to include, then exit. With "
                         "a bucket, first make DIR a copy of it (copying only what's new), and print DIR")
@@ -353,6 +364,42 @@ async def _codes_command(a: argparse.Namespace, codes: CodeBook, files: Files) -
         await store.close()
 
 
+def _bucket_list(spec: str) -> list[int]:
+    """"7", "0-99", "1,5,9" (and mixes) as bucket numbers."""
+    from .store import BUCKETS
+    out: list[int] = []
+    for part in spec.split(","):
+        lo, dash, hi = part.strip().partition("-")
+        first, last = int(lo), int(hi) if dash else int(lo)
+        if not 0 <= first <= last < BUCKETS:
+            raise ValueError(f"--move-buckets {spec}: buckets are 0 to {BUCKETS - 1}")
+        out += range(first, last + 1)
+    return sorted(set(out))
+
+
+async def _buckets_command(a: argparse.Namespace, files: Files) -> None:
+    """--buckets, --move-buckets and --spread-buckets."""
+    from . import moves
+    store = await Store.open(a.database, files, a.data, groups=a.groups)
+    try:
+        if a.move_buckets:
+            if not a.to:
+                raise ValueError("--move-buckets needs --to GROUP")
+            n = await moves.move(store, _bucket_list(a.move_buckets), a.to)
+            print(f"{n} bucket(s) moved to {a.to}")
+        elif a.spread_buckets:
+            plan = await moves.plan_spread(store)
+            for to in sorted({g for _, g in plan}):
+                await moves.move(store, [b for b, g in plan if g == to], to)
+            print(f"{len(plan)} bucket(s) moved" if plan else "every group holds its share already")
+        held = {g: sum(1 for b in store.map if b == g) for g in store.groups}
+        for g in sorted(store.groups):
+            stored = int(await store.groups[g].fetchval("SELECT COALESCE(SUM(bytes), 0) FROM usage"))
+            print(f"{g:12}  {held[g]:5} bucket(s)  {fmt_size(stored):>9} stored")
+    finally:
+        await store.close()
+
+
 async def _backup_command(a: argparse.Namespace, files: Files) -> int:
     """--backup: the database (as an SQLite file, whatever it is) and the stored files, as they are now."""
     from .files import FolderFiles
@@ -465,6 +512,14 @@ def main() -> None:
             sys.exit(str(e))
     if a.files_for_backup is not None or a.files_restore is not None:
         asyncio.run(_files_command(a, files))
+        return
+    if a.buckets or a.move_buckets or a.spread_buckets:
+        from .db import DatabaseError
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+        try:
+            asyncio.run(_buckets_command(a, files))
+        except (DatabaseError, ValueError) as e:
+            sys.exit(str(e))
         return
     if a.remove_code is not None:  # (a codes file named and no database: --remove-code is the database's)
         sys.exit("--remove-code removes a code from the database: a codes file's code is removed by deleting its line there")
