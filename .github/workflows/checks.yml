@@ -55,6 +55,8 @@ jobs:
         run: uv run --extra server python scripts/check_store.py --postgresql
       - name: The server's file store (a folder; S3 is checked locally against Garage)
         run: uv run --extra server python scripts/check_files.py folder
+      - name: "Downloads of stored files outside the relay's Python: sendfile from a folder (a bucket through nginx is checked locally against Garage, issue 57)"
+        run: uv run --extra server python scripts/check_downloads.py
       - name: A server restored from a backup, and an app that saw later changes (a real server)
         run: uv run --extra server python scripts/check_restore.py
       - name: A warm standby promoted after the primary is lost, one that missed the last changes (a real server, throwaway PostgreSQL)

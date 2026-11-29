@@ -65,6 +65,16 @@ class Files:
     async def exists(self, key: str) -> bool:
         raise NotImplementedError
 
+    def local_path(self, key: str) -> Path | None:
+        """Where the file is on this machine's disk, if the store is a folder (a download then goes out with the
+        kernel's sendfile, not through Python)."""
+        return None
+
+    def signed_get(self, key: str, expires: int = 60) -> str | None:
+        """An address that reads the file for `expires` seconds without the keys, if the store has one (a download
+        then goes out through nginx, which fetches it: X-Accel-Redirect, deploy/door/files.conf)."""
+        return None
+
     async def check(self) -> None:
         """Fail early, with a clear message, if the store can't be used."""
 
@@ -87,6 +97,9 @@ class FolderFiles(Files):
 
     def _path(self, key: str) -> Path:
         return self.root / _check(key)
+
+    def local_path(self, key: str) -> Path:
+        return self._path(key)
 
     def _write(self, key: str, data: bytes | memoryview) -> None:
         path = self._path(key)
@@ -170,6 +183,24 @@ class S3Files(Files):
     def _path(self, key: str | None) -> str:
         return f"/{self.bucket}" + (f"/{self.prefix}{_check(key)}" if key is not None else "")
 
+    def _signing_key(self, day: str) -> bytes:
+        return _hmac(_hmac(_hmac(_hmac(f"AWS4{self.secret}".encode(), day), self.region), "s3"), "aws4_request")
+
+    def signed_get(self, key: str, expires: int = 60) -> str:
+        """A presigned GET (Signature Version 4, in the query string): the host alone is signed, so whoever passes
+        it on may add a Range header."""
+        path = quote(self._path(key), safe="/-_.~")
+        amz_date = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+        day = amz_date[:8]
+        scope = f"{day}/{self.region}/s3/aws4_request"
+        query = {"X-Amz-Algorithm": "AWS4-HMAC-SHA256", "X-Amz-Credential": f"{self.key_id}/{scope}",
+                 "X-Amz-Date": amz_date, "X-Amz-Expires": str(expires), "X-Amz-SignedHeaders": "host"}
+        qs = "&".join(f"{quote(k, safe='-_.~')}={quote(v, safe='-_.~')}" for k, v in sorted(query.items()))
+        canonical = "\n".join(["GET", path, qs, f"host:{self.host}\n", "host", "UNSIGNED-PAYLOAD"])
+        to_sign = "\n".join(["AWS4-HMAC-SHA256", amz_date, scope, hashlib.sha256(canonical.encode()).hexdigest()])
+        signature = hmac.new(self._signing_key(day), to_sign.encode(), hashlib.sha256).hexdigest()
+        return f"{self.base}{path}?{qs}&X-Amz-Signature={signature}"
+
     def _headers(self, method: str, path: str, payload_hash: str) -> dict[str, str]:
         """Signature Version 4 headers for a request with no query string."""
         now = time.gmtime()
@@ -182,8 +213,7 @@ class S3Files(Files):
             "".join(f"{n}:{headers[n].strip()}\n" for n in names), ";".join(names), payload_hash])
         scope = f"{day}/{self.region}/s3/aws4_request"
         to_sign = "\n".join(["AWS4-HMAC-SHA256", amz_date, scope, hashlib.sha256(canonical.encode()).hexdigest()])
-        k = _hmac(_hmac(_hmac(_hmac(f"AWS4{self.secret}".encode(), day), self.region), "s3"), "aws4_request")
-        signature = hmac.new(k, to_sign.encode(), hashlib.sha256).hexdigest()
+        signature = hmac.new(self._signing_key(day), to_sign.encode(), hashlib.sha256).hexdigest()
         headers["authorization"] = (f"AWS4-HMAC-SHA256 Credential={self.key_id}/{scope}, "
                                     f"SignedHeaders={';'.join(names)}, Signature={signature}")
         return headers

@@ -274,14 +274,20 @@ fi
 # /etc/texloom/door/tls.conf once there is a certificate, certbot's timer renewing it the same way. Written once:
 # deploy/cluster.py rewrites them for several doors.
 ACME_DIR=/var/lib/texloom-acme
+# nginx resolves the bucket's host itself when it fetches a download for the relay (files.conf): this machine's own
+# resolver
+RESOLVER=$(awk '/^nameserver/ { print ($2 ~ /:/ ? "[" $2 "]" : $2); exit }' /etc/resolv.conf 2>/dev/null)
 door() {  # one of deploy/door/'s files, for this server alone: door NAME [CERT KEY]
   sed -e "s#@ACME_PORT@#8788#g" -e "s#@ACME_DIR@#$ACME_DIR#g" -e 's#@DOORS@#    server 127.0.0.1:8788;\n#' \
-      -e "s#@CERT@#${2:-}#g" -e "s#@KEY@#${3:-}#g" "$APP_DIR/deploy/door/$1"
+      -e "s#@CERT@#${2:-}#g" -e "s#@KEY@#${3:-}#g" -e "s#@RESOLVER@#${RESOLVER:-127.0.0.53}#g" "$APP_DIR/deploy/door/$1"
 }
 install -d -m 755 "$ACME_DIR" /etc/texloom/door /etc/letsencrypt/renewal-hooks/deploy
 [ -f /etc/nginx/conf.d/texloom-acme.conf ] || door texloom-acme.conf > /etc/nginx/conf.d/texloom-acme.conf
 [ -f /etc/texloom/door/acme.conf ] || door acme.conf > /etc/texloom/door/acme.conf
 door texloom-nginx > /etc/letsencrypt/renewal-hooks/deploy/texloom-nginx && chmod 755 /etc/letsencrypt/renewal-hooks/deploy/texloom-nginx
+# downloads the relay hands to nginx (issue 57): on every update (the copy before, put back if nginx refuses it)
+[ ! -f /etc/texloom/door/files.conf ] || cp /etc/texloom/door/files.conf /root/texloom-backups/files.conf
+door files.conf > /etc/texloom/door/files.conf
 LIVE=/etc/letsencrypt/live/$DOMAIN
 
 # nginx site. Static files are served by nginx; only /ws/ and /blob/ reach Python.
@@ -348,6 +354,7 @@ server {
         proxy_pass http://texloom_relays;
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Texloom-Files accel;  # a download from a bucket is handed back to nginx (files.conf)
         client_max_body_size 75m;
         proxy_request_buffering off;
     }
@@ -525,6 +532,12 @@ if "zone=texloom_blob" not in site:
     site = site[:at] + "limit_conn_zone $binary_remote_addr zone=texloom_blob:10m;\n" + site[at:]
     site = site.replace("    location /blob/ {\n", "    location /blob/ {\n        limit_conn texloom_blob 20;\n", 1)
     open(path, "w").write(site)
+# downloads from a bucket handed back to nginx (/etc/texloom/door/files.conf, issue 57)
+if "X-Texloom-Files" not in site and "    location /blob/ {\n" in site:
+    site = site.replace("    location /blob/ {\n", "    location /blob/ {\n"
+                        "        proxy_set_header X-Texloom-Files accel;  # a download from a bucket is handed back to nginx (files.conf)\n", 1)
+    open(path, "w").write(site)
+    print("    nginx: downloads from a bucket sent by nginx, not through the relay")
 # the page's policy: connections to other servers' projects (wss:, and ws: on this computer for testing)
 old_csp = "connect-src 'self' https: http://localhost:* http://127.0.0.1:*;"
 if old_csp in site:
@@ -627,6 +640,7 @@ fi
 if ! nginx -t -q || ! systemctl reload-or-restart nginx; then
   if [ -f "/root/texloom-backups/nginx-$DOMAIN.bak" ]; then
     [ ! -f /root/texloom-backups/tls-new ] || rm -f /etc/texloom/door/tls.conf
+    if [ -f /root/texloom-backups/files.conf ]; then cp /root/texloom-backups/files.conf /etc/texloom/door/files.conf; else rm -f /etc/texloom/door/files.conf; fi
     cp "/root/texloom-backups/nginx-$DOMAIN.bak" "$SITE"; systemctl reload-or-restart nginx; echo "nginx update failed: restored"
   else
     echo "nginx refused the site: nginx -t, and journalctl -u nginx"

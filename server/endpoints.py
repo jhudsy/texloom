@@ -9,6 +9,7 @@ import json
 import logging
 import tempfile
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 from aiohttp import web
 
@@ -176,11 +177,20 @@ class Endpoints:
         size = await self.store.blob_size(project, bid)
         if size is None:
             raise web.HTTPNotFound()
-        return web.Response(body=self.store.read_blob(project, bid), content_type="application/octet-stream", headers={
-            "Content-Length": str(size),
-            "Cache-Control": "public, max-age=31536000, immutable",
-            "Content-Disposition": "attachment",  # ciphertext; never something to render
-        })
+        headers = {"Content-Type": "application/octet-stream", "Cache-Control": "public, max-age=31536000, immutable",
+                   "Content-Disposition": "attachment"}  # ciphertext; never something to render
+        # The file's bytes needn't pass through Python (a 50 MB download took a relay's CPU from the people editing,
+        # issue 57). From a bucket, nginx fetches it, when it says it can (its /blob/ location sets this header, with
+        # the internal location in deploy/door/files.conf): it gets a signed address, good for a minute, for this
+        # file alone. From a folder, it goes out with sendfile.
+        files = self.store.files
+        key = f"{project}/{bid}"
+        if request.headers.get("X-Texloom-Files") == "accel" and (url := files.signed_get(key)):
+            u = urlsplit(url)
+            return web.Response(headers={**headers, "X-Accel-Redirect": f"/_texloom_bucket/{u.scheme}/{u.netloc}{u.path}?{u.query}"})
+        if path := files.local_path(key):
+            return web.FileResponse(path, headers=headers)
+        return web.Response(body=self.store.read_blob(project, bid), headers={**headers, "Content-Length": str(size)})
 
     async def info(self, _request: web.Request) -> web.Response:
         p = self.policy

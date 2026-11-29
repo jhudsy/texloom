@@ -28,9 +28,10 @@ running it on several machines, in [CLUSTER.md](CLUSTER.md). A standby switched 
    runs as a cluster of one. On machines of one size the cluster carried what one server did (CLUSTER.md, "Load"): it
    buys staying up, not capacity, so one server stays the default. Left, for when it's needed:
    - large downloads and uploads pass through a relay ([#57](https://github.com/jhudsy/texloom/issues/57));
-   - past what one database primary can write (thousands of edits a second): read copies for catch-ups, then
-     projects split across databases by project id (DESIGN.md, "The database, kept available"); or several single
-     servers, each with its own projects, behind a front door routing by project id.
+   - [past what one database primary can write](https://github.com/jhudsy/texloom/issues/58) (thousands of edits a
+     second): read copies for catch-ups, then projects split across databases by project id (DESIGN.md, "The
+     database, kept available"); or several single servers, each with its own projects, behind a front door routing
+     by project id.
 
 ## Later
 
