@@ -212,7 +212,31 @@ async def silent(tmp: Path) -> None:
         server.close()
 
 
+def pool_retries_quiet() -> None:
+    """asyncpg's pool, failing to open its standing connection again, logs one line with why, not a traceback."""
+    import io
+    import logging
+
+    import server.db  # noqa: F401  (its filter on asyncpg's logger)
+    out = io.StringIO()
+    h = logging.StreamHandler(out)
+    pool_log = logging.getLogger("asyncpg.pool")
+    pool_log.addHandler(h)
+    try:
+        try:
+            raise OSError("none of the 2 hosts answered")
+        except OSError:
+            pool_log.warning("Failed to restore the pool connection floor; retrying", exc_info=True)
+    finally:
+        pool_log.removeHandler(h)
+    text_ = out.getvalue()
+    check("the database pool's failed retries: one line with why, no traceback",
+          text_.count("\n") == 1 and "Traceback" not in text_ and "OSError: none of the 2 hosts answered" in text_, text_)
+
+
 async def main() -> int:
+    print("logs:")
+    pool_retries_quiet()
     with tempfile.TemporaryDirectory() as t:
         tmp = Path(t)
         async with TestClient(TestServer(make_app(Settings(database=f"sqlite:///{tmp}/t.db", data=tmp)))) as c:

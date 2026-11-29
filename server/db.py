@@ -67,6 +67,20 @@ GONE_AFTER = 6
 log = logging.getLogger("texloom.db")
 
 
+class _OneLine(logging.Filter):
+    """asyncpg's pool keeps one connection open, and while the database is away (a failover: 20 s or so) logs each
+    failed try to open it again with a whole traceback, some 60 lines on every relay: one line instead, with why."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.exc_info and (e := record.exc_info[1]) is not None:
+            record.msg, record.args = f"{record.getMessage()}: {type(e).__name__}: {e}", ()
+            record.exc_info = record.exc_text = None
+        return True
+
+
+logging.getLogger("asyncpg.pool").addFilter(_OneLine())
+
+
 def hosts_of(url: str) -> list[str]:
     """A PostgreSQL URL for each of `url`'s hosts (postgresql://user:pw@a:5432,b:5432/db?… gives one for a, one for b)."""
     scheme, sep, rest = url.partition("://")
