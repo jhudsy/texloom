@@ -631,10 +631,67 @@ before a standby was promoted). Relays find the primary from the hosts listed in
 every one at once (`db.connect_any`): asyncpg alone tries them in turn within one timeout, so a host whose machine is
 gone, its packets going nowhere, kept every relay off the database for minutes in the deploy rehearsal. The bus's
 Sentinels are asked at once for the same reason. Past
-what one primary can write, projects could be split across databases by project id, since projects never talk to
-each other. A distributed SQL database isn't planned: CockroachDB, for one, lacks the session advisory locks and
+what one primary can write, projects are split across databases by project id (below). A distributed SQL database isn't planned: CockroachDB, for one, lacks the session advisory locks and
 LISTEN/NOTIFY the server uses (they are in `server/db.py`'s PostgreSQL class, so another class could replace
 them).
+
+### Projects across several databases
+
+Being built ([issue 58](https://github.com/jhudsy/texloom/issues/58)). Every change of every project is written by
+one primary, so past what it can write, projects are split across database **groups**, each a primary with its
+standbys as above. Projects never talk to each other, so nothing a project does needs another group.
+
+**Buckets.** A project's bucket is a hash of its id, one of 4096, and never changes. A map in the **shared
+database** says which group holds each bucket; every relay keeps a copy, told when it changes (as codes are). One
+server is a map with every bucket in one group, which is also the shared database: nothing changes until a second
+group is added.
+
+**Adding a group.** It starts with no buckets, and buckets are moved onto it, from the busiest groups first (by
+measured load, not by count), until each has its share. Only moved buckets' projects change place; nothing is
+rehashed. No one project can overload a group, since a project's writes are bounded by the people typing in it, so
+with many projects per bucket the load evens out by numbers, and a project is never split (its log has one order).
+
+**Moving a bucket, in use.**
+1. Its rows are copied to the new group while its projects go on being used, and copied again for what changed
+   meanwhile, until little is left.
+2. The bucket is **fenced** in the old group. Every transaction that reads or writes a project holds its bucket
+   shared (an advisory lock) and checks the fence in the same statement; the move holds it exclusively, copies the
+   rest, fences it and changes the map. A store refused meanwhile is answered as when the database is briefly away:
+   the app keeps the change and sends it again, and live edits still pass between people over the bus. This takes
+   a second or two.
+3. Those projects' connections are closed, and their apps reconnect and catch up from the new group, as after a
+   restart. Changes keep their numbers.
+4. The old group's rows are deleted.
+
+Nothing acknowledged is lost: a change is acknowledged only once stored, and once fenced the old group refuses the
+bucket, so a relay with an out-of-date map can't store there (it reads the map again and goes to the new group).
+Stored files don't move (the file store is keyed by project). A move waits for a backup, and a backup for a move,
+so the groups' backups agree on where each bucket is. Each group fails over on its own, so relays keep a timeline
+per group, and a change on the bus says which group numbered it.
+
+**What's shared.** The shared database holds what isn't one project's: creation codes, the bucket map, project
+lists, upload reservations and the apps' version counts. It is written a few times a day per person (a code
+changed, a list saved, an upload begun), never for an edit, so it isn't on the write path. If it is away, edits go
+on (codes and the map are kept in memory); only uploads and list changes wait.
+
+**Owners' totals.** An owner's projects can be in several groups, and a transaction can't span two databases
+without two-phase commit. So with several groups a change is checked against a total that may be seconds old: each
+group keeps its usage ledger in the transaction that stores the change, as now, and relays add up each owner's
+across groups, kept in step by notifications and read again every few seconds. An owner can pass their allowance by
+at most what they write in that time: for text, kilobytes. Uploads, the one way to add a lot at once, stay exact:
+reserved in the shared database, holding the owner, before they're stored. The daily recount corrects drift. With
+one group the check stays exact, as now.
+
+**Splitting the shared database too.** Everything in it is keyed: codes, totals and reservations by owner, lists by
+list id. So it could be split the same way, owners into buckets of their own and lists into the project groups by
+their id. Not planned: it carries a few writes per person per day where a project group carries one per edit, so one
+shared primary serves far more people than any group, and one owner (a large institution's code, or the default) is
+one row however it is split. What keeps the option open is a rule: nothing shared is read across owners on a hot
+path.
+
+**Read copies.** Separate from splitting, and only for reads: if a primary's load turns out to be catch-ups (which
+read a project's whole history) rather than changes, a standby can serve them, reading up to a head the primary
+gives so that no acknowledged change is missed. Measured first; each group could have them.
 
 ### Rules for server state
 
@@ -1563,10 +1620,9 @@ isn't built yet.
   falls behind is disconnected, `client-output-buffer-limit pubsub`: a loss shown as a broken connection, so
   handled, but the limit must be well above what a busy relay takes in), and how many projects one relay can
   subscribe to before rooms coming and going costs more than it should.
-- Owners' totals assume one database. If projects were ever split across databases, an owner's projects could
-  sit on several, and its total would live in a small shared database, **reserved first**: the change's size
-  added to the owner's total there (atomically), then the change appended in the project's database, and the
-  reservation given back if that fails. A relay that dies in between leaves the total too high, never too low,
-  and the daily recount corrects it. (A transaction can't span two databases without a two-phase commit.)
+- With projects split across databases (issue 58), an owner's total for edits is seconds old, so an owner can pass
+  their allowance by what they write in those seconds (kilobytes of text). Reserving each change in the shared
+  database first would make it exact but put that database on every edit's path, which is what splitting avoids.
+  Uploads stay exact ("Projects across several databases").
 
 [texlyre-busytex]: https://github.com/TeXlyre/texlyre-busytex
