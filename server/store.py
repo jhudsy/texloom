@@ -677,6 +677,32 @@ class Store:
         return (None if r["dup"] is None else int(r["dup"]), r["owner"], int(r["head"] or 0), int(r["tl"]),
                 self._changed(project, r, revoked))
 
+    async def before_storing_many(self, project: str, changes: list[bytes]) -> tuple[list[int | None], str | None, int, int, object]:
+        """before_storing for several changes at once (in one round trip where the database can: db.py, MANY): each one's `duplicate` as the
+        database has it now (not counting each other), the owner, head and timeline, and the row Store.checked reads
+        what changed from."""
+        c = self.db.calls()
+        if not c.MANY:
+            rows = [await c.fetchrow(f"SELECT {DUPLICATE} AS dup, (SELECT owner FROM projects WHERE project=$1) AS owner, "
+                                     f"(SELECT seq FROM head WHERE project=$1) AS head, {c.TIMELINE} AS tl, {CURRENT}",
+                                     project, hashlib.sha256(d).digest()) for d in changes]
+            r = rows[0]
+            return ([None if x["dup"] is None else int(x["dup"]) for x in rows], r["owner"], int(r["head"] or 0),
+                    int(r["tl"]), r)
+        rows = await c.fetch(
+            "SELECT COALESCE((SELECT seq FROM log WHERE project=$1 AND h=x.h LIMIT 1),"
+            " (SELECT 0 FROM gone WHERE project=$1 AND h=x.h), (SELECT 0 FROM kept WHERE project=$1 AND h=x.h)) AS dup, "
+            f"(SELECT owner FROM projects WHERE project=$1) AS owner, (SELECT seq FROM head WHERE project=$1) AS head, "
+            f"{c.TIMELINE} AS tl, {CURRENT} FROM {c.rows_of(2, 'h')} ORDER BY x.i",
+            project, [hashlib.sha256(d).digest() for d in changes])
+        r = rows[0]
+        return ([None if x["dup"] is None else int(x["dup"]) for x in rows], r["owner"], int(r["head"] or 0), int(r["tl"]), r)
+
+    def checked(self, project: str, row, revoked: dict[str, bytes]) -> str | None:
+        """What changed since a change's signature was checked against `revoked` (Store.changed), from a row read by
+        before_storing_many."""
+        return self._changed(project, row, revoked)
+
     async def changed(self, project: str, revoked: dict[str, bytes]) -> str | None:
         """In a transaction holding the project, before storing what was checked against what this server knew of it
         (that it wasn't deleted, the revocations `revoked`): None if that still holds; else "deleted" or "revoked",
@@ -702,6 +728,24 @@ class Store:
             c.later.append(lambda: self._grew(project, len(data) + len(sig)))
             c.later.append(lambda: self.evicted.discard(project))
             return int(seq)
+
+    async def append_many(self, project: str, changes: list[tuple[bytes, bytes]]) -> list[int]:
+        """Several changes appended at once (with one statement for all of them where the database can: db.py, MANY):
+        the head moved on by as many, each logged, the usage added up. Their numbers, in order."""
+        n, size = len(changes), sum(len(d) + len(s) for d, s in changes)
+        if not self.db.calls().MANY:
+            return [await self.append(project, d, s) for d, s in changes]
+        async with self.locked(project) as c:
+            last = await c.fetchval("INSERT INTO head(project, seq) VALUES ($1, $2) "
+                                    "ON CONFLICT (project) DO UPDATE SET seq = head.seq + excluded.seq RETURNING seq", project, n)
+            await c.execute(f"INSERT INTO log(project, seq, data, sig, h) SELECT $1, $2 + x.i, x.d, x.s, x.hh "
+                            f"FROM {c.rows_of(3, 'd', 's', 'hh')}", project, int(last) - n,
+                            [d for d, _ in changes], [s for _, s in changes], [hashlib.sha256(d).digest() for d, _ in changes])
+            await c.execute("INSERT INTO usage(project, bytes) VALUES ($1,$2) "
+                            "ON CONFLICT (project) DO UPDATE SET bytes = usage.bytes + excluded.bytes", project, size)
+            c.later.append(lambda: self._grew(project, size))
+            c.later.append(lambda: self.evicted.discard(project))
+            return list(range(int(last) - n + 1, int(last) + 1))
 
     async def same_entry(self, project: str, seq: int, h: bytes) -> bool | None:
         """Is the change numbered `seq` here the one with content hash `h` (a client's record of the

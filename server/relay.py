@@ -10,6 +10,7 @@ application (its addresses, database and background upkeep) in app.py, and the c
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import contextlib
 import json
 import logging
@@ -93,6 +94,12 @@ SLOW = 30  # seconds a recipient that didn't take an unsigned message in SEND_TI
 # signed changes can replay them, so older ones aren't passed on, and those that are count against the
 # sender's pace, as unsigned messages do.
 REPUBLISH_RECENT = 1000
+# A project's changes arriving while one of its stores is under way wait, and are then stored together, this many at
+# most, in one transaction: one lock, one commit (and its sync to disk) for all of them, each still checked as it would
+# be alone (a duplicate, a revoked key, room for it). With several relays, the round trips that hold the project's turn
+# are shared too, so a crowded project, or one stored from a relay far from the database, isn't held up a change at a
+# time (DESIGN.md, "Locking"; TeXLoom #56).
+STORE_BATCH = 50
 SPREAD = 3.0  # seconds over which connections are asked to resync or recheck (ask), so they don't all at once
 # A connection's id is its relay's number (from the bus, so every relay's differs) times 2^32 plus a count of
 # the relay's own: unique across relays, and still an integer below 2^53, as JavaScript (and older apps) take it.
@@ -308,6 +315,8 @@ class Relay:
         self._bus_away_since: float | None = None  # when the bus was found away (health)
         self._checking: asyncio.Task | None = None  # the periodic head check (_check_heads)
         self._pinging: asyncio.Task | None = None  # pinging every connection (WS_PING)
+        self._to_store: dict[str, list] = {}  # per project, changes waiting to be stored together (STORE_BATCH)
+        self._storing: dict[str, asyncio.Task] = {}  # per project, the task storing them
 
     @property
     def store(self) -> Store:
@@ -1207,25 +1216,15 @@ class Relay:
         # between storing it and acknowledging it (this relay noticed meanwhile), the new primary may not have it: it
         # is stored again, and acknowledged with the number it has there (models/relays: no-store-again).
         for _ in range(3):
-            t0 = time.perf_counter()
             try:
-                async with self.store.locked(project):
-                    # (the timeline is the one this transaction commits on, if it does: it runs on one server)
-                    dup, owner, head, tl, changed = await self.store.before_storing(project, data, revoked)
-                    if changed == "revoked" and again:  # (what's revoked was read again just now: it is checked)
-                        changed = None
-                    refused = None if dup is not None or changed else await self.policy.may_store(
-                        project, len(data) + len(sig), conn.code, owner)
-                    seq = None
-                    if dup is None and not refused and not changed:
-                        seq = await self.store.append(project, data, sig)
-                    recent = dup is not None and dup > 0 and dup > head - REPUBLISH_RECENT
+                dup, owner, head, tl, changed, refused, seq, recent, secs = await self._store_change(
+                    project, data, sig, revoked, again, conn.code)
             except Exception as e:
                 if unavailable(e):  # not stored: collaborators online still get it, and the app is told to try again
                     await self.broadcast(project, {"t": "up", "q": 0, "d": d, "s": s}, ws)
                 raise
             if seq is not None:
-                METRICS.stored(time.perf_counter() - t0)
+                METRICS.stored(secs)
                 METRICS.inc("texloom_stores_total")
             if changed:  # deleted, or a key revoked, through another relay that this one hadn't heard from yet
                 if changed == "revoked":
@@ -1249,6 +1248,108 @@ class Relay:
             if tl == self.timeline:
                 break
         await ws.send_json({"t": "ack", "q": q, "id": msg.get("id")})
+
+    async def _store_change(self, project: str, data: bytes, sig: bytes, revoked, again: bool, code) -> tuple:
+        """Stores a change with any others of the project's waiting meanwhile (STORE_BATCH): (dup, owner, head,
+        timeline, changed, refused, seq, recent, seconds the store took)."""
+        done = asyncio.get_running_loop().create_future()
+        self._to_store.setdefault(project, []).append(((data, sig, revoked, again, code), done))
+        if (task := self._storing.get(project)) is None or task.done():
+            self._storing[project] = asyncio.get_running_loop().create_task(self._store_waiting(project))
+        return await done
+
+    async def _store_waiting(self, project: str) -> None:
+        """Stores the project's waiting changes, together, until none are left."""
+        try:
+            while waiting := self._to_store.get(project):
+                batch, self._to_store[project] = waiting[:STORE_BATCH], waiting[STORE_BATCH:]
+                await self._store_batch(project, batch)
+        finally:
+            for _, done in self._to_store.pop(project, []):  # (stopping: nobody will store these)
+                done.cancel()
+            self._storing.pop(project, None)
+
+    async def _store_batch(self, project: str, batch: list) -> None:
+        """One transaction holding the project: for each change in turn, is it a replay, may it be stored, store it. If
+        it fails for another reason than the database being away, each change is tried alone, so that one can't keep
+        the others from being stored."""
+        t0 = time.perf_counter()
+        out = []
+        try:
+            async with self.store.locked(project):
+                if len(batch) > 1:
+                    out = await self._store_together(project, batch) or []
+                for (data, sig, revoked, again, code), _ in batch[len(out):]:
+                    # (the timeline is the one this transaction commits on, if it does: it runs on one server)
+                    dup, owner, head, tl, changed = await self.store.before_storing(project, data, revoked)
+                    if changed == "revoked" and again:  # (what's revoked was read again just now: it is checked)
+                        changed = None
+                    refused = None if dup is not None or changed else await self.policy.may_store(
+                        project, len(data) + len(sig), code, owner)
+                    seq = None
+                    if dup is None and not refused and not changed:
+                        seq = await self.store.append(project, data, sig)
+                    out.append((dup, owner, head, tl, changed, refused, seq, dup is not None and dup > 0 and dup > head - REPUBLISH_RECENT))
+        except asyncio.CancelledError:  # (stopping: the changes' tasks aren't left waiting)
+            for _, done in batch:
+                done.cancel()
+            raise
+        except Exception as e:  # noqa: BLE001 - handed to the change's own task, to deal with as it did alone
+            if len(batch) > 1 and not unavailable(e):
+                for one in batch:
+                    await self._store_batch(project, [one])
+                return
+            for _, done in batch:
+                if not done.done():
+                    done.set_exception(e)
+            return
+        secs = time.perf_counter() - t0
+        for (_, done), result in zip(batch, out):  # (in order: each change's task passes it on, numbered, in turn)
+            if not done.done():
+                done.set_result((*result, secs))
+
+    async def _store_together(self, project: str, batch: list) -> list | None:
+        """In _store_batch's transaction: the batch checked and stored in a few round trips in all, rather than a few
+        each (a duplicate, the totals and the append read or written for all of them at once), each change getting
+        the answer it would alone, in turn. None, having stored nothing, where that doesn't hold (the project's first
+        write, which registers it; or a deletion or a revocation found meanwhile): then each is stored alone."""
+        changes = [item for item, _ in batch]
+        dups, owner, head, tl, row = await self.store.before_storing_many(project, [data for data, *_ in changes])
+        if owner is None:
+            return None
+        for data, sig, revoked, again, code in changes:
+            if (changed := self.store.checked(project, row, revoked)) and not (changed == "revoked" and again):
+                return None
+        new: dict[bytes, int] = {}  # a change sent twice in the batch: the index of the one stored
+        first = [None] * len(changes)
+        sizes = []
+        for i, (data, sig, *_) in enumerate(changes):
+            h = hashlib.sha256(data).digest()
+            if dups[i] is None and h in new:
+                first[i] = new[h]
+            elif dups[i] is None:
+                new[h] = i
+                sizes.append(len(data) + len(sig))
+        to_store = [i for i in range(len(changes)) if dups[i] is None and first[i] is None]
+        refusals = await self.policy.may_store_many(project, sizes, owner)
+        if refusals is None:
+            return None
+        refused = dict(zip(to_store, refusals))
+        stored = [i for i in to_store if refused[i] is None]
+        seqs = dict(zip(stored, await self.store.append_many(project, [changes[i][:2] for i in stored]) if stored else []))
+        out, before = [], head
+        for i in range(len(changes)):
+            if first[i] is not None and first[i] in seqs:  # (the same change, stored just now in this batch)
+                dup = seqs[first[i]]
+            elif first[i] is not None:  # (the same change as one refused: refused too)
+                dup, refused[i] = None, refused[first[i]]
+            else:
+                dup = dups[i]
+            seq = seqs.get(i)
+            out.append((dup, owner, before, tl, None, refused.get(i) if dup is None else None, seq,
+                        dup is not None and dup > 0 and dup > before - REPUBLISH_RECENT))
+            before += seq is not None
+        return out
 
     async def _deleted_meanwhile(self, project: str, ws) -> None:
         """The project was deleted through another relay, whose word hadn't reached this one: its connection is told

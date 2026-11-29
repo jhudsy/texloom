@@ -471,6 +471,38 @@ class Policy:
             await self.store.claim(project, owner)
         return None
 
+    async def may_store_many(self, project: str, sizes: list[int], owner: str | None) -> list[str | None] | None:
+        """may_store for several writes to a registered project, stored together in a transaction holding it: each
+        one's answer as if those before it that may be stored were (their bytes counted), from one read of the totals.
+        None where that doesn't hold (not registered yet, or a private server's project still the default's, which a
+        write with a code claims): may_store, one at a time."""
+        if owner is None or (self.private and owner == "default"):
+            return None
+        allowance = self.codes.allowance(owner)
+        used = project_used = 0
+        if allowance != UNLIMITED and any(sizes):
+            async with self.store.owner_locked(owner):
+                used, project_used = await self.store.totals(owner, project)
+        out: list[str | None] = []
+        added = 0
+        for n in sizes:
+            refused = None
+            if n > 0:
+                if allowance != UNLIMITED:
+                    if self.codes.lapsed(owner) and allowance <= used + added + n:
+                        refused = "code-expired"
+                    elif used + added + n > allowance:
+                        refused = "quota-full"
+                    elif project_used + added + n > self.limits.project_max:
+                        refused = "project-full"
+                if refused is None and (self.store.total + added + n > self.limits.max_bytes
+                                        or self.store.free_disk() - added - n < self.limits.min_free):
+                    refused = "server-full"
+            if refused is None:
+                added += n
+            out.append(refused)
+        return out
+
     async def move(self, project: str, code: str) -> dict | None:
         """Move a stored project to another creation code (its owner asked; see `move` in relay.py).
         None if done, else the refusal to send: the code isn't valid (or has lapsed), or hasn't room."""

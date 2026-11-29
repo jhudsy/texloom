@@ -75,7 +75,7 @@ class App:
         self.closed = False
 
     async def join(self) -> dict:
-        self.ws = await self.c.ws_connect(f"/ws/{self.keys.project}")
+        self.ws = await self.c.ws_connect(f"/ws/{self.keys.project}", max_msg_size=32 << 20)
         await self.ws.send_json({"t": "hello", "since": 0, "app": "desktop", "v": "0.4.67", "pages": 1, "ka": 1, "rs": 1,
                                  **({"code": self.code} if self.code else {})})
         self.reader = asyncio.create_task(self._read())
@@ -212,6 +212,107 @@ async def messages(one: TestClient, two: TestClient) -> None:
     gone = await b.heard_one("deleted")
     await until(lambda: b.closed, 5)
     check("a project deleted for everyone: the other relay's apps are told, and closed", gone is not None and b.closed)
+
+
+async def batches(one: TestClient, two: TestClient) -> None:
+    """A burst of changes to one project from apps on both relays, stored a batch at a time (relay.STORE_BATCH): each
+    answered once and as it would be alone, numbered without gaps, and heard by the other app."""
+    print("a burst of changes, stored together:")
+    sizes: list[int] = []
+    together: list[int] = []  # batches stored by the few-round-trips way (Relay._store_together)
+    store_batch, store_together = relay_mod.Relay._store_batch, relay_mod.Relay._store_together
+
+    async def counted_together(self, project, batch):
+        out = await store_together(self, project, batch)
+        if out is not None:
+            together.append(len(batch))
+        return out
+    relay_mod.Relay._store_together = counted_together  # type: ignore[method-assign]
+
+    async def counted(self, project, batch):
+        sizes.append(len(batch))
+        return await store_batch(self, project, batch)
+    relay_mod.Relay._store_batch = counted  # type: ignore[method-assign]
+    try:
+        keys = Keys.generate()
+        # several people on each relay (a relay takes each connection's messages in turn: a batch is what several
+        # connections on one relay sent meanwhile); the first one's code, 10M, owns the project
+        apps = {f"a{n}": App(one, keys, "AAAABBBBCCCC") for n in range(3)} | {f"b{n}": App(two, keys) for n in range(2)}
+        for app in apps.values():
+            await app.join()
+        first = b"the first change, which registers the project (an app without a code can't make one here)"
+        await apps["a0"].send({"t": "up", "id": "first", "d": b64e(first), "s": signed(keys, b"upd:", first)})
+        await apps["a0"].heard_one("ack", id="first")
+        sent: dict[str, tuple[str, bytes]] = {}
+        same = b"the same change, sent twice"
+        big = [os.urandom(6 << 20), os.urandom(6 << 20)]  # (the second doesn't fit in what the code allows)
+        for i in range(12):
+            for who, app in apps.items():
+                mid = f"{who}-{i}"
+                data = (same if mid in ("a1-3", "b0-4") else b"the same, on one relay" if mid in ("a1-7", "a2-7")
+                        else big[mid == "a0-9"] if mid in ("a0-2", "a0-9") else mid.encode())
+                sent[mid] = (who, data)
+                await app.send({"t": "up", "id": mid, "d": b64e(data), "s": signed(keys, b"upd:", data)})
+        answers = lambda: {mid: [m for m in apps[who].heard if m.get("id") == mid and m["t"] in ("ack", "err")]  # noqa: E731
+                           for mid, (who, _) in sent.items()}
+        await until(lambda: all(answers().values()), 30)
+        got = answers()
+        check("every change answered once", all(len(v) == 1 for v in got.values()), {k: v for k, v in got.items() if len(v) != 1})
+        acks = {mid: v[0]["q"] for mid, v in got.items() if v and v[0]["t"] == "ack"}
+        errs = {mid: v[0].get("code") for mid, v in got.items() if v and v[0]["t"] == "err"}
+        check("the change over the allowance refused (quota-full), the others stored", errs == {"a0-9": "quota-full"}, errs)
+        check("the same change sent twice: stored once, both told its number", acks.get("a1-3") == acks.get("b0-4") is not None,
+              (acks.get("a1-3"), acks.get("b0-4")))
+        stored = sorted(set(acks.values()))
+        check("the same change from two people on one relay: stored once, both told its number",
+              acks.get("a1-7") == acks.get("a2-7") is not None, (acks.get("a1-7"), acks.get("a2-7")))
+        check("numbered 2 to N without a gap (1: the first)", stored == list(range(2, len(stored) + 2)) and len(stored) == len(sent) - 3,
+              (len(stored), stored[:5], stored[-5:]))
+        by = {}  # each stored change's number: who stored it (the first of the two sending the same change)
+        for mid, q in sorted(acks.items(), key=lambda x: x[0] not in ("a1-3", "a1-7", "a2-7")):
+            by.setdefault(q, sent[mid][0])
+        for who, app in apps.items():
+            theirs = {q for q, w in by.items() if w != who}
+            await until(lambda: theirs <= {m["q"] for m in app.got("up")}, 15)
+            missing = theirs - {m["q"] for m in app.got("up")}
+            check(f"{who} heard every change the others stored", not missing, sorted(missing)[:10])
+        check(f"stored in batches (largest {max(sizes, default=0)}, {len(sizes)} transactions for {len(stored)} changes)",
+              max(sizes, default=0) > 1, sizes[:30])
+        check(f"most in a few round trips per batch, not a few each ({len(together)} batches)", len(together) > 0, together)
+        # a change that fails its batch (here: the check makes it, as it is appended), sent with others: they are
+        # stored one at a time
+        append, append_many = relay_mod.Store.append, relay_mod.Store.append_many
+
+        async def failing(self, project, data, sig):
+            if data == b"fails":
+                raise RuntimeError("a change this check makes fail")
+            return await append(self, project, data, sig)
+
+        async def failing_many(self, project, changes):
+            if any(d == b"fails" for d, _ in changes):
+                raise RuntimeError("a change this check makes fail")
+            return await append_many(self, project, changes)
+        relay_mod.Store.append, relay_mod.Store.append_many = failing, failing_many  # type: ignore[method-assign]
+        try:
+            n0 = len(sizes)
+            for i in range(4):
+                for who in ("a0", "a1", "a2"):
+                    data = b"fails" if (who, i) == ("a0", 1) else f"{who} then {i}".encode()
+                    await apps[who].send({"t": "up", "id": f"{who}+{i}", "d": b64e(data), "s": signed(keys, b"upd:", data)})
+            others = [f"{w}+{i}" for w in ("a1", "a2") for i in range(4)]
+            await until(lambda: all(apps[m[:2]].got("ack", id=m) for m in others), 15)
+            check("a change failing its batch: the others in it still stored, one at a time",
+                  all(apps[m[:2]].got("ack", id=m) for m in others) and any(n > 1 for n in sizes[n0:]),
+                  ([m for m in others if not apps[m[:2]].got("ack", id=m)], sizes[n0:]))
+            check("and the failing one isn't acknowledged", not apps["a0"].got("ack", id="a0+1"))
+        finally:
+            relay_mod.Store.append, relay_mod.Store.append_many = append, append_many  # type: ignore[method-assign]
+        for app in apps.values():
+            if not app.closed:
+                await app.close()
+    finally:
+        relay_mod.Relay._store_batch = store_batch  # type: ignore[method-assign]
+        relay_mod.Relay._store_together = store_together  # type: ignore[method-assign]
 
 
 async def gone_relay(one: TestClient, two: TestClient) -> None:
@@ -508,6 +609,7 @@ async def main() -> int:
             return TestServer(make_app(Settings(database=url, bus="memory:check-relays", data=tmp / name, codes=CodeBook(codes))))
         async with TestClient(server("one")) as one, TestClient(server("two")) as two:
             await messages(one, two)
+            await batches(one, two)
             await gone_relay(one, two)
             await gaps(one, two)
             await health(one, two)

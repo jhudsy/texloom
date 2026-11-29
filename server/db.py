@@ -348,6 +348,16 @@ class _PgCalls:
     # promotion at once: pg_control_checkpoint()'s lags it until the next checkpoint (the lab saw 2 s, writes already
     # going to the new primary). Any user may read it.
     TIMELINE = "('x' || substr(pg_walfile_name(pg_current_wal_lsn()), 1, 8))::bit(32)::int"
+    # Several rows' worth in one statement (arrays, unnest): a batch of changes is checked and stored in a few round
+    # trips in all (Store.before_storing_many, append_many), not a few each, while its project waits.
+    MANY = True
+
+    @staticmethod
+    def rows_of(first: int, *names: str) -> str:
+        """FROM-clause rows, in order, from one byte-string array parameter per column ($first, $first+1, …): x(names…,
+        i), i counting from 1."""
+        arrays = ", ".join(f"${first + k}::bytea[]" for k in range(len(names)))
+        return f"unnest({arrays}) WITH ORDINALITY AS x({', '.join(names)}, i)"
 
     async def timeline(self) -> int:
         return int(await self._on.fetchval(f"SELECT {self.TIMELINE}"))
@@ -530,6 +540,7 @@ class _SqliteCalls:
         """Nothing to do: a transaction holds the whole database (BEGIN IMMEDIATE), and one server at most uses it."""
 
     TIMELINE = "1"  # (no standby to fail over to)
+    MANY = False  # (in this process: a query costs no round trip, so a batch is a query per change)
 
     async def timeline(self) -> int:
         return 1
@@ -593,6 +604,7 @@ class SQLite(Database):
         return await self._one(self._calls.fetchval, sql, *args)
 
     TIMELINE = "1"  # (no standby to fail over to)
+    MANY = False  # (in this process: a query costs no round trip, so a batch is a query per change)
 
     async def timeline(self) -> int:
         return 1

@@ -318,6 +318,16 @@ only; a line without an allowance is skipped, with a warning in the log.)
   costs seven round trips to the database (nine for an owner with a limit): what it depends on is
   read in one (`Store.before_storing`: a replay?, the owner, the head, the timeline, a deletion or
   revocation another relay made that this one hasn't heard of yet), the owner's totals in another.
+  Changes to a project arriving at a relay while one of its stores is under way wait, and are then stored together
+  (`relay.STORE_BATCH`, at most 50): one transaction, so one lock and one commit for all of them, and on PostgreSQL
+  a few round trips in all rather than a few each (`Store.before_storing_many` and `append_many`, from arrays:
+  `db.py`'s `rows_of`; `Policy.may_store_many`, from one read of the totals), each change answered as it would be
+  alone. Nothing waits for a batch to fill: a change arriving when none is being stored goes at once. A project's
+  first write (which registers it), or a deletion or revocation found meanwhile, is stored a change at a time; and
+  if a batch fails for another reason than the database being away, each of its changes is tried alone. A crowded
+  project gained most (one project, 100 people typing, one relay on PostgreSQL: p95 42 to 17 ms; three relays on
+  real machines, 50 typing: from falling behind to 200 ms); the usual two or three people on a project see no
+  difference, as their changes rarely meet.
 - **Kept in memory, for speed:** each project's usage (read at the start from the `usage` table, a ledger
   kept in step with every change and recounted daily against the stored data: `Store.reconcile`), owners and
   each owner's total, last-seen times, the deletion and storage mode of the 20,000 projects used most

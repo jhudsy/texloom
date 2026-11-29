@@ -459,8 +459,8 @@ Valkey's primaries, and the monitoring, on one of the two):
 |---|---|---|---|---|
 | 50 projects, 200 edits/s | p95 37 ms, CPU 74% | p95 36–50 ms, 71–73% | p95 105 ms (machines 49/69/29%) | p95 120 ms (83/41%) |
 | 75–100 projects, 300–400 edits/s | 400: too slow (CPU 100%) | 300: too slow (100%) | 300: too slow (the primaries' machine 100%) | 300: too slow (100%) |
-| one project, 20 people typing (40 edits/s) | p95 14 ms | p95 12–17 ms | p95 630 ms; through the two near doors only, 155 ms | |
-| one project, 50 typing (100 edits/s) | too slow (CPU 98%) | too slow (96%) | too slow, with CPU to spare (busiest 64%) | |
+| one project, 20 people typing (40 edits/s) | p95 14 ms | p95 12–17 ms | p95 630 ms; through the two near doors only, 155 ms; with changes stored in batches (TeXLoom #56), 156 ms | |
+| one project, 50 typing (100 edits/s) | too slow (CPU 98%) | too slow (96%) | too slow, with CPU to spare (busiest 64%); in batches, 200 ms, all delivered | |
 | 200 people in one project, 3 typing | p95 66 ms | p95 164–209 ms | p95 116 ms | |
 | 20 × 50 MB downloads through one door, while 300 people edit | | | that machine 96%, edits p95 4.7 s | |
 
@@ -472,9 +472,11 @@ What it says, for machines this size:
   monitoring too): a bigger machine for the two database machines, or the relays and monitoring elsewhere, would
   carry more. Losing the machine with both primaries under load cost what it did idle: changes live again after
   7 s, stored after 22 s, a newcomer after 27 s.
-- **A crowded project is the cluster's weak spot**: a project's changes are stored one at a time, each in several
-  round trips to the database's primary, from whichever relay its people are on; a relay 9 ms from the primary holds
-  that turn about ten times longer, slowing everyone in the project, not only its own people.
+- **A crowded project was the cluster's weak spot**: a project's changes were stored one at a time, each in several
+  round trips to the database's primary, from whichever relay its people are on; a relay 9 ms from the primary held
+  that turn about ten times longer, slowing everyone in the project, not only its own people. Changes that meet now
+  are stored together, in a few round trips in all (DESIGN.md, "Locking"): 50 typing went from falling behind to
+  200 ms; many small projects, whose changes rarely meet, are as they were (200 edits/s, 111 ms).
 - **Large downloads pass through a relay**: twenty at once filled that machine's CPU and slowed everyone's edits on
   it; four 50 MB uploads at once took the relays' memory from 220 to 725 MB.
 - (This release on one server measured as 0.4.67 did, but for 200 people watching 3 typing; on a laptop the two
