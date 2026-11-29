@@ -302,7 +302,9 @@ texloom` on each); empty the database (on the primary: `DROP DATABASE texloom`, 
 texloom`) and put the copy into it as the relay's user, from a copy of its own (`install -o texloom -g texloom -m 600
 /root/restore/var/lib/texloom-backup/texloom.db /var/tmp/texloom-restored.db`, then `sudo -u texloom
 /var/www/texloom/.venv/bin/texloom-server --config /etc/texloom/texloom.toml --copy-database-from
-sqlite:/var/tmp/texloom-restored.db`; the standbys follow by themselves); put back into the bucket what it lacks, if
+sqlite:/var/tmp/texloom-restored.db`; the standbys follow by themselves. With [database groups](#database-groups),
+each group's database the same way, from its own file, `texloom-NAME.db`, with `--database` naming that group's
+address as `database_group` does); put back into the bucket what it lacks, if
 it lost files (from the second bucket's `current/`, or `--files-restore` a restored folder: INSTALL.md, "Backups"); and
 start the relays. Or build a new cluster and move in a server restored from the backup (a
 [cold standby](INSTALL.md#a-cold-standby) is one). Either way people lose nothing made since the backup: each app finds
@@ -407,10 +409,10 @@ etcd members and Sentinels can share those machines. Past that, each part grows 
   door is told). Taking one away moves its connections to the others as it stops. Relays first, because they're
   the part that grows with people. (Adding and replacing them by themselves, from load and health through a
   provider's API, isn't built: [ROADMAP.md](ROADMAP.md).)
-- **PostgreSQL** grows by more standbys (more copies) and a bigger machine for writes. Past that, in order: a
-  connection pooler ([INSTALL.md](INSTALL.md#the-database) says what it must allow), batching edits so a burst of
-  typing is one write, read replicas for catch-ups, and then projects split across databases by project id. None
-  of these is built; each is changed by hand, rarely.
+- **PostgreSQL** grows by more standbys (more copies) and a bigger machine for writes. Past what one primary can
+  write, projects are split across **database groups** ([below](#database-groups)). A connection pooler
+  ([INSTALL.md](INSTALL.md#the-database) says what it must allow), batching edits so a burst of typing is one write,
+  and read replicas for catch-ups aren't built.
 - **Valkey**: one primary carries a lot ([Load](#load)); its replicas are for failover. If it ever needs more, in
   order: send less through it (the doors keeping a project's people on one relay, below); its I/O threads
   (`io-threads`: the network fills before its CPU); several independent Valkey groups, each relay choosing one by
@@ -420,6 +422,32 @@ etcd members and Sentinels can share those machines. Past that, each part grows 
   would have to learn the cluster's redirects; plain `PUBLISH` is copied to every node of a cluster, so it doesn't
   grow that way.
 - **Kubernetes** isn't needed: the parts are few, and each has its own way to stay available.
+
+### Database groups
+
+Every change of every project is written by one PostgreSQL primary. Past what it can write (its CPU or disk at peak
+editing), projects are split across groups, each a PostgreSQL kept available by Patroni like the first
+([DESIGN.md](DESIGN.md#projects-across-several-databases)). A project's bucket, one of 4096 by a hash of its id, is
+held by one group; the first group, `main`, is also the shared database (creation codes, project lists, which group
+holds each bucket). One group is a cluster as it always was: nothing changes until a second is added.
+
+1. Add machines running `postgresql:NAME` (two, for one to fail over to), and `apply`: Patroni sets up the new
+   group (a Patroni cluster of its own, `texloom-NAME`, in the same etcd), and every relay's settings name it
+   (`database_group`). It holds no buckets yet.
+2. On any relay, as root: `runuser -u texloom -- /var/www/texloom/.venv/bin/texloom-server --config
+   /etc/texloom/texloom.toml --spread-buckets`. It moves buckets onto the new group, those that store least first,
+   until each group holds as many, while they're in use: each move pauses its projects' stores for a second or two
+   (their apps send again), then closes their connections, and the apps catch up from the new group. `--buckets`
+   says what each group holds; `--move-buckets 0-99 --to NAME` moves some by hand. A move that stops (a machine
+   lost) is finished by running it again.
+3. `status` shows each group's PostgreSQL; `/metrics` has `texloom_buckets{group}`, the admin page the groups.
+
+Each group fails over on its own: losing one's primary holds up only that group's projects, for as long as a
+failover takes. Backups take every group (below); a move and a backup take turns.
+
+With several groups, an owner's allowance is checked against a total up to five seconds old for edits (an owner
+can pass it by what they type meanwhile); uploads are checked exactly. A group isn't taken away by the tool yet:
+move its buckets off (`--move-buckets … --to main`), then take its machines out of the settings.
 
 ## Load
 

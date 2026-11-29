@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import logging
 import os
 import re
@@ -404,9 +405,6 @@ async def _backup_command(a: argparse.Namespace, files: Files) -> int:
     """--backup: the database (as an SQLite file, whatever it is) and the stored files, as they are now."""
     from .files import FolderFiles
     from .store import claim_backup, copy_database
-    if a.groups:
-        print("--backup doesn't back up several database groups yet: back each up with pg_dump (issue 58)", file=sys.stderr)
-        return 2
     if not await claim_backup(a.database, a.backup_every * 60):
         print(f"no backup: one was begun less than {a.backup_every:g} minutes ago (by this server, or another sharing "
               "its database)", file=sys.stderr)
@@ -416,13 +414,27 @@ async def _backup_command(a: argparse.Namespace, files: Files) -> int:
         dest = a.backup.resolve()
         dest.mkdir(parents=True, exist_ok=True)
         dest.chmod(0o700)
-        new = dest / "texloom.db.new"
-        for suffix in ("", "-wal", "-shm"):
-            Path(f"{new}{suffix}").unlink(missing_ok=True)
-        counts = await copy_database(a.database, f"sqlite:{new}", live=True)
-        os.replace(new, dest / "texloom.db")
-        print(f"the database: {sum(counts.values())} row(s), as it was at one moment", file=sys.stderr)
-        paths = [dest / "texloom.db"]
+        paths = []
+        # With several database groups, each is copied into a file of its own (texloom-NAME.db), holding moves off
+        # meanwhile (moves.turn) so that they agree on where each bucket is: restored, each goes back into its group
+        # (--copy-database-from). Projects never span groups, so the moments needn't be the same.
+        async with contextlib.AsyncExitStack() as held:
+            if a.groups:
+                from .moves import turn
+                await held.enter_async_context(turn(store))
+            for name, url in {"": a.database, **a.groups}.items():
+                target = dest / (f"texloom-{name}.db" if name else "texloom.db")
+                new = target.with_name(target.name + ".new")
+                for suffix in ("", "-wal", "-shm"):
+                    Path(f"{new}{suffix}").unlink(missing_ok=True)
+                counts = await copy_database(url, f"sqlite:{new}", live=True)
+                os.replace(new, target)
+                print(f"the database{f' group {name}' if name else ''}: {sum(counts.values())} row(s), as it was at "
+                      "one moment", file=sys.stderr)
+                paths.append(target)
+        for old in dest.glob("texloom-*.db"):  # (a group no longer in the settings)
+            if old not in paths:
+                old.unlink()
         if isinstance(files, FolderFiles):
             paths.append(files.root)  # (backed up as it is: its files never change; leave out its .incoming)
         elif not a.backup_no_files:

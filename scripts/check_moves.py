@@ -104,9 +104,20 @@ async def in_use(one: TestClient, two: TestClient, store: Store, main: str, g1: 
     check("the app went on after the move", len(w.acked) >= at_move + 20, (at_move, len(w.acked)))
     check("its connection was closed by the move (going away, or try again while fenced), and it connected again",
           bool(w.closes) and set(w.closes) <= {1001, 1013}, w.closes)
-    check("every acknowledged change numbered once, without a gap", seqs == list(range(1, len(seqs) + 1)), seqs[-5:])
-    log_rows = await rows(g1, "log", k.project)
-    check("all of them in g1, once each", log_rows == len(seqs), (log_rows, len(seqs)))
+    import asyncpg
+    c = await asyncpg.connect(g1)
+    try:
+        log_ = [(int(r["seq"]), bytes(r["data"]).decode()) for r in await c.fetch(
+            "SELECT seq, data FROM log WHERE project=$1 ORDER BY seq", k.project)]
+    finally:
+        await c.close()
+    stored = {d: q for q, d in log_}
+    check("the log in g1 numbered without a gap, each change once (one stored but not yet acknowledged when the app "
+          "stopped may be there too)", [q for q, _ in log_] == list(range(1, len(log_) + 1)) and len(stored) == len(log_)
+          and len(log_) - len(seqs) in (0, 1), (len(log_), len(seqs)))
+    check("every acknowledged change is there, with the number it was acknowledged with",
+          all(stored.get(f"change {i}") == q for i, q in w.acked.items()))
+    seqs = [q for q, _ in log_]
     check("nothing of it left in main", await rows(main, "log", k.project) == 0 and await rows(main, "head", k.project) == 0
           and await rows(main, "projects", k.project) == 0 and await rows(main, "stored", k.project) == 0)
     check("main has given the bucket up, g1 holds its next generation, and the map says so", await rows_fenced(main, b)
@@ -217,11 +228,11 @@ async def two_movers(store: Store, main: str) -> None:
     print("two movers at once:")
     async with store.db.lock(moves.MOVE_LOCK):
         try:
-            await moves.move(store, [5], "g1", wait=0)
+            await moves.move(store, [5], "g1", wait=0, lock_wait=1)
             said = ""
         except DatabaseError as e:
             said = str(e)
-    check("the second is refused", "another move" in said, said)
+    check("the second waits, and is refused if the first goes on", "is running" in said, said)
 
 
 async def spread(store: Store) -> None:

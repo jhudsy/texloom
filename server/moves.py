@@ -33,7 +33,8 @@ from .store import BUCKETS, MAIN, MAP_CHANNEL, TABLES, Store, key
 
 log = logging.getLogger("texloom.relay")
 
-MOVE_LOCK = 7319  # held by whoever moves buckets (one mover at a time), on the shared database
+MOVE_LOCK = 7319  # held by whoever moves buckets, or backs up several groups, on the shared database: one at a time
+LOCK_WAIT = 1800  # seconds a move or a backup waits for the other
 CLEAN_AFTER = 60  # seconds after the map changed before the old group's rows go: every relay has read it (MAP_EVERY)
 PROJECT_TABLES = {t: k for t, k in TABLES.items() if k[0] == "project"}
 # a project's rows that are never changed once written, only added and deleted: copied again by what differs (the log,
@@ -193,11 +194,26 @@ async def clean_up(store: Store, moved: list[tuple[str, list[str]]]) -> None:
                 await _clear(c, projects)
 
 
-async def move(store: Store, buckets: list[int], to: str, wait: float = CLEAN_AFTER, say=print) -> int:
+@contextlib.asynccontextmanager
+async def turn(store: Store, wait: float = LOCK_WAIT):
+    """Holding MOVE_LOCK: moves, and backups of several groups, one at a time (so that a backup's groups agree on where
+    each bucket is). Waits up to `wait` seconds for whoever holds it; DatabaseError if it's still held."""
+    left = wait
+    while True:
+        async with store.db.lock(MOVE_LOCK) as got:
+            if got:
+                yield
+                return
+        if left <= 0:
+            raise DatabaseError("a move of buckets, or a backup, is running: try again once it's done")
+        await asyncio.sleep(min(5, left))
+        left -= 5
+
+
+async def move(store: Store, buckets: list[int], to: str, wait: float = CLEAN_AFTER, say=print,
+               lock_wait: float = LOCK_WAIT) -> int:
     """Move `buckets` to `to`, one at a time, then clean up. Returns how many moved."""
-    async with store.db.lock(MOVE_LOCK) as got:
-        if not got:
-            raise DatabaseError("another move of buckets is running: wait for it")
+    async with turn(store, lock_wait):
         await clean_left(store)
         moved = []
         for b in buckets:

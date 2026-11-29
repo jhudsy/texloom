@@ -22,7 +22,8 @@ def relay_settings(c: Cluster, m: Machine) -> File:
     """The relay's settings: texloom.example.toml's (as install.sh starts from), then the cluster's own, then [relay]
     and the machine's [machines.NAME.relay]."""
     s = c.secrets
-    ours = {"database": database_url(c), "host": m.wg, "port": 8787, "admin_token_file": "/etc/texloom/admin-token",
+    ours = {"database": database_url(c), **({"database_group": [f"{g}={database_url(c, g)}" for g in c.pg_groups[1:]]}
+                                            if len(c.pg_groups) > 1 else {}), "host": m.wg, "port": 8787, "admin_token_file": "/etc/texloom/admin-token",
             "trusted_proxies": sorted(d.wg for d in c.of("door"))}  # (the doors: their X-Real-IP names the client)
     lines = ["# Written by deploy/cluster.py from the cluster's settings ([relay] there): changes here are replaced."]
     if c.of("valkey"):
@@ -31,7 +32,7 @@ def relay_settings(c: Cluster, m: Machine) -> File:
         ours["bus"] = bus
     example = example_settings()
     for k, v in {**c.relay_settings, **m.relay}.items():
-        if k in (*ours, "bus", "files", "admin_token") or isinstance(v, dict):
+        if k in (*ours, "bus", "files", "admin_token", "database_group") or isinstance(v, dict):
             raise Problem(f"[relay] {k}: the tool sets this itself (or, for the bucket, [bucket])")
     for k, v in {**example, **ours, **c.relay_settings, **m.relay}.items():
         lines.append(f"{k} = {json.dumps(v)}")
@@ -44,8 +45,8 @@ def relay_settings(c: Cluster, m: Machine) -> File:
     return File("/etc/texloom/texloom.toml", "\n".join(lines) + "\n", "640", "root:root")
 
 
-def database_url(c: Cluster) -> str:
-    return (f"postgresql://texloom:{c.secrets['pg-texloom']}@" + ",".join(f"{p.wg}:5432" for p in c.of("postgresql"))
+def database_url(c: Cluster, group: str = "main") -> str:
+    return (f"postgresql://texloom:{c.secrets['pg-texloom']}@" + ",".join(f"{p.wg}:5432" for p in c.pg(group))
             + "/texloom?target_session_attrs=primary")
 
 SERVER = "/var/www/texloom/.venv/bin/texloom-server"

@@ -637,7 +637,7 @@ them).
 
 ### Projects across several databases
 
-Being built ([issue 58](https://github.com/jhudsy/texloom/issues/58)): groups, the map and moves are done (`server/moves.py`, `texloom-server --move-buckets`, `--spread-buckets`); the deploy tool and backups across groups are next. Every change of every project is written by
+[Issue 58](https://github.com/jhudsy/texloom/issues/58); setting it up: [CLUSTER.md](CLUSTER.md#database-groups). Moves are `server/moves.py` (`texloom-server --move-buckets`, `--spread-buckets`). Every change of every project is written by
 one primary, so past what it can write, projects are split across database **groups**, each a primary with its
 standbys as above. Projects never talk to each other, so nothing a project does needs another group.
 

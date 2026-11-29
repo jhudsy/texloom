@@ -647,9 +647,99 @@ async def rotating(lab: Lab, keys: Keys, doors: list[str]) -> None:
           len(made) == 2 and made[0] != made[1] and "refused" in old_restic, (made, old_restic))
 
 
+SERVER_CLI = "runuser -u texloom -- /var/www/texloom/.venv/bin/texloom-server --config /etc/texloom/texloom.toml"
+PSQL_ON = "cd /tmp && runuser -u postgres -- psql -h /var/run/postgresql -d texloom -qtAX -c "
+
+
+def keys_in(buckets: set[int], inside: bool) -> Keys:
+    from server.store import bucket
+    while True:
+        k = Keys.generate()
+        if (bucket(k.project) in buckets) == inside:
+            return k
+
+
+async def rehearse_groups(lab: Lab) -> None:
+    """--groups: a cluster whose projects are in two database groups (issue 58)."""
+    print("a cluster with two database groups (main on a and b, g1 on d and old):")
+    lab.point("a")
+    doors = ["a", "b", "c"]
+    lab.write_settings({"a": EVERYTHING, "b": EVERYTHING, "c": THIRD, "d": ["postgresql:g1"], "old": ["postgresql:g1"]})
+    code, out, _ = lab.tool("plan")
+    check("`plan` with a second database group", code == 0 and "start PostgreSQL" in out, out[-1500:])
+    code, out, secs = lab.tool("apply")
+    check(f"`apply` sets it up from nothing ({secs / 60:.1f} min)", code == 0 and "primary of group g1" in out, "")
+    show(out, 40)
+    if code != 0:
+        return
+    lab.https = True
+    conf = lab.on("a", "grep -c '^database_group = .*g1=postgresql://' /etc/texloom/texloom.toml").stdout.strip()
+    check("every relay's settings name group g1, with its two machines", conf == "1", conf)
+    code, out, _ = lab.tool("status")
+    check("`status`: every part is well, g1's PostgreSQL shown as its group's", code == 0 and out.count("(group g1)") == 2, out[-2000:])
+    first = Keys.generate()
+    check("apps through every door agree (every bucket in main still)", await apps_agree(lab, first, doors, "one-group"))
+
+    print("buckets spread onto g1, while a project is in use:")
+    editing = asyncio.create_task(apps_agree(lab, first, ["a", "c"], "during-spread"))
+    t0 = time.monotonic()
+    r = lab.on("a", f"{SERVER_CLI} --spread-buckets 2>&1 | tail -4")
+    agreed = await editing
+    check(f"--spread-buckets moves half the buckets to g1 ({time.monotonic() - t0:.0f} s)", r.returncode == 0
+          and "2048 bucket(s) moved" in r.stdout and "g1" in r.stdout, r.stdout[-600:] + r.stderr[-600:])
+    check("apps editing meanwhile agree", agreed)
+    moved = {int(x) for x in lab.on("a", PSQL_ON + "\"SELECT bucket FROM buckets WHERE grp='g1'\"").stdout.split()}
+    check("the map says g1 holds 2048 buckets", len(moved) == 2048, len(moved))
+    k_main, k_g1 = keys_in(moved, False), keys_in(moved, True)
+    check("a project in main: apps through every door agree", await apps_agree(lab, k_main, doors, "main"))
+    check("a project in g1: the same", await apps_agree(lab, k_g1, doors, "g1"))
+    rows = [lab.on(m, PSQL_ON + f"\"SELECT COUNT(*) FROM log WHERE project='{k_g1.project}'\" 2>/dev/null || true").stdout.strip()
+            for m in ("d", "old")]
+    check("its changes are in g1's database", any(x not in ("", "0") for x in rows), rows)
+
+    print("g1's primary lost:")
+    def role(m: str) -> str:
+        out = lab.on(m, "curl -s --max-time 3 http://$(grep -m1 -o 'connect_address: .*' /etc/patroni/config.yml "
+                        "| cut -d' ' -f2)/patroni").stdout  # (its REST API listens on the WireGuard address)
+        try:
+            return json.loads(out).get("role", "")
+        except ValueError:
+            return ""
+    roles = {m: role(m) for m in ("d", "old")}
+    primary = next((m for m, x in roles.items() if x in ("primary", "master")), "")
+    check("g1 has a primary and a standby", primary and sorted(roles.values()) in (["primary", "replica"], ["master", "replica"]),
+          roles)
+    other = "old" if primary == "d" else "d"
+    docker("kill", lab.name(primary or "d"))
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < 120 and role(other) not in ("primary", "master"):
+        time.sleep(2)
+    promoted = time.monotonic() - t0
+    check(f"{other}, g1's standby, is promoted ({promoted:.0f} s)", role(other) in ("primary", "master"))
+    ok = False
+    while time.monotonic() - t0 < 180 and not ok:
+        ok = await apps_agree(lab, k_g1, doors, "after-failover")
+    rows = int(lab.on(other, PSQL_ON + f"\"SELECT COUNT(*) FROM log WHERE project='{k_g1.project}'\"").stdout.strip() or 0)
+    check(f"apps of a project in g1 carry on, and their changes are stored on the new primary ({rows} changes there)",
+          ok and rows >= 6, (ok, rows))
+    check("and those in main weren't held up", await apps_agree(lab, k_main, doors, "main-meanwhile"))
+    primary = primary or "d"
+    docker("start", lab.name(primary))
+    lab.ready(primary)
+    code, out, _ = lab.tool("apply")
+    check(f"{primary} back, `apply` takes it in again as g1's standby", code == 0, out[-1500:])
+
+    print("backups:")
+    r = lab.on("a", "systemctl start texloom-backup; " + RESTIC + "restic ls latest /var/lib/texloom-backup")
+    check("a backup holds both groups' databases", "texloom.db" in r.stdout and "texloom-g1.db" in r.stdout,
+          r.stdout[-600:] + r.stderr[-600:])
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--outside", action="store_true", help="old moves in from outside the cluster (and stays outside)")
+    ap.add_argument("--groups", action="store_true", help="instead: a cluster whose projects are in two database groups "
+                    "(issue 58): set up, buckets spread while in use, a group's primary lost, backups")
     ap.add_argument("--keep", action="store_true", help="leave the machines running afterwards (to look at them)")
     ap.add_argument("--fresh", action="store_true", help="download everything as a new machine would (not from the lab's "
                     "image, which holds what the tools install, downloaded but not installed)")
@@ -667,7 +757,7 @@ def main() -> int:
         lab = Lab(Path(t))
         try:
             lab.start(a.fresh)
-            asyncio.run(rehearse(lab, a.outside))
+            asyncio.run(rehearse_groups(lab) if a.groups else rehearse(lab, a.outside))
         finally:
             if a.keep:
                 shutil.rmtree(kept, ignore_errors=True)

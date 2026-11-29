@@ -118,6 +118,7 @@ class Admin:
             f"<td>{'refused (below the minimum)' if mv and r.too_old(v) else ''}</td></tr>"
             for a, v, n, seen in apps)
         lim = r.limits
+        groups = ", ".join(f"{e(g)}: {sum(1 for b in st.map if b == g)} buckets" for g in sorted(st.groups))
         body = f"""<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width">
 <title>TeXLoom admin</title><style>{STYLE}</style></head><body>
 <h1>TeXLoom admin</h1>
@@ -131,6 +132,7 @@ class Admin:
 <span>Connected now</span><span>{sum(online.values())} connection(s) in {len(online)} project(s)</span>
 <span>Idle eviction</span><span>{f"after {self.evict_days:g} days unopened" if self.evict_days else "off"}</span>
 <span>New projects</span><span>{"anyone" if r.codes.open_creation else "creation code needed"}</span>
+{f"<span>Database groups</span><span>{groups}</span>" if st.split else ""}
 </div>
 <h2>Creation codes</h2>
 <table><tr><th>Label</th><th>Code</th><th>Valid until</th><th class=n>Allowance</th><th class=n>Used</th><th class=n>Projects</th></tr>{crow}</table>

@@ -43,6 +43,7 @@ HELP = {
     "texloom_memory_limit_bytes": ("gauge", "the most big work may take at once (the memory setting)"),
     "texloom_out_waiting_bytes": ("gauge", "bytes waiting to go out to connections"),
     "texloom_storage_used_bytes": ("gauge", "bytes stored, every project together"),
+    "texloom_buckets": ("gauge", "buckets of projects each database group holds, as this relay's map says (several groups only)"),
     "texloom_storage_cap_bytes": ("gauge", "the storage cap (max_bytes; absent if unlimited)"),
     "texloom_disk_free_bytes": ("gauge", "free space on the data folder's disk"),
 }
@@ -92,6 +93,9 @@ class Metrics:
             ("texloom_disk_free_bytes", ()): store.free_disk(),
             **{("texloom_apps", k): n for k, n in apps.items()},
         }
+        if store is not None and store.split:
+            for g in store.groups:
+                gauges[("texloom_buckets", (("group", g),))] = sum(1 for b in store.map if b == g)
         if limits.max_bytes < UNLIMITED:
             gauges[("texloom_storage_cap_bytes", ())] = limits.max_bytes
         series: dict[str, list[str]] = defaultdict(list)

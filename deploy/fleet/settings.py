@@ -19,6 +19,7 @@ class Machine:
     runs: tuple[str, ...]
     relay: dict = field(default_factory=dict)  # its relay's settings, over [relay]
     wg: str = ""  # its WireGuard address (kept from the machine, or given out by the tool)
+    pg_group: str = ""  # with `postgresql`: the database group its PostgreSQL is part of ("main", or postgresql:NAME's)
     pubkey: str = ""
     facts: dict = field(default_factory=dict)
 
@@ -47,7 +48,17 @@ class Cluster:
     secrets: dict[str, str] = field(default_factory=dict)
 
     def of(self, part: str) -> list[Machine]:
+        """The machines running `part` (for postgresql: those of every database group)."""
         return [m for m in self.machines if m.has(part)]
+
+    def pg(self, group: str = "main") -> list[Machine]:
+        """The machines of one database group (issue 58: projects across several; `main` is the shared database)."""
+        return [m for m in self.of("postgresql") if m.pg_group == group]
+
+    @property
+    def pg_groups(self) -> list[str]:
+        """The database groups, main first."""
+        return ["main", *sorted({m.pg_group for m in self.of("postgresql")} - {"main"})]
 
     @property
     def secrets_dir(self) -> Path:
@@ -84,13 +95,21 @@ def load(path: Path) -> Cluster:
     machines = []
     for mname, m in (raw.get("machines") or {}).items():
         runs = tuple(m.get("runs", []))
+        groups = [p.partition(":")[2] for p in runs if p.startswith("postgresql")]
+        if len(groups) > 1:
+            raise Problem(f"machine {mname}: one PostgreSQL a machine (it runs {len(groups)})")
+        if groups and groups[0] and (not groups[0].isidentifier() or groups[0] == "main"):
+            raise Problem(f"machine {mname}: postgresql:{groups[0]}: a database group's name is letters, digits and _ "
+                          "(main is plain postgresql)")
+        runs = tuple("postgresql" if p.startswith("postgresql") else p for p in runs)
         if bad := [p for p in runs if p not in PARTS]:
             raise Problem(f"machine {mname}: unknown part(s) {bad}: each is one of {', '.join(PARTS)}")
         if not m.get("address"):
             raise Problem(f"machine {mname}: `address` (where the other machines, and SSH, reach it) is needed")
         if extra := set(m) - {"address", "ssh", "runs", "wg", "relay"}:
             raise Problem(f"machine {mname}: unknown setting(s) {sorted(extra)}")
-        machines.append(Machine(mname, m["address"], m.get("ssh", m["address"]), runs, m.get("relay", {}), m.get("wg", "")))
+        machines.append(Machine(mname, m["address"], m.get("ssh", m["address"]), runs, m.get("relay", {}), m.get("wg", ""),
+                                pg_group=(groups[0] or "main") if groups else ""))
     c = Cluster(path=path, name=name, machines=machines, ssh_user=ssh.get("user", "root"), ssh_opts=opts,
                 subnet=ipaddress.ip_network(net.get("subnet", "10.77.0.0/24")), wg_port=int(net.get("port", 51820)),
                 firewall=net.get("firewall", "ports"), certbot=bool(tls.get("certbot", True)),
@@ -114,8 +133,9 @@ def check(c: Cluster) -> None:
     for m in c.of("door"):
         if not m.has("relay"):
             raise Problem(f"machine {m.name}: a door runs on a relay's machine (install.sh sets up both)")
-    if not c.of("postgresql"):
-        raise Problem("no machine runs PostgreSQL")
+    if not c.pg("main"):
+        raise Problem("no machine runs PostgreSQL" + (" for the shared database (plain postgresql: the main group)"
+                                                      if c.of("postgresql") else ""))
     if not c.of("etcd"):
         raise Problem("PostgreSQL is kept available by Patroni, which needs etcd on some machines (three, ideally)")
     if len(c.of("etcd")) % 2 == 0:
@@ -163,8 +183,10 @@ def warnings(c: Cluster) -> list[str]:
         out.append(f"{len(c.of('etcd'))} etcd member(s): with fewer than three, losing one stops the database failing over")
     if c.of("sentinel") and len(c.of("sentinel")) < 3:
         out.append(f"{len(c.of('sentinel'))} Sentinel(s): with fewer than three, losing one stops Valkey failing over")
-    if len(c.of("postgresql")) < 2:
-        out.append("one PostgreSQL: nothing to fail over to")
+    for g in c.pg_groups:
+        if len(c.pg(g)) < 2:
+            out.append("one PostgreSQL: nothing to fail over to" if g == "main" else
+                       f"database group {g}: one PostgreSQL, nothing to fail over to")
     if c.certbot and len(c.of("door")) > 5:
         out.append(f"{len(c.of('door'))} doors, each with its own certificate: Let's Encrypt issues five a week for one name, "
                    "so a new door may wait for its own")

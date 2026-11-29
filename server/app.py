@@ -32,7 +32,6 @@ class Settings:
     """What the server is run with (the command line's options: see cli.py)."""
 
     database: str
-    groups: dict[str, str] = field(default_factory=dict)  # other database groups projects are in (issue 58), by name
     static: Path | None = None  # the web app
     data: Path = Path("data")  # the server's own folder (--data)
     files: Files | None = None  # where stored files' content goes (default: a folder in `data`)
@@ -52,6 +51,7 @@ class Settings:
     texlive_max: float = 4 * GiB
     texlive_mirrors: list[str] = field(default_factory=list)
     bus: str = ""  # how several servers pass messages to each other (bus.py); "": one server alone
+    groups: dict[str, str] = field(default_factory=dict)  # other database groups projects are in (issue 58), by name
 
 
 async def upkeep(policy: Policy, evict_days: float, purge_days: float | None) -> None:

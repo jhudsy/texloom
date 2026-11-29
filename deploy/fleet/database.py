@@ -30,7 +30,7 @@ def patroni_conf(c: Cluster, m: Machine) -> File:
     net = str(c.subnet)
     return File("/etc/patroni/config.yml", f"""# Written by deploy/cluster.py: this machine's part of the PostgreSQL that Patroni keeps available.
 # Changes here are replaced. (Settings shared by the cluster, under bootstrap.dcs, are kept in etcd once it started.)
-scope: texloom
+scope: {"texloom" if m.pg_group == "main" else "texloom-" + m.pg_group}
 namespace: /service/
 name: {m.name}
 
@@ -202,7 +202,7 @@ if systemctl is-active -q texloom-patroni; then systemctl reload texloom-patroni
 
 
 def primary_pg(c: Cluster, r: Remote, wait: float = 180) -> Machine:
-    """The machine whose PostgreSQL is the primary (asked of Patroni)."""
+    """The machine whose PostgreSQL is the primary of `r`'s database group (asked of Patroni there)."""
     t0 = time.monotonic()
     while time.monotonic() - t0 < wait:
         out = r.run(f"curl -s --max-time 3 http://{r.m.wg}:8008/cluster || true")
@@ -212,7 +212,7 @@ def primary_pg(c: Cluster, r: Remote, wait: float = 180) -> Machine:
             members = []
         for x in members:
             if x.get("role") == "leader" and x.get("state") == "running":
-                return next(m for m in c.of("postgresql") if m.name == x["name"])
+                return next(m for m in c.pg(r.m.pg_group) if m.name == x["name"])
         time.sleep(2)
     raise Problem("no PostgreSQL primary after waiting: journalctl -u texloom-patroni on the database machines")
 

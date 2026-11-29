@@ -117,9 +117,11 @@ def apply(c: Cluster, remotes: dict[str, Remote]) -> None:
     say("== PostgreSQL (Patroni)")
     parallel(lambda r: step_patroni(c, r), R(c.of("postgresql")))
     etcd_users(c, remotes[c.of("etcd")[0].name])  # (once Patroni has its user)
-    primary = primary_pg(c, remotes[c.of("postgresql")[0].name])
-    say(f"  primary: {primary.name}")
-    step_database(c, remotes[primary.name])
+    for g in c.pg_groups:  # (each database group a Patroni cluster of its own, in the same etcd)
+        gp = primary_pg(c, remotes[c.pg(g)[0].name])
+        say(f"  primary{'' if g == 'main' else ' of group ' + g}: {gp.name}")
+        step_database(c, remotes[gp.name])
+    primary = primary_pg(c, remotes[c.pg("main")[0].name])
     if c.of("valkey"):
         say("== Valkey and its Sentinels")
         vp = current_valkey_primary(c, remotes)
@@ -167,7 +169,7 @@ def status(c: Cluster, remotes: dict[str, Remote]) -> int:
         if m.has("etcd"):
             s += f'echo "etcd $(u etcd) $({etcdctl(c)} endpoint health 2>&1 | grep -o \'is healthy\\|is unhealthy\' || echo unreachable)"\n'
         if m.has("postgresql"):
-            s += (f'echo "postgresql $(u texloom-patroni) $(curl -s --max-time 2 http://{m.wg}:8008/patroni | python3 -c '
+            s += (f'echo "postgresql{"" if m.pg_group == "main" else " (group " + m.pg_group + ")"} $(u texloom-patroni) $(curl -s --max-time 2 http://{m.wg}:8008/patroni | python3 -c '
                   '\'import json,sys; d=json.load(sys.stdin); print(d.get("role"), d.get("state"), "lag", d.get("replication_state") or "-")\' 2>/dev/null || echo unreachable)"\n')
         if m.has("valkey"):
             s += (f'echo "valkey $(u texloom-valkey) $(REDISCLI_AUTH={adm} valkey-cli -h 127.0.0.1 --user admin --no-auth-warning '
@@ -263,10 +265,11 @@ fi
 """)
     etcd_users(c, member)
     say("== PostgreSQL: its roles' passwords, then Patroni's settings")
-    primary = primary_pg(c, remotes[c.of("postgresql")[0].name])
     roles = {"postgres": "pg-superuser", "replicator": "pg-replicator", "texloom": "pg-texloom",
              **({"metrics": "pg-metrics"} if c.of("monitoring") else {})}
-    remotes[primary.name].run(set_passwords({role: c.secrets[name] for role, name in roles.items()}))
+    for g in c.pg_groups:
+        primary = primary_pg(c, remotes[c.pg(g)[0].name])
+        remotes[primary.name].run(set_passwords({role: c.secrets[name] for role, name in roles.items()}))
     parallel(lambda r: r.run(put_script([patroni_conf(c, r.m)]) + "systemctl reload texloom-patroni\n"), R(c.of("postgresql")))
     time.sleep(10)  # (Patroni reads its settings again and logs in to etcd as its new user: then the old one goes)
     etcd_users(c, member, retired=old["etcd-patroni"])

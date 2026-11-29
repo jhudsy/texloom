@@ -11,6 +11,8 @@ one process sharing a bus, a shared PostgreSQL (group main) and another (group g
   asked to try again, and the relay isn't taken for unwell; a change to the map closes the connections of the
   projects that moved, and their apps catch up from the new group;
 - the bus says which group numbered a stored change, and each relay keeps each group's timeline;
+- a backup (texloom-server --backup) makes a file for each group, and each restored into a new database
+  (--copy-database-from) gives back every project where the map says;
 - a relay whose settings lack a group the map names refuses to start, saying which.
 
     uv run --extra server python scripts/check_groups.py     # needs PostgreSQL's programs (scripts/pg.py)
@@ -153,6 +155,10 @@ async def across(one: TestClient, two: TestClient, main: str, g1: str) -> None:
     _modes, projects, _apps, _snaps = await store.admin_rows()
     names = {p[0] for p in projects}
     check("the admin page lists projects in both groups", {k1.project, k2.project} <= names)
+    from server.metrics import METRICS
+    text = METRICS.text(relays[0])
+    check("/metrics says how many buckets each group holds", 'texloom_buckets{group="main"} 2048' in text
+          and 'texloom_buckets{group="g1"} 2048' in text, [x for x in text.splitlines() if "bucket" in x])
     ts = int(time.time())
     await b.send({"t": "delete", "ts": ts, "s": b64e(k2.sign(f"delete:{ts}".encode()))})
     await b.heard_one("deleted")
@@ -219,6 +225,43 @@ async def fenced(one: TestClient, two: TestClient, main: str, g1: str) -> None:
     await e.close()
 
 
+async def backup_restore(main: str, g1: str, tmp: Path) -> None:
+    print("a backup of both groups, restored:")
+    import subprocess
+    from checklib import PY, ROOT, SERVER
+    store = await Store.open(main, data=tmp / "count", groups={"g1": g1})
+    projects = set()
+    for g in (main, g1):
+        c = await asyncpg.connect(g)
+        try:
+            projects |= {r["project"] for r in await c.fetch("SELECT project FROM head")}
+        finally:
+            await c.close()
+    want = await store.heads(sorted(projects))  # (each where the map says: the check above left a copy in g1)
+    await store.close()
+    dest = tmp / "backup"
+    p = subprocess.run(PY + [SERVER, "--config", "/dev/null", "--database", main, "--database-group", f"g1={g1}",
+                             "--data", str(tmp / "backup-data"), "--backup", str(dest), "--backup-no-files"],
+                       cwd=ROOT, capture_output=True, text=True, timeout=300)
+    printed = [Path(x) for x in p.stdout.split()]
+    check("--backup with two groups: a file for each, printed for the backup to send (and the stored files' folder)",
+          p.returncode == 0 and printed[:2] == [dest.resolve() / "texloom.db", dest.resolve() / "texloom-g1.db"]
+          and all(x.is_file() for x in printed[:2]),
+          (p.returncode, p.stdout, p.stderr[-800:]))
+    with pg.running() as new_main, pg.running() as new_g1:
+        for src, dst in ((dest / "texloom.db", new_main), (dest / "texloom-g1.db", new_g1)):
+            r = subprocess.run(PY + [SERVER, "--config", "/dev/null", "--database", dst, "--copy-database-from", f"sqlite:{src}"],
+                               cwd=ROOT, capture_output=True, text=True, timeout=300)
+            check(f"{src.name} copied into a new database (--copy-database-from)", r.returncode == 0, r.stderr[-600:])
+        restored = await Store.open(new_main, data=tmp / "restored", groups={"g1": new_g1})
+        try:
+            got = await restored.heads(list(want))
+            check("restored, every project is where the map says, with its head", got == want and
+                  restored.map == store.map, (len(got), len(want)))
+        finally:
+            await restored.close()
+
+
 async def refused_start(main: str, tmp: Path) -> None:
     print("settings that lack a group:")
     try:
@@ -265,6 +308,7 @@ async def main() -> int:
             await allowances(one, two, main_url, g1)
             await across(one, two, main_url, g1)
             await fenced(one, two, main_url, g1)
+        await backup_restore(main_url, g1, tmp)
         await refused_start(main_url, tmp)
     return summary("database groups")
 
