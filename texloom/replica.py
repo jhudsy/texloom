@@ -28,6 +28,11 @@ from .packing import packed, unpack
 from .paths import replace_file, sweep_temp
 
 log = logging.getLogger("texloom")
+RETRY_MAX = 15  # seconds: the longest wait between tries to connect (see run)
+# ... when the server answered (an HTTP error, or "try again": a 1013 close, or a restart's 1001/1012): what's behind it
+# is coming back (its database, say), so it's worth trying more often than a server that can't be reached at all
+RETRY_ANSWERED = 4
+ANSWERED = (1001, 1012, 1013)
 CONNECT_TIMEOUT = 15  # seconds a server has to accept a connection (see run)
 
 COMPACT_AFTER = 300  # log entries before a writer uploads a snapshot
@@ -41,7 +46,12 @@ UPDATE_BATCH = 6 * 1024 * 1024  # pending changes are merged up to this much per
 # snapshot replaces them may delete them. See web/src/replica.ts.
 REF = b"\x00texloom-ref\x00"
 SIGNED_P2P = ("upd", "cack", "cerr")  # peer-to-peer messages that carry the sender's signature
-ANSWER_EVERY = 30.0  # seconds: how often one connection's request for what it lacks is answered (_on_p2p)
+ANSWER_EVERY = 30.0  # seconds: how often one connection's request for what it lacks is answered with much (_on_p2p)
+# An answer this small (what a peer missed in a short break: a dropped connection, a relay's link to the others
+# lost) goes at once, at most one every ANSWER_SOON seconds to a connection: only large ones wait for ANSWER_EVERY.
+# (Waiting for every answer left a peer that reconnected soon after the last exchange up to 30 s behind.)
+SMALL_ANSWER = 64 * 1024
+ANSWER_SOON = 2.0
 CREQ_FOR = 5 * 60_000  # ms: how old a compile request may be (it is signed with when it was made), and how
 CREQ_AHEAD = 60_000  # far ahead of this computer's clock; within that, each nonce is taken once
 # A file wanted from peers is asked of one at a time (issue 16): with many online, asking everyone makes each send it, and
@@ -706,9 +716,10 @@ class Replica:
 
     # Peers ask for what they lack (sv1/sv2: all of the document they don't have; breq: a file).
     # Anyone with the link can ask, a read-only one too, and a few bytes can ask for megabytes:
-    # each connection gets at most one answer of each kind per ANSWER_EVERY (a state vector asked
-    # for sooner is answered then, with the latest), answers go out one at a time, and apart
-    # from the receiving of messages, which they never hold up. As in web/src/replica.ts.
+    # each connection gets at most one large answer of each kind per ANSWER_EVERY (a state vector
+    # asked for sooner is answered then, with the latest), and one small one per ANSWER_SOON; answers
+    # go out one at a time, and apart from the receiving of messages, which they never hold up. As in
+    # web/src/replica.ts.
     def _may_answer(self, key: str) -> bool:
         now = time.monotonic()
         if len(self._answered) > 1000:
@@ -739,13 +750,23 @@ class Replica:
 
         async def send() -> None:
             want = self._state_wanted.pop(frm, None)
-            if want is None or not self._may_answer(str(frm)):
+            if want is None:
                 return
+            now = time.monotonic()
+            self._answered[str(frm)] = now  # (worked out: the next one not before ANSWER_SOON)
             diff = self.doc.get_update(b64d(want))
-            if len(diff) > 2:
-                await self.p2p({"k": "upd", "u": b64e(packed(diff))}, frm)
+            if len(diff) <= 2:
+                return
+            if len(diff) > SMALL_ANSWER:
+                big = self._answered.get(f"{frm}:big")
+                if big is not None and now - big < ANSWER_EVERY:  # (a large one lately: this one waits, and goes with the latest)
+                    self._state_wanted.setdefault(frm, want)
+                    self._answer(send, big + ANSWER_EVERY - now)
+                    return
+                self._answered[f"{frm}:big"] = now
+            await self.p2p({"k": "upd", "u": b64e(packed(diff))}, frm)
         last = self._answered.get(str(frm))
-        self._answer(send, 0.0 if last is None else max(0.0, last + ANSWER_EVERY - time.monotonic()))
+        self._answer(send, 0.0 if last is None else max(0.0, last + ANSWER_SOON - time.monotonic()))
 
     async def _on_p2p(self, m: dict) -> None:
         data = b64d(m["d"])
@@ -925,6 +946,7 @@ class Replica:
             if self.deleted_at is not None:
                 self.synced.set()
             while self.deleted_at is None:  # a deleted project stays as it is: nothing to connect to
+                answered = False
                 try:
                     # (a close waits only briefly for the server's answer: one given up on gives none). A server that
                     # accepts the connection but doesn't answer (hung, or its machine frozen) is given up on after
@@ -947,14 +969,17 @@ class Replica:
                         finally:
                             keep.cancel()
                         log.info("disconnected (%s%s)", ws.close_code, f": {ws.exception()}" if ws.exception() else "")
+                        answered = ws.close_code in ANSWERED
                 except (aiohttp.ClientError, OSError) as e:
-                    log.info("offline (%s); retrying in %ds", e.__class__.__name__, self._backoff)
+                    answered = isinstance(e, aiohttp.WSServerHandshakeError)
+                    log.info("offline (%s); retrying in at most %ds", e.__class__.__name__, self._backoff)
                 finally:
                     self._dropped()
                 if self.deleted_at is not None:
                     break
-                await asyncio.sleep(self._backoff)
-                self._backoff = min(self._backoff * 2, 30)
+                # between half the wait and all of it, at random: after an outage, not everyone back at once
+                await asyncio.sleep(self._backoff * (0.5 + random.random() / 2))
+                self._backoff = min(self._backoff * 2, RETRY_ANSWERED if answered else RETRY_MAX)
 
     async def _opened(self, ws) -> None:
         """A connection to the server is open: start catching up (scripts/check_replica.py calls this too)."""
@@ -966,12 +991,17 @@ class Replica:
         self._resync = 0 if self._resync == 1 else self._resync
         self._ka, self._ping_at, self._heard_at = 0.0, 0.0, time.monotonic()
         self.connected.set()
-        hello = {"t": "hello", "since": self.since, "app": "desktop", "v": __version__, "pages": 1, "ka": 1}  # (--min-version)
+        await ws.send_json(self._hello())
+
+    def _hello(self) -> dict:
+        """What says who we are and where we are up to: on connecting, and again when the server asks ("recheck").
+        "rs": this app understands "resync" and "recheck" (servers close older apps' connections instead)."""
+        hello = {"t": "hello", "since": self.since, "app": "desktop", "v": __version__, "pages": 1, "ka": 1, "rs": 1}  # (--min-version)
         if self.last:
             hello["last"] = list(self.last)
         if self.create_code:
             hello["code"] = self.create_code
-        await ws.send_json(hello)
+        return hello
 
     async def _keep_alive(self, ws) -> None:
         """While connected to a server that offers it: a "ping" when nothing has been heard for `_ka`
@@ -1106,6 +1136,12 @@ class Replica:
                 if ref:
                     self.refs[upto] = ref
                 await self._drop_refs(upto, ref)
+        elif t == "resync":  # the server may have missed what peers sent (its link to the other servers broke): catch up from them
+            if self._caught_up:
+                await self.p2p({"k": "sv1", "sv": b64e(self.doc.get_state())})
+        elif t == "recheck":  # the server's database failed over: is its log still the one this copy saw? (the hello's "last")
+            if self.ws is not None:
+                await self.ws.send_json(self._hello())
         elif t == "left":
             self._peers.discard(m.get("from"))
         elif t == "p2p":

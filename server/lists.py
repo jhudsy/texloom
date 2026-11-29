@@ -58,21 +58,22 @@ class Lists:
 
     async def put(self, lid: str, seq: int, data: bytes, owner: str) -> bool:
         """Store version `seq`, if the entry is still at seq - 1 (or new, for 1). False if someone
-        else's update got there first."""
-        if seq == 1:
-            if await self.db.execute("INSERT INTO lists(id, seq, data, owner, seen) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING",
-                                     lid, seq, data, owner, time.time()) != 1:
-                return False
-            self.grew(owner, len(data))
-            return True
+        else's update got there first. In a transaction holding the owner (Store.owner_locked), when
+        its allowance was checked: the count in memory follows once it commits."""
         async with self.db.tx() as c:
+            if seq == 1:
+                if await c.execute("INSERT INTO lists(id, seq, data, owner, seen) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING",
+                                   lid, seq, data, owner, time.time()) != 1:
+                    return False
+                c.later.append(lambda: self.grew(owner, len(data)))
+                return True
             old = await c.fetchrow("SELECT owner, octet_length(data) AS n FROM lists WHERE id=$1 AND seq=$2", lid, seq - 1)
             # (still at seq - 1 when it's changed: a write in between makes this change nothing)
             if old is None or await c.execute("UPDATE lists SET seq=$1, data=$2, seen=$3 WHERE id=$4 AND seq=$5",
                                               seq, data, time.time(), lid, seq - 1) != 1:
                 return False
-        self.grew(old["owner"], len(data) - old["n"])
-        return True
+            c.later.append(lambda: self.grew(old["owner"], len(data) - old["n"]))
+            return True
 
     async def retire(self, lid: str) -> None:
         """Delete an entry's contents but remember its id, so a device still holding a replaced
@@ -92,14 +93,15 @@ class Lists:
     async def room_for(self, owner: str) -> bool:
         """Whether `owner` may create a new list: its entries, and the retired ids it has left, and
         everyone's, are under the limits."""
-        r = await self.db.fetchrow("SELECT COUNT(*) FILTER (WHERE seq<>$1) AS live, COUNT(*) FILTER (WHERE seq=$1) AS retired"
+        c = self.db.calls()
+        r = await c.fetchrow("SELECT COUNT(*) FILTER (WHERE seq<>$1) AS live, COUNT(*) FILTER (WHERE seq=$1) AS retired"
                                    " FROM lists", RETIRED)
         if r["live"] >= MAX_TOTAL or r["retired"] >= MAX_RETIRED_TOTAL:
             return False
         if owner == "default":
             return True
-        r = await self.db.fetchrow("SELECT COUNT(*) FILTER (WHERE seq<>$1) AS live, COUNT(*) FILTER (WHERE seq=$1) AS retired"
-                                   " FROM lists WHERE owner=$2", RETIRED, owner)
+        r = await c.fetchrow("SELECT COUNT(*) FILTER (WHERE seq<>$1) AS live, COUNT(*) FILTER (WHERE seq=$1) AS retired"
+                             " FROM lists WHERE owner=$2", RETIRED, owner)
         return r["live"] < MAX_PER_OWNER and r["retired"] < MAX_RETIRED_PER_OWNER
 
     def _deleted(self, rows) -> int:

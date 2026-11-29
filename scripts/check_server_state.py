@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What each relay keeps in its own memory, and which addresses it serves: every piece is listed
 here with what it would mean for several relays at once (issue 12), so that a new one is a
-decision, not an accident. See "Keeping several servers possible" in SCALING.md.
+decision, not an accident. See "Rules for server state" in DESIGN.md.
 
 It reads server/*.py and fails on:
 - an attribute set on `self` in a server class (or a mutable value at module level, other than a
@@ -37,12 +37,30 @@ KINDS = {"setting", "connection", "per-server", "project", "shared", "maintenanc
 # "Class.attribute" (or "Class.*" for every attribute of a class, "module:NAME" for module level)
 STATE = {
     # settings and handles
-    "Relay.policy": "setting", "Endpoints.*": "setting",
-    "Policy.*": "setting",  # the limits, the codes file (every relay needs the same one), handles to the store
+    "Relay.policy": "setting", "Relay.bus": "setting", "Relay.number": "per-server", "Endpoints.*": "setting",
+    "Policy.*": "setting",  # the limits, the creation codes (the database's, the same for every relay), handles to the store
     "Store.db": "setting", "Store.files": "setting", "Store.dir": "setting",
     "Lists.*": "setting", "Admin.*": "setting", "CodeBook.*": "setting",
     "Database.*": "setting", "PostgreSQL.*": "setting", "SQLite.*": "setting", "_PgCalls.*": "setting",
     "_SqliteCalls.*": "setting", "FolderFiles.*": "setting", "S3Files.*": "setting",
+    # the bus (bus.py): connections to it, its subscriptions (this relay's), and the in-process one's state,
+    # which with several relays is the Redis server's
+    "Bus.*": "setting", "RespBus.*": "per-server", "_Conn.*": "per-server", "MemoryBus.*": "per-server",
+    "Hub.*": "per-server", "module:bus._hubs": "per-server",  # (shared buses in one process: for checks)
+    # passing messages on from the bus, in order per project; its subscriptions; its heartbeat, and the relays it found gone
+    "Relay._inbox": "connection", "Relay._draining": "connection", "Relay._subscribed": "connection",
+    # changes from this relay's connections waiting to be stored together, per project, and the task storing them
+    "Relay._to_store": "connection", "Relay._storing": "connection",
+    "Relay._beating": "per-server", "Relay._gone": "per-server", "Relay._trouble_at": "per-server",
+    # the changes passed on to this relay's connections, per stored project open here (gap tracking), and the head check
+    "Relay.tracks": "connection", "Track.*": "connection", "Relay._checking": "per-server",
+    # the database's timeline as this relay last saw it, and whether it was unavailable lately (a failover); the store's
+    # callback to the relay when its connection to the database is back
+    "Relay.timeline": "per-server", "Relay._db_trouble": "per-server", "Store.on_back": "setting",
+    "Relay._bus_away_since": "per-server", "Relay._pinging": "per-server",  # (its health; pinging its connections)
+    "CodeTable.db": "setting",  # (a handle to the database's codes table)
+    "Metrics.counts": "per-server", "Metrics.store_buckets": "per-server", "Metrics.store_sum": "per-server",
+    "Metrics.store_count": "per-server",  # (this relay's numbers for /metrics: Prometheus adds relays together)
     # connections on this relay
     "Relay.rooms": "connection", "Relay.conns": "connection", "Relay._next_id": "connection",
     "Conn.*": "connection", "Metered.*": "connection",
@@ -55,14 +73,17 @@ STATE = {
     "Store.node": "per-server", "Store._refreshing": "per-server",  # its name in what it tells the others; looking again at what they changed
     "Store.meta_tokens": "per-server", "Store.meta_at": "per-server",  # the budget for rows that store nothing
     "ArxivFetcher.*": "per-server",  # arXiv's rate limits, per relay
-    "Failover.*": "per-server",  # which of the two servers this is, and its lease (one lease, in the bucket, for both)
     "TexLive.*": "per-server",  # a cache of public TeX Live files
     # per project
     "Store.usage": "project", "Store.owners": "project", "Store.seen": "project", "Store.evicted": "project", "Store.pending": "project",
     "Store._facts": "project", "Store._revoked": "project", "Recent.*": "project",
-    "Store._locks": "project",  # one project's steps in order: needs all its writes on one relay
-    # across projects: into the database for several relays
-    "Store.total": "shared", "Store.owner_bytes": "shared", "Store.list_bytes": "shared",
+    # this relay's tasks queue for a project here; the transaction's lock in the database (Store.locked) does the rest
+    "Store._locks": "per-server",
+    "Tx.*": "setting",  # a transaction's calls, and what to do once it commits
+    # across projects: shown from memory; allowances are checked against the database (Store.owner_total),
+    # and the server's total is this relay's count, read again from the database (TOTALS_EVERY)
+    "Store.total": "per-server", "Store.owner_bytes": "per-server", "Store.list_bytes": "per-server",
+    "Store._totals": "per-server",
     # background work
     "Store._reaper": "maintenance",
 }
@@ -72,7 +93,7 @@ STATE = {
 ROUTES = {
     "GET /ws/{project}": "project", "PUT /blob/{project}/{id}": "project", "GET /blob/{project}/{id}": "project",
     "DELETE /blob/{project}/{id}": "project",
-    "GET /api/info": "any", "GET /api/health": "any", "POST /api/code": "any", "GET /api/arxiv/{id}": "any", "GET /admin": "any",
+    "GET /api/info": "any", "GET /api/health": "any", "GET /metrics": "any", "POST /api/code": "any", "GET /api/arxiv/{id}": "any", "GET /admin": "any",
     "GET /api/list/{id}": "any", "PUT /api/list/{id}": "any", "DELETE /api/list/{id}": "any",  # compare-and-swap in the database
     "GET /texlive/{year}/{fmt}/{name}": "any", "STATIC /core": "any", "GET /": "any", "STATIC /": "any",
 }
@@ -129,7 +150,7 @@ def main() -> int:
             covered.add(f"{cls}.*")
         else:
             problems.append(f"{name}: new state kept in a relay's memory. Add it to STATE in this script with its kind "
-                            "(see SCALING.md, \"Keeping several servers possible\")")
+                            "(see DESIGN.md, \"Rules for server state\")")
     problems += [f"{k}: listed in STATE but not in the code any more" for k in STATE if k not in covered]
     routes = found_routes()
     problems += [f"{r}: a new address. Add it to ROUTES in this script: \"project\" (with {{project}} in its path) or \"any\""

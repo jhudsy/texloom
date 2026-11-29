@@ -41,13 +41,18 @@ def address_key(ip: str) -> str:
     return str(a)
 
 
+TRUSTED_PROXIES: set[str] = set()  # (--trusted-proxy: the front doors of several relays, on their private addresses)
+
+
 def client_address(request: web.Request) -> str | None:
     """Who sent a request, for per-address limits (address_key). Behind the reverse proxy on this
-    computer (deploy/install.sh's nginx, deploy/Caddyfile), the proxy's X-Real-IP, which it sets
-    from the real client. None for a request from this computer that doesn't name one (a check,
-    or a proxy that isn't set up to): those aren't limited per address, as they would all count as one."""
+    computer (deploy/install.sh's nginx, deploy/Caddyfile), or a front door named by --trusted-proxy
+    (several relays: deploy/cluster.py names every door), the proxy's X-Real-IP, which it sets from
+    the real client; else every client behind a door would count as one. None for a request from a
+    proxy that doesn't name one (a check, or a proxy that isn't set up to): those aren't limited per
+    address, as they would all count as one."""
     ip = request.remote or ""
-    if ip in ("127.0.0.1", "::1") or ip.startswith("127."):
+    if ip in ("127.0.0.1", "::1") or ip.startswith("127.") or ip in TRUSTED_PROXIES:
         named = request.headers.get("X-Real-IP", "").strip()
         return address_key(named) if named else None
     return address_key(ip) if ip else None

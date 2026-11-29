@@ -7,6 +7,7 @@ are set."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import datetime as dt
 import hmac
 import logging
@@ -14,7 +15,7 @@ import math
 import os
 import re
 import secrets
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -22,6 +23,7 @@ from typing import TYPE_CHECKING
 from texloom import __version__
 
 from .lists import Lists
+from .store import CODES_CHANNEL
 from .wire import APPS, version_tuple
 
 if TYPE_CHECKING:
@@ -31,6 +33,7 @@ log = logging.getLogger("texloom.relay")
 
 KiB, MiB, GiB = 1 << 10, 1 << 20, 1 << 30
 UNLIMITED = math.inf
+CODES_EVERY = 5.0  # seconds between looks at the codes (the database's, and any files), as well as when told (Policy.keep_codes)
 # Memory for big work at once, shared (see Budget): catch-up replies, large frames being handled,
 # uploads being checked and stored, arXiv imports. Work that doesn't fit waits its turn (a large
 # frame is answered "server busy" instead). With HELD_MAX, OUT_MAX, the arXiv cache and the
@@ -94,20 +97,28 @@ class Limits:
 
 
 class CodeBook:
-    """Storage allowances per creation code, from a text file (see module docstring)."""
+    """Storage allowances per creation code. The codes are kept in the database (Store.all_codes: every server sharing
+    it has the same), put there by the command line (--add-code, --renew-code, --remove-code). A server may also be
+    given codes files, as servers were before the database kept them: a file's codes count on that server only, and
+    `--import-codes-file` moves them into the database. The default allowance (projects made without a code) is the
+    `default_allowance` setting, or a codes file's "default" line; unset, it is unlimited without codes files and 0
+    with them (as it always was)."""
 
     ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
-    def __init__(self, path: Path | list[Path] | None):
-        # Several files can be given (e.g. one kept by hand and one kept by a sales service):
-        # their codes are combined; "default" comes from the first file that sets it. New
-        # codes (--add-code) go into the first file.
+    def __init__(self, path: Path | list[Path] | None, default: str | None = None):
+        # Codes files (older servers'): several can be given (e.g. one kept by hand and one kept by a sales service);
+        # their codes are combined; "default" comes from the first file that sets it.
         self.paths: list[Path] = [] if path is None else list(path) if isinstance(path, list) else [path]
         self.path = self.paths[0] if self.paths else None
+        self.default_setting = parse_size(default) if default not in (None, "") else None  # default_allowance
         self._mtime: tuple[float, ...] = ()
         self.codes: dict[str, tuple[float, str]] = {}  # normalized code -> (allowance, label)
         self.until: dict[str, dt.date] = {}  # normalized code -> last day it is valid (if it expires)
-        self.default: float = UNLIMITED if self.path is None else 0
+        self.default: float = UNLIMITED
+        self.local: list[tuple[str, str, str, str]] = []  # the codes files' lines: (code, size, label, until)
+        self.stored: list[tuple[str, str, str, str]] = []  # the database's codes (set_stored), likewise
+        self._merge()
 
     @staticmethod
     def normalize(code: object) -> str:
@@ -124,6 +135,11 @@ class CodeBook:
         parse_size(rest[0])
         return rest[0], rest[1:], dates[-1] if dates else None
 
+    @property
+    def has_codes(self) -> bool:
+        """Codes are in use: in the database, or a codes file here."""
+        return bool(self.paths) or bool(self.stored)
+
     def load(self) -> None:
         if not self.path:
             return
@@ -135,39 +151,65 @@ class CodeBook:
         mtimes = tuple(mtime(p) for p in self.paths)
         if mtimes == self._mtime:
             return
-        codes, until, default = {}, {}, None
-        lines = [(p, n, line) for p, m in zip(self.paths, mtimes, strict=True) if m >= 0
-                 for n, line in enumerate(p.read_text().splitlines(), 1)]
-        for path, n, line in lines:
-            parts = line.split("#", 1)[0].split()
-            if not parts:
-                continue
+        local: list[tuple[str, str, str, str]] = []
+        for path, m in zip(self.paths, mtimes, strict=True):
+            for n, line in enumerate(path.read_text().splitlines(), 1) if m >= 0 else ():
+                parts = line.split("#", 1)[0].split()
+                if not parts:
+                    continue
+                try:
+                    size, label, until_text = self._line_fields(parts)
+                except ValueError as e:
+                    log.warning("%s line %d: %s (ignored: a line is `code allowance [until=YYYY-MM-DD] [label]`)", path, n, e)
+                    continue
+                if until_text:
+                    try:
+                        parse_date(until_text)
+                    except ValueError as e:
+                        log.warning("%s line %d: %s (ignored: the code doesn't expire)", path, n, e)
+                        until_text = None
+                code = "default" if parts[0].lower() == "default" else self.normalize(parts[0])
+                local.append((code, size, " ".join(label), until_text or ""))
+        self.local, self._mtime = local, mtimes
+        self._merge()
+        expired = sum(1 for c in self.codes if self.expired(c))
+        log.info("codes file: %d code(s)%s, default allowance %s", len(self.codes),
+                 f" ({expired} expired)" if expired else "", fmt_size(self.default))
+
+    def set_stored(self, rows: list[tuple[str, str, str, str]]) -> None:
+        """The database's codes ((code, size, label, until) rows), as Store.all_codes gives them."""
+        rows = sorted(tuple(r) for r in rows)  # type: ignore[misc]
+        if rows != self.stored:
+            self.stored = rows
+            self._merge()
+
+    def _merge(self) -> None:
+        """The codes in force: the codes files' in order, then the database's. The first to list a code decides it,
+        and the first file to set "default" decides that (else the default_allowance setting)."""
+        codes: dict[str, tuple[float, str]] = {}
+        until: dict[str, dt.date] = {}
+        default = None
+        rows = self.local + self.stored
+        for code, size, label, until_text in rows:
             try:
-                size, label, until_text = self._line_fields(parts)
-            except ValueError as e:
-                log.warning("%s line %d: %s (ignored: a line is `code allowance [until=YYYY-MM-DD] [label]`)", path, n, e)
+                allowance = parse_size(size)
+            except ValueError:
                 continue
-            allowance, label = parse_size(size), " ".join(label)
-            expires = None
+            if code == "default":
+                default = allowance if default is None else default
+                continue
+            if code in codes:
+                continue
+            codes[code] = (allowance, label)
             if until_text:
                 try:
-                    expires = parse_date(until_text)
-                except ValueError as e:
-                    log.warning("%s line %d: %s (ignored: the code doesn't expire)", path, n, e)
-            if parts[0].lower() == "default":
-                default = allowance if default is None else default
-            else:
-                c = self.normalize(parts[0])
-                if c in codes:
-                    continue  # the first file listing a code decides
-                codes[c] = (allowance, label)
-                if expires:
-                    until[c] = expires
-        default = default or 0.0
-        self.codes, self.until, self.default, self._mtime = codes, until, default, mtimes
-        expired = sum(1 for c in codes if self.expired(c))
-        log.info("codes file: %d code(s)%s, default allowance %s", len(codes),
-                 f" ({expired} expired)" if expired else "", fmt_size(default))
+                    until[code] = parse_date(until_text)
+                except ValueError:
+                    pass
+        self.codes, self.until = codes, until
+        if default is None:
+            default = self.default_setting
+        self.default = default if default is not None else 0.0 if self.paths else UNLIMITED
 
     def expired(self, code: str) -> bool:
         """True once a code's `until` day has passed. An expired code counts as removed: its
@@ -178,7 +220,7 @@ class CodeBook:
     def lapsed(self, owner: str) -> bool:
         """True if `owner` was a creation code that has since expired or been removed."""
         self.load()
-        return bool(self.path) and owner != "default" and (owner not in self.codes or self.expired(owner))
+        return self.has_codes and owner != "default" and (owner not in self.codes or self.expired(owner))
 
     def lapsed_since(self, code: str) -> int | None:
         """Whole days since an expired code's last valid day (None if it hasn't expired)."""
@@ -206,7 +248,7 @@ class CodeBook:
         self.load()
         if owner in self.codes and not self.expired(owner):
             return self.codes[owner][0]
-        # 'default' (unlimited without a codes file), or a code since removed or expired
+        # 'default', or a code since removed or expired
         return self.default
 
     def label(self, owner: str) -> str:
@@ -220,10 +262,23 @@ class CodeBook:
         """A normalized code as people see it: XXXX-XXXX-XXXX."""
         return f"{code[:4]}-{code[4:8]}-{code[8:]}"
 
+    @classmethod
+    def new_code(cls) -> str:
+        """A new code, as people see it."""
+        return cls.display("".join(secrets.choice(cls.ALPHABET) for _ in range(12)))  # 60 bits
+
+    @staticmethod
+    def renewed(current: dt.date | None, until: dt.date | None, months: int) -> dt.date | None:
+        """A code's expiry after a renewal: `until`, or `months` on from the later of today and `current`."""
+        if months:
+            return add_months(max(today(), current or today()), months)
+        return current if until is None else until
+
     def add(self, label: str, allowance: str, until: dt.date | None = None) -> str:
+        """A new code in the first codes file (servers that keep codes in files)."""
         assert self.path
         parse_size(allowance)
-        code = self.display("".join(secrets.choice(self.ALPHABET) for _ in range(12)))  # 60 bits
+        code = self.new_code()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         new = not self.path.exists()
         fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o640)
@@ -264,10 +319,7 @@ class CodeBook:
                 current = parse_date(until_text) if until_text else None
             except ValueError:
                 current = None
-            if months:
-                until = add_months(max(today(), current or today()), months)
-            elif until is None:
-                until = current
+            until = self.renewed(current, until, months)
             size = allowance or size
             new = "  ".join([parts[0], size, *([f"until={until.isoformat()}"] if until else []), *([" ".join(label)] if label else [])])
             lines[i] = new + (f"  {hash_}{comment}" if hash_ else "") + "\n"
@@ -294,19 +346,41 @@ class Policy:
 
     def __init__(self, store: Store | None, codes: CodeBook | None = None, limits: Limits | None = None,
                  private: bool = False, lists: bool = True, min_version: str = "",
-                 busy: Callable[[str], bool] = lambda project: False):
+                 busy: Callable[[str], Awaitable[bool]] | None = None):
         self.codes = codes or CodeBook(None)
         self.limits = limits or Limits()
         self.private = private  # only projects created with a valid creation code may use this server
         # the oldest app version allowed (--min-version): older ones, or apps too old to say, are
         # asked to update, so that support for older data and protocols can be dropped
         self.min_version = version_tuple(min_version) if min_version else None
-        self.busy = busy  # busy(project): someone has it open, so it isn't evicted or purged now
+        self.busy = busy or self._never_busy  # await busy(project): someone has it open (on any relay), so it isn't evicted or purged now
         self.want_lists = lists
         self.store: Store = store  # type: ignore[assignment]  # (attach, when the server starts)
         self.lists: Lists | None = None
         if store is not None:
             self.attach(store)
+
+    @staticmethod
+    async def _never_busy(project: str) -> bool:
+        return False
+
+    async def load_codes(self) -> None:
+        """The codes in force: the database's, and any codes files' (read again if they changed)."""
+        self.codes.load()
+        self.codes.set_stored(await self.store.all_codes())
+
+    async def keep_codes(self) -> None:
+        """While the server runs: load_codes every CODES_EVERY seconds, and when the database says they changed."""
+        changed = asyncio.Event()
+        await self.store.db.listen(CODES_CHANNEL, lambda _payload: changed.set())
+        while True:
+            try:
+                await self.load_codes()
+            except Exception as e:
+                log.warning("couldn't read the creation codes: %s", e)
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(changed.wait(), CODES_EVERY)
+            changed.clear()
 
     def attach(self, store: Store) -> None:
         self.store = store
@@ -363,12 +437,14 @@ class Policy:
         return {"code": "update-needed", "min": m, "m": f"this server needs TeXLoom {m} or later"}
 
     # --- storage policy ------------------------------------------------------------
-    async def may_store(self, project: str, nbytes: int, code: str | None, reserve: bool = False) -> str | None:
+    async def may_store(self, project: str, nbytes: int, code: str | None, registered: str | None) -> str | None:
         """None if this write (signed: checked already) may be stored, else a reason code for the
-        client. With `reserve`, the bytes are counted (Store.reserve) as soon as they're allowed,
-        before anything else can run, so writes under way at once under one code can't together
-        pass its allowance: the caller then gives them back (Store.unreserve, or put_blob)."""
-        owner = self.store.owner(project)
+        client. In a transaction holding the project (Store.locked), which then stores it, given its
+        owner as read in it (`registered`: Store.owner_of, or before_storing): a limited owner's
+        allowance is checked against what the database says it stores, holding the owner too, so
+        writes to its projects through any server can't together pass it. The server's total is
+        this server's count (see store.py)."""
+        owner = registered
         claim = self.private and code is not None and owner == "default"
         if claim:  # a private server: the first signed write with a code binds a project made without one
             owner = code
@@ -376,44 +452,79 @@ class Policy:
             owner = code or "default"
             if self.codes.allowance(owner) <= 0:
                 return "needs-code" if owner == "default" else "quota-full"
-        elif self.codes.lapsed(owner) and nbytes > 0 and self.codes.allowance(owner) <= self.store.owner_usage(owner) + nbytes:
-            return "code-expired"
         allowance = self.codes.allowance(owner)
         if nbytes > 0:
-            if self.store.owner_usage(owner) + nbytes > allowance:
-                return "quota-full" if self.store.owner(project) or owner != "default" else "needs-code"
-            if allowance != UNLIMITED and self.store.usage[project] + nbytes > self.limits.project_max:
-                return "project-full"
+            if allowance != UNLIMITED:  # (an unlimited owner's total isn't needed: none is added up)
+                async with self.store.owner_locked(owner):
+                    used, project_used = await self.store.totals(owner, project)
+                if registered is not None and self.codes.lapsed(owner) and allowance <= used + nbytes:
+                    return "code-expired"
+                if used + nbytes > allowance:
+                    return "quota-full" if registered or owner != "default" else "needs-code"
+                if project_used + nbytes > self.limits.project_max:
+                    return "project-full"
             if self.store.total + nbytes > self.limits.max_bytes or self.store.free_disk() - nbytes < self.limits.min_free:
                 return "server-full"
-            if reserve:
-                self.store.reserve(project, nbytes)
-        if self.store.owner(project) is None:
+        if registered is None:
             await self.store.register(project, owner, self.codes.label(owner) if code else "default")
         elif claim:
             await self.store.claim(project, owner)
         return None
 
+    async def may_store_many(self, project: str, sizes: list[int], owner: str | None) -> list[str | None] | None:
+        """may_store for several writes to a registered project, stored together in a transaction holding it: each
+        one's answer as if those before it that may be stored were (their bytes counted), from one read of the totals.
+        None where that doesn't hold (not registered yet, or a private server's project still the default's, which a
+        write with a code claims): may_store, one at a time."""
+        if owner is None or (self.private and owner == "default"):
+            return None
+        allowance = self.codes.allowance(owner)
+        used = project_used = 0
+        if allowance != UNLIMITED and any(sizes):
+            async with self.store.owner_locked(owner):
+                used, project_used = await self.store.totals(owner, project)
+        out: list[str | None] = []
+        added = 0
+        for n in sizes:
+            refused = None
+            if n > 0:
+                if allowance != UNLIMITED:
+                    if self.codes.lapsed(owner) and allowance <= used + added + n:
+                        refused = "code-expired"
+                    elif used + added + n > allowance:
+                        refused = "quota-full"
+                    elif project_used + added + n > self.limits.project_max:
+                        refused = "project-full"
+                if refused is None and (self.store.total + added + n > self.limits.max_bytes
+                                        or self.store.free_disk() - added - n < self.limits.min_free):
+                    refused = "server-full"
+            if refused is None:
+                added += n
+            out.append(refused)
+        return out
+
     async def move(self, project: str, code: str) -> dict | None:
         """Move a stored project to another creation code (its owner asked; see `move` in relay.py).
         None if done, else the refusal to send: the code isn't valid (or has lapsed), or hasn't room."""
-        owner = self.store.owner(project)
-        if owner is None:
-            return {"code": "move-not-stored", "m": "the server doesn't store this project"}
-        new = self.codes.check(code)
-        if not new:
-            return {"code": "move-bad-code", "m": "that code isn't valid on this server"}
-        if new == owner:
-            return None
-        need, allowance = self.store.usage.get(project, 0), self.codes.allowance(new)
-        if allowance != UNLIMITED:
-            if need > self.limits.project_max:
-                return {"code": "move-too-big", "m": "the project is larger than a project may be with that code",
-                        "need": need, "max": self.limits.project_max}
-            free = allowance - self.store.owner_usage(new)
-            if need > free:
-                return {"code": "move-no-room", "m": "that code hasn't room for this project", "need": need, "free": max(0, int(free))}
-        async with self.store.lock(project):
+        async with self.store.locked(project):
+            owner = await self.store.owner_of(project)
+            if owner is None:
+                return {"code": "move-not-stored", "m": "the server doesn't store this project"}
+            new = self.codes.check(code)
+            if not new:
+                return {"code": "move-bad-code", "m": "that code isn't valid on this server"}
+            if new == owner:
+                return None
+            allowance = self.codes.allowance(new)
+            if allowance != UNLIMITED:
+                async with self.store.owner_locked(new):
+                    used, need = await self.store.totals(new, project)
+                if need > self.limits.project_max:
+                    return {"code": "move-too-big", "m": "the project is larger than a project may be with that code",
+                            "need": need, "max": self.limits.project_max}
+                free = allowance - used
+                if need > free:
+                    return {"code": "move-no-room", "m": "that code hasn't room for this project", "need": need, "free": max(0, int(free))}
             await self.store.claim(project, new)
         log.info("project %s… moved to another creation code (%s)", project[:8], self.codes.label(new))
         return None
@@ -428,7 +539,7 @@ class Policy:
             await self.lists.purge_owner(owner)
         purged = freed = skipped = 0
         for p in self.store.stored_by(owner):
-            if self.busy(p):
+            if await self.busy(p):
                 skipped += 1
                 continue
             freed += await self.store.evict(p)
@@ -452,7 +563,7 @@ class Policy:
         """Drop the stored copies of projects nobody has opened for `days` (their writers upload
         them again), letting live editing through between projects."""
         for p in self.store.idle(days):
-            if self.busy(p):
+            if await self.busy(p):
                 continue  # someone is connected right now
             freed = await self.store.evict(p)
             log.info("evicted idle project %s… (%s, unopened for %g days)", p[:8], fmt_size(freed), days)

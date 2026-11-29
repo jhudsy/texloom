@@ -30,9 +30,11 @@ from __future__ import annotations
 import abc
 import asyncio
 import contextlib
+import contextvars
 import functools
 import logging
 import re
+import socket
 import sqlite3
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -42,12 +44,98 @@ from typing import Any
 
 SQLITE_MIN = (3, 35)  # RETURNING
 POOL_MAX = 10  # PostgreSQL connections
+# Seconds a statement may take: the limit for a database that is there but doesn't answer (a machine that is gone is
+# noticed sooner: GONE_AFTER). Whole-table reads (the daily recount, a first start) say so and get LONG.
+COMMAND_TIMEOUT = 20
+LONG = 900
 START_LOCK = 7316  # PostgreSQL advisory lock taken while creating the tables (several servers starting at once)
 MAINTENANCE_LOCK = 7317  # held while a server does the upkeep that must run on one server at a time
+ALONE_LOCK = 7318  # held for as long as a server with no bus (one server alone) uses the database
 NOTIFY_MAX = 7000  # bytes: PostgreSQL's limit on a notification is 8000
+# Seconds to reach one of the database's hosts (normally milliseconds, on a private network). With several (a Patroni
+# cluster: `host1,host2`), every one is tried at once, each given this long (connect_any): until a standby is promoted,
+# none takes writes, and a try then waits for a host that is gone, so this is how long after the promotion a relay
+# may still be off the database (the deploy rehearsal: 10 s left relays off it until 9 s after the promotion)
+CONNECT_TIMEOUT = 4
+# Seconds after which a connection whose host stopped answering is given up (the kernel's TCP settings, set on each
+# connection): what a relay sent unacknowledged that long, or no reply to keepalive probes on a quiet connection. A
+# machine lost with the primary on it then costs a change in flight this long, not COMMAND_TIMEOUT; a database that is
+# slow but there acknowledges at once, so a long statement isn't cut short.
+GONE_AFTER = 6
 
 
 log = logging.getLogger("texloom.db")
+
+
+class _OneLine(logging.Filter):
+    """asyncpg's pool keeps one connection open, and while the database is away (a failover: 20 s or so) logs each
+    failed try to open it again with a whole traceback, some 60 lines on every relay: one line instead, with why."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.exc_info and (e := record.exc_info[1]) is not None:
+            record.msg, record.args = f"{record.getMessage()}: {type(e).__name__}: {e}", ()
+            record.exc_info = record.exc_text = None
+        return True
+
+
+logging.getLogger("asyncpg.pool").addFilter(_OneLine())
+
+
+def hosts_of(url: str) -> list[str]:
+    """A PostgreSQL URL for each of `url`'s hosts (postgresql://user:pw@a:5432,b:5432/db?… gives one for a, one for b)."""
+    scheme, sep, rest = url.partition("://")
+    netloc, slash, path = rest.partition("/")
+    userinfo, at, hosts = netloc.rpartition("@")
+    return [f"{scheme}{sep}{userinfo}{at}{h}{slash}{path}" for h in hosts.split(",")] if "," in hosts else [url]
+
+
+def _give_up_when_gone(conn):
+    """`conn` (asyncpg's), set to fail within GONE_AFTER once its host stops answering (GONE_AFTER's comment): TCP
+    keepalives, and on Linux TCP_USER_TIMEOUT for what was sent. Without them a statement sent to a machine that is
+    gone waits for COMMAND_TIMEOUT, and a quiet connection (the lock's, the listener's) for the kernel's two hours."""
+    sock = conn._transport.get_extra_info("socket") if conn._transport else None
+    if sock is None or sock.family not in (socket.AF_INET, socket.AF_INET6):  # (a Unix socket: on this machine)
+        return conn
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    for name, value in (("TCP_KEEPIDLE", GONE_AFTER // 2), ("TCP_KEEPALIVE", GONE_AFTER // 2),  # (macOS's KEEPIDLE)
+                        ("TCP_KEEPINTVL", 1), ("TCP_KEEPCNT", GONE_AFTER - GONE_AFTER // 2),
+                        ("TCP_USER_TIMEOUT", GONE_AFTER * 1000)):
+        if hasattr(socket, name):
+            sock.setsockopt(socket.IPPROTO_TCP, getattr(socket, name), value)
+    return conn
+
+
+async def connect_any(url: str, *args, timeout: float = CONNECT_TIMEOUT, **kwargs):
+    """A connection to the database at `url`: with several hosts, to the first that answers and is what the URL asks
+    for (`target_session_attrs=primary`: the one taking writes), every host tried at once. asyncpg tries them in turn
+    within one timeout, so a host that doesn't answer at all (a machine gone: its packets go nowhere) used it all, and
+    the primary after a failover was never reached (the deploy rehearsal: every relay off the database for minutes)."""
+    import asyncpg
+
+    async def one(u: str):
+        return _give_up_when_gone(await asyncpg.connect(u, *args, timeout=timeout, **kwargs))
+    urls = hosts_of(url)
+    if len(urls) == 1:
+        return await one(url)
+    tries = [asyncio.ensure_future(one(u)) for u in urls]
+    chosen, last = None, None
+    try:
+        for done in asyncio.as_completed(tries):
+            try:
+                chosen = await done
+                return chosen
+            except (OSError, TimeoutError, asyncpg.PostgresError, asyncpg.InterfaceError,
+                    asyncpg.exceptions.TargetServerAttributeNotMatched) as e:  # (a standby, when the primary is asked for)
+                last = e
+        raise last or OSError(f"none of the {len(urls)} hosts answered")
+    finally:
+        async def tidy() -> None:  # the other tries: stopped, or closed if they connected too
+            for t in tries:
+                t.cancel()
+            for r in await asyncio.gather(*tries, return_exceptions=True):
+                if isinstance(r, asyncpg.Connection) and r is not chosen:
+                    await r.close()
+        asyncio.ensure_future(tidy())
 
 
 def unavailable(e: BaseException) -> bool:
@@ -105,67 +193,35 @@ async def connect(url: str, schema: str = "", postgresql_schema: str = "", servi
     return db
 
 
-async def is_standby(url: str) -> bool:
-    """Is the PostgreSQL at `url` a standby (in recovery, read-only until promoted)? Never, for SQLite."""
-    if not url.startswith(("postgresql://", "postgres://")):
-        return False
-    import asyncpg
-    try:
-        c = await asyncpg.connect(url, timeout=10)
-    except (OSError, asyncpg.PostgresError, TimeoutError) as e:
-        raise DatabaseError(f"can't reach the database {redact(url)}: {e}") from None
-    try:
-        return bool(await c.fetchval("SELECT pg_is_in_recovery()"))
-    finally:
-        await c.close()
+class Tx:
+    """An open transaction's calls (Database.tx), what it holds (xlock), and what to do once it has committed:
+    `later` holds functions (or coroutine functions) that bring this server's memory into step with what it wrote,
+    so that a transaction that fails leaves memory as it was."""
+
+    def __init__(self, calls):
+        self._calls = calls
+        self.later: list = []
+        self.held: set[int] = set()
+
+    def __getattr__(self, name: str):
+        return getattr(self._calls, name)
+
+    async def xlock(self, key: int) -> None:
+        """Wait for `key` (store.key) and hold it until the transaction ends, so that servers sharing the database
+        take turns at it."""
+        if key not in self.held:
+            await self._calls.xlock(key)
+            self.held.add(key)
+
+    async def done(self) -> None:
+        for fn in self.later:
+            if asyncio.iscoroutine(r := fn()):
+                await r
 
 
-async def replication_status(url: str) -> dict:
-    """What this PostgreSQL says about replication, for the admin page: whether it is a standby (and, if so,
-    what its WAL receiver says and how far behind its replay is), or a primary (and which standbys follow
-    it). Values the role may not see (pg_stat_replication needs pg_monitor, or superuser) come back None."""
-    import asyncpg
-    try:
-        c = await asyncpg.connect(url, timeout=5)
-    except (OSError, asyncpg.PostgresError, TimeoutError) as e:
-        raise DatabaseError(f"can't reach the database {redact(url)}: {e}") from None
-    try:
-        recovery = bool(await c.fetchval("SELECT pg_is_in_recovery()"))
-        if recovery:
-            r = await c.fetchrow("SELECT status, sender_host FROM pg_stat_wal_receiver")
-            lag = await c.fetchval("SELECT EXTRACT(EPOCH FROM now() - pg_last_xact_replay_timestamp())")
-            return {"standby": True, "receiver": r["status"] if r else None, "from": r["sender_host"] if r else None,
-                    "replay_seconds": float(lag) if lag is not None else None}
-        rows = await c.fetch("SELECT application_name, client_addr::text AS addr, state, EXTRACT(EPOCH FROM replay_lag) AS lag "
-                             "FROM pg_stat_replication")
-        return {"standby": False, "followers": [{"name": x["application_name"], "addr": x["addr"], "state": x["state"],
-                                                 "lag": float(x["lag"]) if x["lag"] is not None else None} for x in rows]}
-    except asyncpg.PostgresError as e:
-        raise DatabaseError(f"can't read replication status: {e}") from None
-    finally:
-        await c.close()
-
-
-async def promote(url: str) -> None:
-    """Make the PostgreSQL at `url` a primary if it is a standby (pg_promote, waiting for it); one
-    that is a primary already is left alone. The role the server connects as needs EXECUTE on
-    pg_promote, granted once on the primary (STANDBY.md): the grant is
-    replicated, so the standby has it."""
-    if not await is_standby(url):
-        return
-    import asyncpg
-    c = await asyncpg.connect(url, timeout=10)
-    try:
-        try:
-            promoted = await c.fetchval("SELECT pg_promote(true, 60)")
-        except asyncpg.InsufficientPrivilegeError:
-            raise DatabaseError("this server's database role may not promote its standby PostgreSQL: on the primary, in "
-                                "the server's own database (psql DATABASE), GRANT EXECUTE ON FUNCTION "
-                                "pg_promote(boolean, integer) TO <that role> (STANDBY.md)") from None
-        if not promoted or await c.fetchval("SELECT pg_is_in_recovery()"):
-            raise DatabaseError(f"{redact(url)} didn't become a primary within 60 seconds")
-    finally:
-        await c.close()
+# The open transaction of a task: (the task, its database, the transaction). A task started inside one copies this,
+# so the task is part of it: another task's transaction is never used (Database.current).
+_open: contextvars.ContextVar[tuple[asyncio.Task | None, Database, Tx] | None] = contextvars.ContextVar("tx", default=None)
 
 
 class Database(abc.ABC):
@@ -181,7 +237,7 @@ class Database(abc.ABC):
         """Rows changed."""
 
     @abc.abstractmethod
-    async def fetch(self, sql: str, *args) -> list: ...
+    async def fetch(self, sql: str, *args, timeout: float | None = None) -> list: ...
 
     @abc.abstractmethod
     async def fetchrow(self, sql: str, *args): ...
@@ -189,9 +245,42 @@ class Database(abc.ABC):
     @abc.abstractmethod
     async def fetchval(self, sql: str, *args) -> Any: ...
 
+    @contextlib.asynccontextmanager
+    async def tx(self):
+        """A transaction: `async with db.tx() as c:`, then c's calls (execute, executemany, fetch, fetchrow, fetchval,
+        xlock), or db.calls() from anywhere the task goes meanwhile. Opened again in the same task, it is the same
+        transaction (a method that needs one works alone or inside its caller's). What `c.later` holds runs once it
+        has committed."""
+        if (c := self.current()) is not None:
+            yield c
+            return
+        async with self._tx() as calls:
+            c = Tx(calls)
+            token = _open.set((asyncio.current_task(), self, c))
+            try:
+                yield c
+            finally:
+                _open.reset(token)
+        await c.done()
+
+    def current(self) -> Tx | None:
+        """This task's open transaction on this database, if it has one (tasks it starts meanwhile don't share it)."""
+        o = _open.get()
+        return o[2] if o is not None and o[0] is asyncio.current_task() and o[1] is self else None
+
+    def calls(self):
+        """Where to read or write: this task's open transaction if it has one (so that it sees what that wrote, and
+        what it holds stays held), else the database itself."""
+        return self.current() or self
+
     @abc.abstractmethod
-    def tx(self) -> contextlib.AbstractAsyncContextManager[Any]:
-        """A transaction, yielding its connection (execute, executemany, fetch, fetchrow, fetchval)."""
+    def _tx(self) -> contextlib.AbstractAsyncContextManager[Any]:
+        """A new transaction, yielding its connection's calls."""
+
+    @abc.abstractmethod
+    def snapshot(self) -> contextlib.AbstractAsyncContextManager[Any]:
+        """A read-only transaction seeing the database as it was when it began, whatever is written meanwhile (a
+        backup of a database in use), yielding its connection (fetch, fetchrow, fetchval)."""
 
     @abc.abstractmethod
     async def create(self, schema: str) -> None:
@@ -239,14 +328,39 @@ class _PgCalls:
     async def executemany(self, sql: str, rows) -> None:
         await self._on.executemany(sql, rows)
 
-    async def fetch(self, sql: str, *args) -> list:
-        return await self._on.fetch(sql, *args)
+    async def fetch(self, sql: str, *args, timeout: float | None = None) -> list:
+        """`timeout`: seconds this statement may take, if not COMMAND_TIMEOUT (LONG for a whole table)."""
+        return await self._on.fetch(sql, *args, timeout=timeout)
 
     async def fetchrow(self, sql: str, *args):
         return await self._on.fetchrow(sql, *args)
 
     async def fetchval(self, sql: str, *args):
         return await self._on.fetchval(sql, *args)
+
+    async def xlock(self, key: int) -> None:
+        """In a transaction: wait for `key` (Store.key) and hold it until the transaction ends, so
+        servers sharing this database take turns at it."""
+        await self._on.execute("SELECT pg_advisory_xact_lock($1)", key)
+
+    # The database's timeline, which goes up by one at every promotion of a standby (a failover), as an SQL expression
+    # (to read with other things: Store.before_storing). From the name of the WAL file being written, which follows a
+    # promotion at once: pg_control_checkpoint()'s lags it until the next checkpoint (the lab saw 2 s, writes already
+    # going to the new primary). Any user may read it.
+    TIMELINE = "('x' || substr(pg_walfile_name(pg_current_wal_lsn()), 1, 8))::bit(32)::int"
+    # Several rows' worth in one statement (arrays, unnest): a batch of changes is checked and stored in a few round
+    # trips in all (Store.before_storing_many, append_many), not a few each, while its project waits.
+    MANY = True
+
+    @staticmethod
+    def rows_of(first: int, *names: str) -> str:
+        """FROM-clause rows, in order, from one byte-string array parameter per column ($first, $first+1, …): x(names…,
+        i), i counting from 1."""
+        arrays = ", ".join(f"${first + k}::bytea[]" for k in range(len(names)))
+        return f"unnest({arrays}) WITH ORDINALITY AS x({', '.join(names)}, i)"
+
+    async def timeline(self) -> int:
+        return int(await self._on.fetchval(f"SELECT {self.TIMELINE}"))
 
 
 class PostgreSQL(_PgCalls, Database):
@@ -265,7 +379,8 @@ class PostgreSQL(_PgCalls, Database):
     async def open(cls, url: str) -> PostgreSQL:
         import asyncpg
         try:
-            pool = await asyncpg.create_pool(url, min_size=1, max_size=POOL_MAX, command_timeout=120)
+            pool = await asyncpg.create_pool(url, min_size=1, max_size=POOL_MAX, command_timeout=COMMAND_TIMEOUT,
+                                             connect=connect_any)
         except (OSError, asyncpg.PostgresError) as e:
             raise DatabaseError(f"can't reach the database {redact(url)}: {e}") from None
         try:
@@ -276,12 +391,17 @@ class PostgreSQL(_PgCalls, Database):
         if standby:
             await pool.close()
             raise DatabaseError(f"{redact(url)} is a standby, which can't be written to. Promote it first "
-                                "(STANDBY.md), or point `database` at the primary")
+                                "(INSTALL.md, \"A standby, switched by hand\"), or point `database` at the primary")
         return cls(url, pool)
 
     @contextlib.asynccontextmanager
-    async def tx(self):
+    async def _tx(self):
         async with self.pool.acquire() as c, c.transaction():
+            yield _PgCalls(c)
+
+    @contextlib.asynccontextmanager
+    async def snapshot(self):
+        async with self.pool.acquire() as c, c.transaction(isolation="repeatable_read", readonly=True):
             yield _PgCalls(c)
 
     async def create(self, schema: str) -> None:
@@ -294,7 +414,7 @@ class PostgreSQL(_PgCalls, Database):
         # a session lock on a connection of its own, for as long as the block runs (and gone if it dies)
         import asyncpg
         try:
-            c = await asyncpg.connect(self.url, timeout=10)
+            c = await connect_any(self.url)
         except (OSError, asyncpg.PostgresError, TimeoutError) as e:
             raise DatabaseError(f"can't reach the database {redact(self.url)}: {e}") from None
         got = False
@@ -335,7 +455,7 @@ class PostgreSQL(_PgCalls, Database):
         while True:
             conn = None
             try:
-                conn = await asyncpg.connect(self.url, timeout=10)
+                conn = await connect_any(self.url)
                 for channel, callbacks in list(self._listeners.items()):
                     for cb in callbacks:
                         await conn.add_listener(channel, lambda _c, _pid, _ch, payload, cb=cb: self._call(cb, payload))
@@ -406,7 +526,7 @@ class _SqliteCalls:
     async def executemany(self, sql: str, rows) -> None:
         await self._run(lambda: self._db._con.executemany(_sqlite_sql(sql), rows))
 
-    async def fetch(self, sql: str, *args) -> list:
+    async def fetch(self, sql: str, *args, timeout: float | None = None) -> list:
         return await self._run(lambda: self._db._con.execute(_sqlite_sql(sql), args).fetchall())
 
     async def fetchrow(self, sql: str, *args):
@@ -415,6 +535,15 @@ class _SqliteCalls:
     async def fetchval(self, sql: str, *args):
         row = await self.fetchrow(sql, *args)
         return None if row is None else row[0]
+
+    async def xlock(self, key: int) -> None:
+        """Nothing to do: a transaction holds the whole database (BEGIN IMMEDIATE), and one server at most uses it."""
+
+    TIMELINE = "1"  # (no standby to fail over to)
+    MANY = False  # (in this process: a query costs no round trip, so a batch is a query per change)
+
+    async def timeline(self) -> int:
+        return 1
 
 
 class SQLite(Database):
@@ -455,7 +584,7 @@ class SQLite(Database):
 
     def _check(self) -> None:
         if self._in_tx is not None and self._in_tx is asyncio.current_task():
-            raise RuntimeError("inside a transaction, use its connection (async with db.tx() as c: c.…)")
+            raise RuntimeError("inside a transaction, use its calls (db.calls(), or c in async with db.tx() as c)")
 
     async def _one(self, call, *args):
         self._check()
@@ -465,7 +594,7 @@ class SQLite(Database):
     async def execute(self, sql: str, *args) -> int:
         return await self._one(self._calls.execute, sql, *args)
 
-    async def fetch(self, sql: str, *args) -> list:
+    async def fetch(self, sql: str, *args, timeout: float | None = None) -> list:
         return await self._one(self._calls.fetch, sql, *args)
 
     async def fetchrow(self, sql: str, *args):
@@ -474,13 +603,26 @@ class SQLite(Database):
     async def fetchval(self, sql: str, *args):
         return await self._one(self._calls.fetchval, sql, *args)
 
+    TIMELINE = "1"  # (no standby to fail over to)
+    MANY = False  # (in this process: a query costs no round trip, so a batch is a query per change)
+
+    async def timeline(self) -> int:
+        return 1
+
+    def _tx(self):
+        return self._transaction("BEGIN IMMEDIATE")
+
+    def snapshot(self):
+        # (a read transaction sees the database as it was at its first read, in WAL mode, while others write)
+        return self._transaction("BEGIN DEFERRED")
+
     @contextlib.asynccontextmanager
-    async def tx(self):
+    async def _transaction(self, begin: str):
         self._check()
         async with self._busy:
             self._in_tx = asyncio.current_task()
             try:
-                await self._calls.execute("BEGIN IMMEDIATE")
+                await self._calls.execute(begin)
                 try:
                     yield self._calls
                 except BaseException:
@@ -526,10 +668,10 @@ def _hold(path: Path):
 COPY_BATCH = 500
 
 
-async def copy_tables(src: Database, dst: Database, tables: dict[str, tuple[str, ...]],
+async def copy_tables(src, dst: Database, tables: dict[str, tuple[str, ...]],
                       booleans: frozenset[str] = frozenset(), progress=None) -> dict[str, int]:
-    """Copy every row of `tables` (name -> primary key columns) from `src` into `dst`, whose tables
-    must be empty. A batch at a time, in key order. Returns the rows copied per table."""
+    """Copy every row of `tables` (name -> primary key columns) from `src` (a database, or a snapshot of one) into
+    `dst`, whose tables must be empty. A batch at a time, in key order. Returns the rows copied per table."""
     for t in tables:
         if await dst.fetchval(f"SELECT 1 FROM {t} LIMIT 1") is not None:
             raise DatabaseError(f"{redact(dst.url)} isn't empty (its table {t} has rows): copy into a new database")

@@ -31,7 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_restore import add_line, text  # noqa: E402
 from checklib import check, summary, until  # noqa: E402
 
-from aiohttp import WSMsgType  # noqa: E402
+from aiohttp import WSMsgType, WSServerHandshakeError  # noqa: E402
 from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
 
 import texloom.replica as replica_mod  # noqa: E402
@@ -41,6 +41,7 @@ from texloom.crypto import Keys, b64e  # noqa: E402
 from texloom.replica import Replica  # noqa: E402
 
 away = False  # the database is unreachable while this is set
+slow = 0.0  # seconds each change's check waits on the database (a primary cut off: statements hang, then fail)
 
 
 def failing(name: str, error: Exception):
@@ -54,9 +55,21 @@ def failing(name: str, error: Exception):
 
 
 # as asyncpg raises them: a refused connection, and (what the lab saw, a primary's name gone) a name that doesn't resolve
+_before_storing = Store.before_storing
+
+
+async def _slow_before_storing(self, *a, **kw):
+    if slow:
+        await asyncio.sleep(slow)
+    return await _before_storing(self, *a, **kw)
+
+
+Store.before_storing = _slow_before_storing  # type: ignore[method-assign]
+
 for _name, _error in (("touch", ConnectionRefusedError(111, "Connect call failed")),
                       ("catch_up_start", ConnectionRefusedError(111, "Connect call failed")),
-                      ("duplicate", socket.gaierror(-2, "Name or service not known"))):
+                      ("before_storing", socket.gaierror(-2, "Name or service not known")),
+                      ("heads", ConnectionRefusedError(111, "Connect call failed"))):
     setattr(Store, _name, failing(_name, _error))
 
 
@@ -94,12 +107,44 @@ async def relay_side(c: TestClient) -> None:
           heard is not None and heard.get("q") == 0, heard)
     closed = await until_type(a, "ack")
     check("and its sender isn't told it's stored, but asked to try again (closed, 1013)", closed == {"t": "closed", "code": 1013}, closed)
-    late = await raw(c, keys.project)
-    answer = await until_type(late, "log")
-    check("a new connection whose hello can't be answered is asked to try again too", answer == {"t": "closed", "code": 1013}, answer)
+    try:  # (refused at once, 503, once the relay knows the database is away; else its hello is answered with 1013)
+        late = await raw(c, keys.project)
+        answer = await until_type(late, "log")
+    except WSServerHandshakeError as e:
+        late, answer = None, {"t": "refused", "status": e.status}
+    check("a new connection is asked to try again too (refused, 503, or its hello closed, 1013)",
+          answer in ({"t": "closed", "code": 1013}, {"t": "refused", "status": 503}), answer)
     away = False
+    global slow
+    for _ in range(50):  # (the relay is well again once its head check reaches the database: a second at most)
+        if (await c.get("/api/health")).status == 200:
+            break
+        await asyncio.sleep(0.2)
+    slow = 6.0  # (more than the keep-alive's wait: an app hearing nothing for that long gives up)
+    c2 = await raw(c, keys.project)
+    await until_type(c2, "log")
+    data = b"a change while the database is slow"
+    await c2.send_json({"t": "up", "id": "2", "d": b64e(data), "s": b64e(keys.sign(b"upd:" + data))})
+    waits, ack = 0, None
+    end = time.monotonic() + 12
+    while time.monotonic() < end and ack is None:
+        try:
+            m = await c2.receive(timeout=end - time.monotonic())
+        except TimeoutError:
+            break
+        if m.type != WSMsgType.TEXT:
+            break
+        j = json.loads(m.data)
+        waits += j.get("t") == "wait"
+        if j.get("t") == "ack":
+            ack = j
+    slow = 0.0
+    check("a change waiting on a slow database: its app is told to wait meanwhile (so it doesn't give up), then acknowledged",
+          ack is not None and waits >= 1 and not c2.closed, (waits, ack))
+    await c2.close()
     for ws in (b, late):
-        await ws.close()
+        if ws is not None:
+            await ws.close()
 
 
 async def desktop(c: TestClient, tmp: Path) -> None:
@@ -167,7 +212,31 @@ async def silent(tmp: Path) -> None:
         server.close()
 
 
+def pool_retries_quiet() -> None:
+    """asyncpg's pool, failing to open its standing connection again, logs one line with why, not a traceback."""
+    import io
+    import logging
+
+    import server.db  # noqa: F401  (its filter on asyncpg's logger)
+    out = io.StringIO()
+    h = logging.StreamHandler(out)
+    pool_log = logging.getLogger("asyncpg.pool")
+    pool_log.addHandler(h)
+    try:
+        try:
+            raise OSError("none of the 2 hosts answered")
+        except OSError:
+            pool_log.warning("Failed to restore the pool connection floor; retrying", exc_info=True)
+    finally:
+        pool_log.removeHandler(h)
+    text_ = out.getvalue()
+    check("the database pool's failed retries: one line with why, no traceback",
+          text_.count("\n") == 1 and "Traceback" not in text_ and "OSError: none of the 2 hosts answered" in text_, text_)
+
+
 async def main() -> int:
+    print("logs:")
+    pool_retries_quiet()
     with tempfile.TemporaryDirectory() as t:
         tmp = Path(t)
         async with TestClient(TestServer(make_app(Settings(database=f"sqlite:///{tmp}/t.db", data=tmp)))) as c:

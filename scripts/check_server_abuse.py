@@ -241,6 +241,26 @@ async def ids(tmp: Path) -> None:
         check("and a project list", r.status == 400, r.status)
         r = await c.get(f"/api/list/{pid}")
         check("(the id clients use is fine)", r.status == 404, r.status)
+        _, log = await join(c, pid)
+        check("a connection's id is its relay's number times 2^32 plus a count: below 2^53 (JavaScript's integers)",
+              isinstance(log.get("you"), int) and 1 << 32 < log["you"] < 1 << 53, log.get("you"))
+
+    # relays sharing a bus take different numbers, so their connections' ids differ
+    from server.bus import Hub, MemoryBus
+    from server.policy import Policy
+    hub = Hub()
+    r1, r2 = relay_mod.Relay(Policy(None)), relay_mod.Relay(Policy(None))
+    await r1.join_bus(MemoryBus(hub))
+    await r2.join_bus(MemoryBus(hub))
+    check("relays sharing a bus take different numbers", r1.number != r2.number, (r1.number, r2.number))
+    await r1.bus.delete("relays")  # a bus that failed over and lost its counter
+    r1.bus.on_break()
+    r2.bus.on_break()
+    await asyncio.sleep(0.1)
+    r3 = relay_mod.Relay(Policy(None))
+    await r3.join_bus(MemoryBus(hub))
+    check("after a bus lost its counter, the relays put it back: one starting then takes a number not in use",
+          r3.number not in (r1.number, r2.number), (r1.number, r2.number, r3.number))
 
 
 async def connections(tmp: Path) -> None:
@@ -481,6 +501,55 @@ async def replays(tmp: Path) -> None:
         await store.close()
 
 
+async def resends(tmp: Path) -> None:
+    """A change is passed on before it is acknowledged, and one sent again that is stored already is passed
+    on again if it is recent (a relay may have stopped between storing it and passing it on), not if it is
+    old (anyone hearing a project's changes could replay them)."""
+    sk, pid = keypair()
+    async with client(tmp) as c:
+        a, _ = await join(c, pid)
+        b, _ = await join(c, pid)
+        first = os.urandom(50)
+        passing_on = relay_mod.Relay.broadcast
+
+        async def slowly(self, *args, **kw):  # (passing on takes a while: the acknowledgement must wait for it)
+            await asyncio.sleep(0.5)
+            await passing_on(self, *args, **kw)
+        relay_mod.Relay.broadcast = slowly
+        try:
+            t0 = time.monotonic()
+            await a.send_json(up(sk, first, "1"))
+            ack, _ = await until_type(a, "ack")
+            waited = time.monotonic() - t0
+        finally:
+            relay_mod.Relay.broadcast = passing_on
+        heard = await b.receive_json(timeout=1)
+        check("a change is passed on to the others before its sender is told it is stored",
+              ack and ack["q"] == 1 and waited >= 0.5 and heard["t"] == "up" and heard["q"] == 1, (ack, round(waited, 2), heard))
+        await a.send_json(up(sk, first, "2"))
+        ack, _ = await until_type(a, "ack")
+        again, _ = await until_type(b, "up", 3)
+        check("sent again, it is stored once and passed on again (its first number)", ack and ack["q"] == 1 and again and again["q"] == 1
+              and again["d"] == b64e(first), (ack, again))
+        with patched(relay_mod, REPUBLISH_RECENT=2):
+            for i in range(3):
+                await a.send_json(up(sk, os.urandom(20), f"n{i}"))
+                await until_type(a, "ack")
+                await until_type(b, "up")
+            await a.send_json(up(sk, first, "3"))
+            ack, _ = await until_type(a, "ack")
+            old, _ = await until_type(b, "up", 1)
+        check("an old one sent again is acknowledged, but not passed on again", ack and ack["q"] == 1 and old is None, (ack, old))
+        ts = int(time.time())
+        await a.send_json({"t": "mode", "m": "relay", "ts": ts, "s": b64e(sk.sign(f"mode:relay:{ts}".encode()))})
+        await until_type(b, "mode")
+        await a.send_json(up(sk, os.urandom(30), "r"))
+        ack, _ = await until_type(a, "ack")
+        heard = await b.receive_json(timeout=0.2)
+        check("in a sync-only project, passed on by the time its sender is told", ack and ack["q"] == 0 and heard["t"] == "up"
+              and heard["q"] == 0, (ack, heard))
+
+
 async def lists(tmp: Path) -> None:
     """Retired list ids are counted: past the limit, no new lists."""
     with patched(server.lists, MAX_RETIRED_TOTAL=3):
@@ -513,11 +582,38 @@ async def bodies(tmp: Path) -> None:
               and r.headers.get("Cross-Origin-Opener-Policy") == "same-origin", dict(r.headers))
 
 
+async def addresses(tmp: Path) -> None:
+    """Who a request is from (per-address limits): a front door's X-Real-IP is believed from this machine, or from a
+    door named by --trusted-proxy (several relays: each door's private address), and from no one else, or anyone
+    could pick their own address and escape the limits."""
+    from unittest.mock import Mock
+
+    from aiohttp.test_utils import make_mocked_request
+
+    from server.wire import TRUSTED_PROXIES, client_address
+
+    def asked(remote: str, real: str | None) -> str | None:
+        transport = Mock()
+        transport.get_extra_info.side_effect = lambda k, d=None: (remote, 1234) if k == "peername" else d
+        return client_address(make_mocked_request("GET", "/", headers={"X-Real-IP": real} if real else {}, transport=transport))
+    TRUSTED_PROXIES.clear()
+    check("through the door on this machine, the client is the one it names", asked("127.0.0.1", "198.51.100.7") == "198.51.100.7")
+    check("from anywhere else, a request's own address, whatever it names",
+          asked("10.77.0.2", "198.51.100.7") == "10.77.0.2" and asked("203.0.113.9", "198.51.100.7") == "203.0.113.9")
+    TRUSTED_PROXIES.add("10.77.0.2")
+    try:
+        check("from a door named as trusted (several relays), the client it names; from another, still its own",
+              asked("10.77.0.2", "198.51.100.7") == "198.51.100.7" and asked("10.77.0.3", "198.51.100.7") == "10.77.0.3")
+    finally:
+        TRUSTED_PROXIES.clear()
+
+
 async def main() -> int:
     for name, part in (("Revocations", revocations), ("TeX Live", texlive), ("TeX Live fetches", texlive_fetches), ("TeX Live, an older index", texlive_old_index), ("Ids", ids),
                        ("Connections", connections), ("Apps too old", too_old), ("Unsigned messages", unsigned), ("Memory", memory),
-                       ("Private servers", private), ("Allowances", quota), ("Replays", replays), ("Project lists", lists),
-                       ("Request bodies and headers", bodies)):
+                       ("Private servers", private), ("Allowances", quota), ("Replays", replays), ("Resends", resends), ("Project lists", lists),
+                       ("Request bodies and headers", bodies),
+                       ("Client addresses", addresses)):
         print(f"{name}:", flush=True)
         with tempfile.TemporaryDirectory() as tmp:
             try:

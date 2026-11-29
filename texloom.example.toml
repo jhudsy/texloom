@@ -11,11 +11,17 @@
 
 # --- where things are ------------------------------------------------------------------------
 # The database (edit logs, project records, project lists). An SQLite file, which one server uses;
-# or PostgreSQL, for a warm standby (STANDBY.md): "postgresql:///texloom?host=/var/run/postgresql" (this
+# or PostgreSQL, for a standby or several relays (INSTALL.md, CLUSTER.md): "postgresql:///texloom?host=/var/run/postgresql" (this
 # machine, over the local socket, as the user the server runs as) or e.g.
 # "postgresql://texloom:PASSWORD@db.example.org:5432/texloom?sslmode=require". To move from one to
 # the other: texloom-server --copy-database-from (INSTALL.md, "The database").
 database = "sqlite:///var/lib/texloom/texloom.db"
+# The bus, for several servers (relays) sharing the database: how they pass messages to each other.
+# Leave it unset for one server. Several need a Redis-compatible server (Valkey, Redis, or a managed one):
+# "redis://texloom:PASSWORD@bus.example.org:6379", "rediss://…" over TLS, or
+# "redis+sentinel://s1,s2,s3/texloom" to ask Sentinels where the primary is. A server with no bus and a
+# PostgreSQL database refuses to start while another such server uses that database.
+# bus = "redis://texloom:PASSWORD@127.0.0.1:6379"
 # This server's own folder: uploads are spooled here, min_free is kept free here, and stored files
 # go in data/files unless "files" says otherwise.
 data = "/var/lib/texloom"
@@ -25,7 +31,10 @@ tex_assets = "/var/www/texloom/tex-assets"    # in-browser TeX (busytex/)
 # port = 8787
 
 # --- who may store what --------------------------------------------------------------------
-codes_file = ["/etc/texloom/codes.txt"]  # creation codes and allowances (TEXLOOM_CODES_FILES adds more)
+default_allowance = "0"               # what a project created without a creation code may store (unset: unlimited);
+                                      # codes are kept in the database: texloom-server --add-code LABEL --allowance 2G
+# codes_file = ["/etc/texloom/codes.txt"]  # (servers before the database kept codes) codes from a file, this server's only:
+                                      # texloom-server --import-codes-file FILE moves them into the database
 # codes_url = "https://example.org/how-to-get-a-code"
 # dropbox_app_key = "abc123def456ghi"  # a Dropbox app for the web app's Dropbox integration (README → Dropbox)
 # private = false                     # only projects created with a creation code may connect
@@ -45,19 +54,14 @@ texlive = "/var/lib/texloom/texlive"      # package files fetched on demand; the
 texlive_max = "3G"                        # the most disk the cache may use (default 4G)
 # texlive_mirror = ["https://mirror.example.org/ctan/systems/texlive/tlnet/"]
 
+# Front doors (reverse proxies) besides this machine whose X-Real-IP header names the client, for per-address limits:
+# with several relays, each door's private address (deploy/cluster.py sets this). Name only addresses nobody else can
+# send from.
+# trusted_proxies = ["10.77.0.1"]
+
 # --- turning features off ------------------------------------------------------------------
 # no_project_lists = false            # storing people's encrypted project lists
 # no_arxiv = false                    # importing arXiv sources through the server
-
-# --- failover to a standby server (STANDBY.md). Off by default: nothing of it runs.
-# Needs PostgreSQL (each server's own, the standby's a replica of the primary's) and a bucket below that does
-# conditional writes (not Garage; STANDBY.md lists what is known: `texloom-server --failover-check` tests
-# yours). One server holds a lease in the bucket while it is the primary; the other waits, and takes over
-# when it lapses.
-# failover = false
-# failover_name = "server-a"          # this server's name in the lease: each server needs its own (default: its host name)
-# failover_ttl = 15                   # seconds a primary may go without renewing its lease before it stops itself;
-#                                     # the standby waits twice that, plus a margin, then takes over
 
 # --- stored files in an S3-compatible bucket (Garage, RustFS, Cloudflare R2, Backblaze B2, AWS S3)
 # instead of the folder data/files. To switch, see INSTALL.md → Stored files. Keep this last: in

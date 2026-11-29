@@ -1,0 +1,3 @@
+#!/bin/sh
+# Written by deploy/install.sh or deploy/cluster.py (from deploy/door/): a renewed certificate is used at once
+systemctl reload nginx
