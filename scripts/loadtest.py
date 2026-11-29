@@ -18,11 +18,12 @@ bus. The spread scenarios compare one relay alone with --relays of them, at the 
   uv run --extra server python scripts/loadtest.py spread spread-room p2p --relays 3
 
 A server already running (a cluster, or one server set up by deploy/install.sh), from a machine of its own near it
-(idle, rooms, one-room, files): each project's people spread over its doors, each door reached at its own address
+(idle, rooms, one-room, files, catchup): each project's people spread over its doors, each door reached at its own address
 under the server's name (so its certificate holds), and, with --ssh, each machine's CPU and its relay's memory read
-over SSH. Its doors limit connections per address: exempt the load machine's address for the test.
+over SSH. Its doors limit connections per address: exempt the load machine's address for the test. (A certificate
+from Let's Encrypt's staging server: SSL_CERT_FILE=its root's file.)
 
-  python3 scripts/loadtest.py rooms one-room --server https://app.example.org --doors 192.0.2.1,192.0.2.2 \
+  python3 scripts/loadtest.py rooms one-room catchup --server https://app.example.org --doors 192.0.2.1,192.0.2.2 \
       --ssh root@192.0.2.1,root@192.0.2.2
 
 LOADTEST_PROFILE=DIR runs the (first) relay under cProfile, writing its profile into DIR when it stops.
@@ -61,9 +62,11 @@ try:
 except ImportError:
     VERSION = "9999"
 HELLO = {"t": "hello", "since": 0, "v": VERSION}  # (a server with --min-version refuses a hello naming no version)
-MiB = 1 << 20
+KiB, MiB = 1 << 10, 1 << 20
 MAX_SAMPLES = 40_000  # per process and kind of latency
 TOO_SLOW_MS = 200  # a step fails if the slowest 5% of edits take longer than this to arrive
+CATCHUP_TOO_SLOW_MS = 2000  # (catchup) or the slowest 5% of catch-ups take longer than this
+REMOTE = ("idle", "rooms", "one-room", "files", "catchup")  # the scenarios that can drive a server already running
 
 
 def b64e(b: bytes) -> str:
@@ -110,6 +113,8 @@ class Stats:
         self.transfer = 0.0
         self.p2p: list[float] = []  # how long a peer-to-peer piece took to arrive
         self.p2p_bytes = 0  # bytes of it that arrived in the measured window
+        self.catchups: list[float] = []  # how long a catch-up took, from connecting to its last page
+        self.catchup_n = self.catchup_bytes = self.catchup_failed = 0
 
     def sample(self, into: list[float], ms: float) -> None:
         if len(into) < MAX_SAMPLES:
@@ -298,13 +303,66 @@ class OneAddress(aiohttp.abc.AbstractResolver):
         pass
 
 
+async def sessions_for(stack: contextlib.AsyncExitStack, spec: dict) -> list:
+    """An HTTP session for each door (--doors), or one."""
+    timeout = aiohttp.ClientTimeout(total=None, sock_connect=30)
+    return [await stack.enter_async_context(aiohttp.ClientSession(
+        connector=aiohttp.TCPConnector(limit=0, **({"resolver": OneAddress(ip)} if ip else {})), timeout=timeout))
+        for ip in (spec.get("doors") or [None])]
+
+
+async def catch_up(http, url: str, project: str) -> int:
+    """Opens a project as an app does with nothing of it yet (since 0) and reads its whole log, a page at a time.
+    Returns the bytes received."""
+    got = 0
+    async with http.ws_connect(f"{url}/ws/{project}", max_msg_size=64 * MiB) as ws:
+        await ws.send_json(HELLO)
+        async for m in ws:
+            if m.type != aiohttp.WSMsgType.TEXT:
+                continue
+            msg = json.loads(m.data)
+            if msg.get("t") in ("log", "logmore"):
+                got += len(m.data)
+                if not msg.get("more"):
+                    return got
+            elif msg.get("t") == "err":
+                raise RuntimeError(f"refused: {msg.get('code') or msg.get('m') or '?'}")
+    raise ConnectionError("closed before its catch-up ended")
+
+
+async def catchers(sessions: list, spec: dict, st: Stats) -> None:
+    """Catch-ups begun at a steady rate (spec["catchups"]), each of a project picked at random."""
+    job, tasks = spec["catchups"], set()
+
+    async def one():
+        t0 = time.monotonic()
+        measured = spec["from"] <= t0 < spec["to"]
+        try:
+            got = await catch_up(random.choice(sessions), spec["url"], random.choice(job["projects"]))
+            if measured:
+                st.catchup_n += 1
+                st.catchup_bytes += got
+                st.sample(st.catchups, (time.monotonic() - t0) * 1e3)
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError, RuntimeError) as e:
+            if measured:
+                st.catchup_failed += 1
+                why = "catch-up: " + (type(e).__name__ + ": " + str(e))[:80]
+                st.why[why] = st.why.get(why, 0) + 1
+
+    async def begin():
+        t = asyncio.create_task(one())
+        tasks.add(t)
+        t.add_done_callback(tasks.discard)
+
+    await paced(job["rate"], spec, begin)
+    if tasks:
+        await asyncio.wait(tasks, timeout=max(1.0, spec["stop"] - time.monotonic()) + 10)
+
+
 async def run_clients(spec: dict) -> dict:
     st = Stats()
-    timeout = aiohttp.ClientTimeout(total=None, sock_connect=30)
     async with contextlib.AsyncExitStack() as stack:
-        sessions = [await stack.enter_async_context(aiohttp.ClientSession(
-            connector=aiohttp.TCPConnector(limit=0, **({"resolver": OneAddress(ip)} if ip else {})), timeout=timeout))
-            for ip in (spec.get("doors") or [None])]
+        sessions = await sessions_for(stack, spec)
         http = sessions[0]
         run = returning if spec.get("returning") else client
         jobs = [run(sessions[c.get("door", 0) % len(sessions)], spec, c, st) for c in spec["clients"]]
@@ -312,6 +370,8 @@ async def run_clients(spec: dict) -> dict:
             jobs.append(transfer(http, spec, st))
         if spec.get("joiners"):
             jobs += [joiner(http, spec, spec["joiners"]["project"], st) for _ in range(spec["joiners"]["n"])]
+        if spec.get("catchups"):
+            jobs.append(catchers(sessions, spec, st))
         wall, cpu = time.monotonic(), time.process_time()
         try:
             await asyncio.wait_for(asyncio.gather(*jobs), timeout=max(1.0, spec["stop"] - time.monotonic()) + 15)
@@ -568,8 +628,10 @@ class Valkey:
         return float(info["used_cpu_sys"]) + float(info["used_cpu_user"]), int(info["total_net_output_bytes"])
 
 
-def step(server: Server, a, label: str, clients: list[dict], warm=3.0, dur=8.0, connect=None, extra: dict | None = None) -> dict:
-    """Connects `clients`, measures for `dur` seconds and returns one row of results."""
+def step(server: Server, a, label: str, clients: list[dict], warm=3.0, dur=8.0, connect=None, extra: dict | None = None,
+         catchups: dict | None = None) -> dict:
+    """Connects `clients`, measures for `dur` seconds and returns one row of results. `catchups`: {"rate": a second,
+    "projects": [ids]}, shared out between the client processes (each catch-up's pages are parsed as an app would)."""
     probe_room = new_project()
     probe = [dict(probe_room, probe=True, cursors=20, others=1, url=server.urls[0], door=0),
              dict(probe_room, probe=True, others=1, url=server.urls[-1], door=len(server.urls) - 1)]  # (across the bus, with several relays)
@@ -585,7 +647,8 @@ def step(server: Server, a, label: str, clients: list[dict], warm=3.0, dur=8.0, 
             "to": now + connect + warm + dur}
     spec["stop"] = spec["to"] + 2.5
     n = max(1, a.workers)
-    parts = [{**spec, "clients": clients[i::n]} for i in range(n)]
+    parts = [{**spec, "clients": clients[i::n], **({"catchups": {**catchups, "rate": catchups["rate"] / n}} if catchups else {})}
+             for i in range(n)]
     parts.append({**spec, "clients": probe, **(extra or {})})
     ctx = mp.get_context("spawn")
     results = ctx.Queue()
@@ -620,6 +683,9 @@ def step(server: Server, a, label: str, clients: list[dict], warm=3.0, dur=8.0, 
         "joins_p95": percentile(pick("joins"), 0.95), "joins_max": max(pick("joins"), default=float("nan")),
         "transfer_s": max(o["transfer"] for o in out),
         "retried": total("retried"), "why": {k: v for o in out for k, v in o["why"].items()},
+        "catchups_per_s": total("catchup_n") / dur, "catchup_p50": percentile(pick("catchups"), 0.5),
+        "catchup_p95": percentile(pick("catchups"), 0.95), "catchup_mbps": total("catchup_bytes") / dur / MiB,
+        "catchup_failed": total("catchup_failed"),
     }
     return row
 
@@ -941,6 +1007,113 @@ def p2p(a):
                 s.close()
 
 
+async def seed_one(http, url: str, room: dict, snap_size: int, tail: int) -> None:
+    """A project with a history: a change, a snapshot of `snap_size` bytes replacing it, and `tail` changes after."""
+    sk = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(room["seed"]))
+    async with http.ws_connect(f"{url}/ws/{room['project']}", max_msg_size=64 * MiB) as ws:
+        async def until(kind: str) -> None:
+            async for m in ws:
+                if m.type == aiohttp.WSMsgType.TEXT:
+                    msg = json.loads(m.data)
+                    if msg.get("t") == kind:
+                        return
+                    if msg.get("t") == "err":
+                        raise RuntimeError(f"refused: {msg.get('code') or msg.get('m') or '?'}")
+            raise ConnectionError(f"closed while waiting for {kind}")
+
+        def up(i: int) -> dict:
+            data = os.urandom(300)
+            return {"t": "up", "id": str(i), "d": b64e(data), "s": b64e(sk.sign(b"upd:" + data))}
+        await ws.send_json(HELLO)
+        await ws.send_json(up(1))
+        await until("ack")
+        snap = os.urandom(snap_size)
+        await ws.send_json({"t": "snap", "upto": 1, "d": b64e(snap), "s": b64e(sk.sign(b"snap:1:" + snap))})
+        await until("snapped")
+        for i in range(tail):  # (sent without waiting: the relay takes them in order)
+            await ws.send_json(up(i + 2))
+        for _ in range(tail):
+            await until("ack")
+
+
+async def seed_rooms(spec: dict) -> int:
+    """Seeds spec["rooms"], several at once, each through the next door. Returns how many failed (after a retry)."""
+    gate, failed_n = asyncio.Semaphore(8), 0
+    async with contextlib.AsyncExitStack() as stack:
+        sessions = await sessions_for(stack, spec)
+
+        async def one(i: int, room: dict) -> None:
+            nonlocal failed_n
+            async with gate:
+                for attempt in range(2):
+                    try:
+                        await seed_one(sessions[i % len(sessions)], spec["url"], room, spec["snap"], spec["tail"])
+                        return
+                    except (aiohttp.ClientError, asyncio.TimeoutError, OSError, RuntimeError) as e:
+                        if attempt:
+                            failed_n += 1
+                            print(f"  seeding {room['project'][:8]}… failed: {type(e).__name__}: {e}", flush=True)
+        await asyncio.gather(*(one(i, r) for i, r in enumerate(spec["rooms"])))
+    return failed_n
+
+
+def seed_worker(spec: dict, results) -> None:
+    try:
+        results.put(asyncio.run(seed_rooms(spec)))
+    except BaseException as e:  # noqa: BLE001 - the parent must always get an answer
+        results.put({"crash": repr(e)})
+
+
+def seed(server, a, rooms: list[dict]) -> float:
+    """Stores `rooms` with their histories (--catchup-snapshot, --catchup-tail), from every client process.
+    Returns the seconds it took."""
+    n = max(1, a.workers)
+    spec = {"url": server.url, "doors": getattr(server, "doors", None), "snap": a.catchup_snapshot * KiB, "tail": a.catchup_tail}
+    ctx = mp.get_context("spawn")
+    results = ctx.Queue()
+    procs = [ctx.Process(target=seed_worker, args=({**spec, "rooms": rooms[i::n]}, results), daemon=True) for i in range(n)]
+    t0 = time.monotonic()
+    for p in procs:
+        p.start()
+    out = [results.get(timeout=7200) for _ in procs]
+    for p in procs:
+        p.join(5)
+    if crashed := [o["crash"] for o in out if isinstance(o, dict)]:
+        raise RuntimeError(crashed[0])
+    if sum(out) > len(rooms) // 20:
+        raise RuntimeError(f"{sum(out)} of {len(rooms)} projects couldn't be stored")
+    return time.monotonic() - t0
+
+
+@scenario("catchup")
+def catchup(a):
+    """Apps opening projects with long histories (a snapshot and the changes since: the database's reads) while others
+    type: how many a second before catching up, or everyone else's typing, is too slow."""
+    if a.catchup_tail > 500:
+        raise SystemExit("--catchup-tail: 500 at most (a relay takes 600 messages per connection per 10 s)")
+    s = serve(a)
+    try:
+        s.start()
+        rooms = [new_project() for _ in range(a.catchup_projects)]
+        took = seed(s, a, rooms)
+        size = len(rooms) * (a.catchup_snapshot * KiB + a.catchup_tail * 300) / MiB
+        print(f"  stored {len(rooms)} projects, each a {a.catchup_snapshot} KiB snapshot and {a.catchup_tail} changes after it "
+              f"(about {size:.0f} MiB in all), in {took:.0f}s", flush=True)
+        ids = [r["project"] for r in rooms]
+        rates = [float(x) for x in a.catchups.split(",")]
+        for rate in rates:
+            r = step(s, a, f"{rate:g} catch-ups/s", rooms_of(50, 3, 2, 1, 2), dur=a.measure,
+                     catchups={"rate": rate, "projects": ids})
+            show(r, a, f"catchups/s={r['catchups_per_s']:.1f} catchup_p50={r['catchup_p50']:.0f}ms "
+                       f"catchup_p95={r['catchup_p95']:.0f}ms catchupMB/s={r['catchup_mbps']:.1f} catchup_failed={r['catchup_failed']}")
+            if failed(r) or r["catchup_failed"] or not r["catchup_p95"] <= CATCHUP_TOO_SLOW_MS:
+                if not failed(r):
+                    print("  !! catch-ups TOO SLOW", flush=True)
+                break
+    finally:
+        s.close()
+
+
 def browser(a):
     from texloom.crypto import Keys
     s = Server(a.port, ROOT / "web" / "dist")
@@ -968,7 +1141,13 @@ def main():
     p.add_argument("--relays", type=int, default=3, help="spread, spread-room, p2p: how many relays (compared with one)")
     p.add_argument("--measure", type=float, default=8.0, help="rooms: seconds each step is measured (longer: to break something meanwhile)")
     p.add_argument("--rooms", help="rooms: these numbers of projects, comma-separated (each with 3 people, 2 typing at 2 edits/s)")
-    p.add_argument("--server", help="a server already running, e.g. https://app.example.org (idle, rooms, one-room, files)")
+    p.add_argument("--catchups", default="5,10,20,40,80,160,320", help="catchup: catch-ups begun a second, comma-separated steps "
+                   "(while 50 projects' people type, 100 edits/s)")
+    p.add_argument("--catchup-projects", type=int, default=200, help="catchup: projects stored first, each caught up at random")
+    p.add_argument("--catchup-snapshot", type=int, default=256, help="catchup: each one's snapshot, KiB (for "
+                   "catch-ups read from disk, make the total more than the database machine's memory)")
+    p.add_argument("--catchup-tail", type=int, default=200, help="catchup: changes (300 bytes) after each one's snapshot")
+    p.add_argument("--server", help=f"a server already running, e.g. https://app.example.org ({', '.join(REMOTE)})")
     p.add_argument("--doors", help="with --server: its doors' addresses, comma-separated (each project's people spread over them)")
     p.add_argument("--ssh", help="with --server: user@host of each of its machines, comma-separated, to read their CPU and memory")
     p.add_argument("--ssh-key", help="with --ssh: the key to use")
@@ -980,9 +1159,9 @@ def main():
         return
     names = [n for n in SCENARIOS if n not in SEVERAL] if a.scenarios == ["all"] else a.scenarios
     if a.server:
-        names = ["idle", "rooms", "one-room", "files"] if a.scenarios == ["all"] else names
-        if other := [n for n in names if n not in ("idle", "rooms", "one-room", "files")]:
-            raise SystemExit(f"--server: only idle, rooms, one-room and files (not {', '.join(other)}: they start their own)")
+        names = list(REMOTE) if a.scenarios == ["all"] else names
+        if other := [n for n in names if n not in REMOTE]:
+            raise SystemExit(f"--server: only {', '.join(REMOTE)} (not {', '.join(other)}: they start their own)")
     with a.stack:
         for n in names:
             print(f"== {n}: {SCENARIOS[n].__doc__}", flush=True)
