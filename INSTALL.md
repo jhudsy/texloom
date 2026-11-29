@@ -169,7 +169,7 @@ min_free = "2G"
 | `codes_file` | none | (servers before the database kept codes) codes from files, this server's only; a list. `TEXLOOM_CODES_FILES` adds files to it |
 | `min_free` | `2G` | refuse to store anything when the disk of `data` has less free |
 | `project_max_bytes` | `200M` | most one project may store (except with an unlimited allowance) |
-| `memory` | `512M` | memory for big work at once (catch-ups, large messages, uploads, arXiv imports); more waits its turn. The process needs about 500M on top, so raise `MemoryMax` in `texloom.service` with it |
+| `memory` | `512M` | memory for big work at once (catch-ups, large messages, arXiv imports); more waits its turn. Uploads are checked and stored from disk, mapped (the system's file cache), not from this. The process needs about 500M on top, so raise `MemoryMax` in `texloom.service` with it |
 | `max_bytes` | unlimited | most the server stores in all |
 | `private` | `false` | only projects created with a creation code may use the server ([Private servers](#private-servers)) |
 | `min_version` | none | the oldest app allowed ([Retiring old app versions](#retiring-old-app-versions)) |

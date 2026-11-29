@@ -112,7 +112,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--min-free", type=parse_size, default=2 * GiB, help="keep this much disk free, e.g. 2G")
     p.add_argument("--project-max-bytes", type=parse_size, default=200 * MiB, help="per-project cap, e.g. 200M")
     p.add_argument("--memory", type=parse_size, default=MEMORY,
-                   help="memory for big work at once (catch-ups, large messages, uploads, arXiv imports; default 512M); "
+                   help="memory for big work at once (catch-ups, large messages, arXiv imports; default 512M; uploads are checked and stored from disk); "
                         "the process needs about 500M more, so keep systemd's MemoryMax that far above it")
     p.add_argument("--default-allowance", metavar="SIZE",
                    help="what projects created without a creation code may store: 0, a size, or unlimited "

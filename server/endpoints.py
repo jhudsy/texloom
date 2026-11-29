@@ -5,7 +5,9 @@ in policy.py (Policy)."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import mmap
 import logging
 import tempfile
 from typing import TYPE_CHECKING
@@ -79,11 +81,15 @@ class Endpoints:
         sig = x_sig(request)
         if not (len(sig) == 64 or 162 <= len(sig) <= 417):  # an owner or personal-link signature
             raise web.HTTPForbidden(text="bad signature")
-        # Read to a temporary file, so a slow or stalled upload holds up nobody else. Then it takes
-        # its turn in memory (see MEMORY): anyone can send uploads, signed or not, and the signature
-        # can only be checked once the whole file is in memory.
+        # Read to a temporary file, so a slow or stalled upload holds up nobody else, after the prefix that makes it the
+        # signed message. The file has no name (a relay stopped part way leaves nothing behind), and it is checked and
+        # stored from there, mapped into memory: the system's file cache, which it can drop, not the relay's own
+        # memory, however many uploads arrive at once (issue 57; anyone can send them, signed or not, and the
+        # signature can only be checked once the whole file is there).
         size = 0
-        with tempfile.SpooledTemporaryFile(max_size=MiB, dir=self.store.dir) as spool:
+        prefix = f"blob:{bid}:".encode()
+        with tempfile.TemporaryFile(dir=self.store.dir) as spool:
+            spool.write(prefix)
             try:
                 async with asyncio.timeout(UPLOAD_TIME):
                     async for piece in request.content.iter_chunked(64 * KiB):
@@ -95,24 +101,20 @@ class Endpoints:
                         spool.write(piece)
             except TimeoutError:
                 raise web.HTTPRequestTimeout() from None
-            await self.memory.take(size)
+            spool.flush()
+            signed = mmap.mmap(spool.fileno(), 0, access=mmap.ACCESS_READ)
+            data = memoryview(signed)[len(prefix):]
             try:
-                return await self._store_upload(request, project, bid, sig, spool, size)
+                return await self._store_upload(request, project, bid, sig, signed, data)
             finally:
-                self.memory.give(size)
+                with contextlib.suppress(BufferError):  # (a view still held somewhere: unmapped when it goes)
+                    data.release()
+                    signed.close()
 
-    async def _store_upload(self, request: web.Request, project: str, bid: str, sig: bytes, spool, size: int) -> web.Response:
-        """The rest of put_blob, with the file read to `spool` and its memory taken."""
-        # one copy in memory: the signed message (prefix + file), with the file a view into it
-        prefix = f"blob:{bid}:".encode()
-        signed = bytearray(len(prefix) + size)
-        signed[: len(prefix)] = prefix
-        spool.seek(0)
+    async def _store_upload(self, request: web.Request, project: str, bid: str, sig: bytes, signed, data: memoryview) -> web.Response:
+        """The rest of put_blob: `signed` is the signed message (prefix + file), mapped from disk, `data` the file."""
         # From here on, answers are returned rather than raised: a raised one would keep this frame,
-        # and the file in memory, alive (see the middleware `headers`).
-        if spool.readinto(memoryview(signed)[len(prefix):]) != size:
-            return web.Response(status=400, text="short upload")
-        data = memoryview(signed)[len(prefix):]
+        # and the mapped file, alive (see the middleware `headers`).
         # checking the signature reads the whole file: on a worker thread, so live editing carries on
         revoked = await self.store.revoked(project)
         if not await asyncio.to_thread(verify, project, signed, sig, revoked):

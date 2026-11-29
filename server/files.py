@@ -149,6 +149,12 @@ class FolderFiles(Files):
             stale.unlink(missing_ok=True)
 
 
+async def _pieces(data: bytes | memoryview) -> AsyncIterator[memoryview]:
+    view = memoryview(data)
+    for at in range(0, len(view), PIECE):
+        yield view[at:at + PIECE]
+
+
 def _hmac(key: bytes, msg: str) -> bytes:
     return hmac.new(key, msg.encode(), hashlib.sha256).digest()
 
@@ -227,9 +233,15 @@ class S3Files(Files):
         for attempt in range(TRIES):
             if attempt:
                 await asyncio.sleep(0.5 * 2 ** (attempt - 1))
+            headers = self._headers(method, path, payload_hash)
+            body = data
+            if data is not None and len(data) > PIECE:
+                # a piece at a time, each sent before the next is taken: given it all at once, TLS would encrypt it
+                # all into memory first (an upload is mapped from disk, issue 57)
+                headers["content-length"] = str(len(data))
+                body = _pieces(data)
             try:
-                async with self._sess().request(method, self.base + path, data=data,
-                                                headers=self._headers(method, path, payload_hash)) as r:
+                async with self._sess().request(method, self.base + path, data=body, headers=headers) as r:
                     if r.status in ok:
                         return r.status
                     body = (await r.text())[:300]

@@ -477,8 +477,10 @@ What it says, for machines this size:
   that turn about ten times longer, slowing everyone in the project, not only its own people. Changes that meet now
   are stored together, in a few round trips in all (DESIGN.md, "Locking"): 50 typing went from falling behind to
   200 ms; many small projects, whose changes rarely meet, are as they were (200 edits/s, 111 ms).
-- **Large downloads pass through a relay**: twenty at once filled that machine's CPU and slowed everyone's edits on
-  it; four 50 MB uploads at once took the relays' memory from 220 to 725 MB.
+- **Large downloads passed through a relay**: twenty at once filled that machine's CPU and slowed everyone's edits on
+  it; four 50 MB uploads at once took the relays' memory from 220 to 725 MB. Since then (issue 57), a bucket's file
+  is sent by nginx, a folder's with sendfile, and an upload is checked and stored from disk, mapped: six 50 MB
+  uploads at once took a relay's own memory from 39 to 45 MB (346 MB before), in the same time.
 - (0.5.0 on one server measured as 0.4.67 did, but for 200 people watching 3 typing; on a laptop the two used the
   same CPU for that, relay and PostgreSQL alike, so the difference is likely the shared-CPU machines'.)
 
