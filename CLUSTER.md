@@ -451,11 +451,11 @@ Every change reached everyone in every row that wasn't too slow. What it says:
   projects as a group, so `least_conn` stays the default.
 
 **On real machines** (2026-11-29; `loadtest.py --server`, the simulated apps on a machine of their own in the same
-datacentre). Today's release (0.4.67) and this one on one server set up by install.sh, with PostgreSQL, against a
+datacentre). 0.4.67 and 0.5.0 on one server set up by install.sh, with PostgreSQL, against a
 cluster of three of the same size (1 CPU, 2 GB each: two in one city, the witness 9 ms away; the database's and
 Valkey's primaries, and the monitoring, on one of the two):
 
-| | 0.4.67, one server | this release, one server | the cluster | the cluster, a machine with both primaries cut off |
+| | 0.4.67, one server | 0.5.0, one server | the cluster | the cluster, a machine with both primaries cut off |
 |---|---|---|---|---|
 | 50 projects, 200 edits/s | p95 37 ms, CPU 74% | p95 36–50 ms, 71–73% | p95 105 ms (machines 49/69/29%) | p95 120 ms (83/41%) |
 | 75–100 projects, 300–400 edits/s | 400: too slow (CPU 100%) | 300: too slow (100%) | 300: too slow (the primaries' machine 100%) | 300: too slow (100%) |
@@ -479,8 +479,8 @@ What it says, for machines this size:
   200 ms; many small projects, whose changes rarely meet, are as they were (200 edits/s, 111 ms).
 - **Large downloads pass through a relay**: twenty at once filled that machine's CPU and slowed everyone's edits on
   it; four 50 MB uploads at once took the relays' memory from 220 to 725 MB.
-- (This release on one server measured as 0.4.67 did, but for 200 people watching 3 typing; on a laptop the two
-  used the same CPU for that, relay and PostgreSQL alike, so the difference is likely the shared VPS's.)
+- (0.5.0 on one server measured as 0.4.67 did, but for 200 people watching 3 typing; on a laptop the two used the
+  same CPU for that, relay and PostgreSQL alike, so the difference is likely the shared-CPU machines'.)
 
 ## The front door
 

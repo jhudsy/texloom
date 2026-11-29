@@ -58,7 +58,8 @@ that can't get one says so, and the next run tries again), `CERT_EMAIL=you@examp
 the first certificate registers with Let's Encrypt, accepting its subscriber agreement),
 `TEXLIVE_MIRROR=https://…/systems/texlive/tlnet/` (a TeX Live mirror near the server, used first),
 `DATABASE=postgresql` (first install only: PostgreSQL instead of SQLite, with a `texloom` database
-the `texloom` user reaches over the local socket, no password).
+the `texloom` user reaches over the local socket, no password), `SKIP_BUILD=1` (the web app as last built, rather
+than built again).
 
 A server whose certificate certbot's nginx plugin got (install.sh's way before) is moved to this way on its next
 update: certbot's lines come out of the site (anything else you added stays), and the same certificate is used and
@@ -381,7 +382,9 @@ version can't show the request, and is counted as "unknown" on the admin page.
 ## Backups
 
 The install script sets up a backup every hour, sent off-site with [restic](https://restic.net), which stays off until
-you say where to (`deploy/texloom-backup`, run by `texloom-backup.timer`):
+you say where to (`deploy/texloom-backup`, run by `texloom-backup.timer`). A server with a
+`/usr/local/sbin/texloom-backup` of its own (not this one) keeps it: install.sh leaves it and its units alone, and
+says so.
 
 ```bash
 apt install restic
@@ -557,7 +560,9 @@ A project's size on the admin page is mostly its stored files, counted as they a
 by comparison and is compacted, so a project of tens of megabytes is ordinary; the Snapshot column (the
 compressed editing history alone) is what the 12 MB and 50 MB thresholds are about.
 
-**What to watch**: the admin page (stored bytes, who is connected now, each project's size), the relay's CPU
+**What to watch**: `/api/health`, for an uptime check (200 while the relay takes new connections, 503 while its
+database is unavailable, which `/api/info` doesn't show; through nginx just whether it is well); the admin page
+(stored bytes, who is connected now, each project's size), the relay's CPU
 (`top`) and memory (`systemctl show texloom -p MemoryCurrent`), database connections, the disk and the host's
 outbound traffic. For history and graphs, the relay also serves `/metrics` in Prometheus's format (connections,
 messages, stores and how long they take, catch-up bytes, app versions; no project ids or codes). nginx doesn't
@@ -575,3 +580,12 @@ hand: `git pull`, `uv sync --extra server`, rebuild the web app, restart.
 
 A settings file that still says `failover` (two servers sharing a lease in the bucket, retired in favour of
 [several relays](CLUSTER.md)) gets a warning in the log and is otherwise unaffected.
+
+**From 0.4 to 0.5**: install.sh changes the nginx site (the relays reached by name, through
+`/etc/nginx/conf.d/texloom-relays.conf`; HTTPS through `/etc/texloom/door/`, certbot's own lines taken out; the TeX
+engine's large files sent compressed, about 350 MB more on disk; a WebSocket given up after 10 s of silence, and
+after 3 s to connect), and the database gains three tables (`codes`, `reserved`, `backups`); nothing is removed.
+**Going back** to 0.4 (its install.sh, from its tag) works on the same database, with one more step: put the
+WebSocket's timeout back, as 0.4's relay pings only every 30 s and nginx would otherwise cut quiet connections
+(apps then connect again every few seconds): `sed -i 's/proxy_read_timeout 10s;/proxy_read_timeout 60s;/'` on the
+site file (only `/ws/` says 10s), `nginx -t && systemctl reload nginx`. Installing 0.5 again sets it back.
