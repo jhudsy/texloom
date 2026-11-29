@@ -73,6 +73,7 @@ trap 'rm -f /usr/sbin/policy-rc.d' EXIT
 apt-get update -qq
 [ -z "%s" ] || apt-get install -y -qq -o Dpkg::Options::=--force-confold %s >/dev/null
 [ -z "%s" ] || apt-get install -y -qq --no-install-recommends -o Dpkg::Options::=--force-confold %s >/dev/null
+apt-get clean  # (the packages' files, kept by apt after installing: some 200 MB)
 # (the packages' own services: TeXLoom's are its own units)
 # (and Prometheus's, which would listen on every address until the monitoring step sets them up: that starts them)
 for s in etcd valkey-server valkey-sentinel patroni prometheus prometheus-alertmanager; do systemctl disable -q --now $s 2>/dev/null || true; done

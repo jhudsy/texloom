@@ -141,8 +141,16 @@ if [ ! -f /etc/apt/sources.list.d/grafana.list ]; then
   echo "deb [signed-by=/etc/apt/keyrings/grafana.asc] https://apt.grafana.com stable main" > /etc/apt/sources.list.d/grafana.list
   apt-get update -qq
 fi
-dpkg -s grafana >/dev/null 2>&1 || apt-get install -y -qq --no-install-recommends grafana >/dev/null
+dpkg -s grafana >/dev/null 2>&1 || {{ apt-get install -y -qq --no-install-recommends grafana >/dev/null && apt-get clean; }}
 """
+
+# Grafana's add-ons other than Prometheus's: it would install some at each start and run each data source's as a
+# process of its own (some 850 MB of memory in all on a 2 GB machine; 440 MB without them, and 200 MB less disk)
+GRAFANA_UNUSED = ("cloudwatch", "tempo", "loki", "elasticsearch", "influxdb", "jaeger", "mssql", "mysql", "opentsdb",
+                  "stackdriver", "zipkin", "graphite", "grafana-azure-monitor-datasource", "grafana-postgresql-datasource",
+                  "grafana-pyroscope-datasource", "grafana-testdata-datasource", "grafana-advisor-app",
+                  "grafana-exploretraces-app", "grafana-lokiexplore-app", "grafana-metricsdrilldown-app",
+                  "grafana-pyroscope-app")
 
 
 def step_monitoring(c: Cluster, r: Remote) -> None:
@@ -168,7 +176,8 @@ def step_monitoring(c: Cluster, r: Remote) -> None:
                        "GF_SERVER_HTTP_ADDR=127.0.0.1\nGF_USERS_ALLOW_SIGN_UP=false\nGF_ANALYTICS_REPORTING_ENABLED=false\n"
                        "GF_ANALYTICS_CHECK_FOR_UPDATES=false\nGF_PLUGINS_PLUGIN_ADMIN_ENABLED=false\n"
                        f"GF_SECURITY_ADMIN_PASSWORD={c.secrets['grafana-admin']}\n"
-                       "GF_SECURITY_DISABLE_GRAVATAR=true\nGF_NEWS_NEWS_FEED_ENABLED=false\n", "640", "root:grafana"),
+                       "GF_SECURITY_DISABLE_GRAVATAR=true\nGF_NEWS_NEWS_FEED_ENABLED=false\n"
+                       f"GF_PLUGINS_DISABLE_PLUGINS={','.join(GRAFANA_UNUSED)}\n", "640", "root:grafana"),
                   File("/etc/grafana/provisioning/datasources/texloom.yaml", "# Written by deploy/cluster.py\napiVersion: 1\n"
                        "datasources:\n  - name: Prometheus\n    uid: prometheus\n    type: prometheus\n    access: proxy\n"
                        "    url: http://127.0.0.1:9090\n    isDefault: true\n", "640", "root:grafana"),
@@ -177,6 +186,8 @@ def step_monitoring(c: Cluster, r: Remote) -> None:
                        "640", "root:grafana"),
                   File("/var/lib/texloom-dashboards/texloom.json", (HERE / "monitoring" / "dashboard.json").read_text())]
         units.append("grafana-server")
+        # (those an earlier apply's Grafana installed: removed, as it doesn't)
+        script += "".join(f"rm -rf /var/lib/grafana/plugins/{p}\n" for p in GRAFANA_UNUSED)
     r.run(script + put_script(files) + "systemctl daemon-reload\n"
           + "".join(f"systemctl enable -q {u}\nsystemctl restart {u}\n" for u in units)
           + "for i in $(seq 60); do curl -sf http://127.0.0.1:9090/-/ready >/dev/null && exit 0; sleep 1; done\n"

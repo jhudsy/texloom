@@ -367,8 +367,9 @@ for a few minutes, because recovery by itself can hide a slow decline: a standby
 (so the next failover would fail), a certificate not renewing.
 
 Add `"monitoring"` to one machine's `runs` (best a small one of its own, so that it still reports when the others are
-in trouble; it needs about 0.5 GB of memory, and Grafana alone is a download of a few hundred MB and about a GB of
-disk; `[monitoring] grafana = false` leaves it out), and `[monitoring]` for email ([the example](deploy/cluster.example.toml)).
+in trouble; it needs about 0.5 GB of memory, most of it Grafana's, which is also a download of about 400 MB and
+nearly 2 GB of disk; `[monitoring] grafana = false` leaves it out, and `apply` turns off Grafana's add-ons other than
+Prometheus's), and `[monitoring]` for email ([the example](deploy/cluster.example.toml)).
 `apply` then installs, from Debian's packages:
 
 - on every machine, **node_exporter** (CPU, memory, disk, network, and whether each of the cluster's services runs), and
