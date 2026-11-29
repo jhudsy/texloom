@@ -142,7 +142,7 @@ def unavailable(e: BaseException) -> bool:
     """Whether an error means the database can't be used just now: unreachable, restarting, or failed over (this
     server now a standby, or its name pointing elsewhere). What was asked will work again soon, so the answer is
     "try again", not a failure. Not a mistake in what was asked."""
-    if isinstance(e, (OSError, TimeoutError)):  # (refused, reset, a name that doesn't resolve)
+    if isinstance(e, (OSError, TimeoutError, Moved)):  # (refused, reset, a name that doesn't resolve; moved meanwhile)
         return True
     try:
         import asyncpg
@@ -154,6 +154,11 @@ def unavailable(e: BaseException) -> bool:
 
 class DatabaseError(Exception):
     pass
+
+
+class Moved(DatabaseError):
+    """A project's bucket was moved to another database group (store.py, BUCKETS) and this relay's map didn't say so
+    yet: it reads the map again, and what was asked is asked again, as when the database is away for a moment."""
 
 
 def redact(url: str) -> str:

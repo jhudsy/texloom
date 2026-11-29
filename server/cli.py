@@ -89,6 +89,10 @@ def parser() -> argparse.ArgumentParser:
                         "server uses (default: sqlite:DIR/texloom.db, in --data; or e.g. sqlite:///var/lib/texloom/texloom.db), "
                         "or a PostgreSQL database, which several can share: postgresql:///texloom (this machine, as "
                         "this user) or postgresql://texloom:PASSWORD@db.example.org/texloom")
+    p.add_argument("--database-group", dest="database_group", action="append", default=[], metavar="NAME=URL",
+                   help="another PostgreSQL database that projects are kept in, past what one can write (DESIGN.md, "
+                        "\"Projects across several databases\"); repeatable. `database` is then the shared one (codes, "
+                        "project lists, which group holds which projects), and a group of its own named main")
     p.add_argument("--bus", default="", metavar="URL",
                    help="how several servers sharing a PostgreSQL database pass messages to each other: a Redis-compatible "
                         "server, redis://[USER:PASSWORD@]HOST[:PORT], rediss://… (TLS) or redis+sentinel://S1,S2,S3/NAME. "
@@ -205,7 +209,7 @@ def parser() -> argparse.ArgumentParser:
 async def _files_command(a: argparse.Namespace, files: Files) -> None:
     """--files-for-backup and --files-restore."""
     from .files import FolderFiles
-    store = await Store.open(a.database, files, a.data)
+    store = await Store.open(a.database, files, a.data, groups=a.groups)
     try:
         await files.check()
         if a.files_for_backup is not None:
@@ -315,7 +319,7 @@ async def _import_codes(a: argparse.Namespace) -> None:
 
 async def _codes_command(a: argparse.Namespace, codes: CodeBook, files: Files) -> None:
     """--list-codes and --purge-code: they read (and purge) the store."""
-    store = await Store.open(a.database, files, a.data)
+    store = await Store.open(a.database, files, a.data, groups=a.groups)
     codes.set_stored(await store.all_codes())
     try:
         if a.purge_code is not None:
@@ -353,11 +357,14 @@ async def _backup_command(a: argparse.Namespace, files: Files) -> int:
     """--backup: the database (as an SQLite file, whatever it is) and the stored files, as they are now."""
     from .files import FolderFiles
     from .store import claim_backup, copy_database
+    if a.groups:
+        print("--backup doesn't back up several database groups yet: back each up with pg_dump (issue 58)", file=sys.stderr)
+        return 2
     if not await claim_backup(a.database, a.backup_every * 60):
         print(f"no backup: one was begun less than {a.backup_every:g} minutes ago (by this server, or another sharing "
               "its database)", file=sys.stderr)
         return 75
-    store = await Store.open(a.database, files, a.data)
+    store = await Store.open(a.database, files, a.data, groups=a.groups)
     try:
         dest = a.backup.resolve()
         dest.mkdir(parents=True, exist_ok=True)
@@ -398,6 +405,12 @@ def main() -> None:
     from .config import parse
     p = parser()
     a = parse(p)
+    a.groups = {}
+    for g in a.database_group:
+        name, eq, url = g.partition("=")
+        if not eq or not name.strip() or not url.strip():
+            p.error(f"--database-group {g!r}: NAME=URL")
+        a.groups[name.strip()] = url.strip()
     in_files = bool(a.codes_file) and not a.database  # (a codes file named, no database: changes go to the file, as before)
     if not a.database:  # an SQLite file in the server's own folder
         a.database = f"sqlite:{(a.data / 'texloom.db').resolve()}"
@@ -499,7 +512,7 @@ def main() -> None:
     from .wire import TRUSTED_PROXIES
     TRUSTED_PROXIES.update(a.trusted_proxies)
     settings = Settings(
-        a.database, bus=a.bus, static=a.static, data=a.data, files=files, tex=a.tex_assets, limits=limits, codes=codes,
+        a.database, groups=a.groups, bus=a.bus, static=a.static, data=a.data, files=files, tex=a.tex_assets, limits=limits, codes=codes,
         private=a.private, min_version=a.min_version, codes_url=a.codes_url, dropbox_app_key=a.dropbox_app_key,
         lists=not a.no_project_lists, arxiv=not a.no_arxiv, admin_token=admin_token, evict_days=a.evict_idle_days,
         purge_days=a.purge_expired_after, texlive=a.texlive, texlive_max=a.texlive_max, texlive_mirrors=a.texlive_mirror)

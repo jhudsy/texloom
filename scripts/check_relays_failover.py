@@ -85,7 +85,7 @@ async def real_failover(tmp: Path, one: TestClient, two: TestClient, primary: Pa
             add_line(alice, line)
             assert await until(lambda: not alice.outbox, 10), f"{line} wasn't stored"
         check("(the standby has what the primary has)", await caught_up(primary_url, standby_url))
-        before = {r.number: r.timeline for r in relays}
+        before = {r.number: r.timeline["main"] for r in relays}
         pg.stop(standby)  # (so it lacks what comes next)
         add_line(alice, "three, lost in the failover")
         check("(the last change is acknowledged by the primary)", await until(lambda: not alice.outbox, 10))
@@ -96,9 +96,9 @@ async def real_failover(tmp: Path, one: TestClient, two: TestClient, primary: Pa
         pg.stop(primary, "immediate")  # the primary crashes
         pg.start(standby, ports[1])
         pg.promote(standby)
-        noticed = await until(lambda: all(r.timeline > before[r.number] for r in relays), 30)
+        noticed = await until(lambda: all(r.timeline["main"] > before[r.number] for r in relays), 30)
         check("each relay notices the failover (the timeline went up)", noticed,
-              {r.number: (before[r.number], r.timeline) for r in relays})
+              {r.number: (before[r.number], r.timeline["main"]) for r in relays})
         resent = await until(lambda: not alice.outbox and alice._caught_up, 30)
         newcomer = Replica(tmp / "carol", keys, url2)
         t3 = asyncio.create_task(newcomer.run())
@@ -134,7 +134,7 @@ async def store_again(one: TestClient) -> None:
             stores.append(msg["q"])
             await store.db.execute("DELETE FROM log WHERE project=$1 AND seq=$2", project, msg["q"])
             await store.db.execute("UPDATE head SET seq=seq-1 WHERE project=$1", project)
-            later = self.timeline + 1
+            later = self.timeline["main"] + 1
             _PgCalls.TIMELINE = str(later)  # (the database's timeline, as the new primary will report it)
             await self._failover(later)
         elif msg.get("t") == "up" and project == keys.project:
@@ -153,7 +153,7 @@ async def store_again(one: TestClient) -> None:
     _PgCalls.TIMELINE = real_timeline
     await a.close()
     # (this relay now thinks the timeline is one past the database's: put it back for what follows)
-    first.timeline = await store.db.timeline()
+    first.timeline["main"] = await store.db.timeline()
 
 
 async def newer_on_bus(one: TestClient, two: TestClient) -> None:
@@ -163,14 +163,14 @@ async def newer_on_bus(one: TestClient, two: TestClient) -> None:
     await a.join()
     await b.join()
     second = next(r for r in relays if r.number == b.id >> 32)
-    tl = second.timeline
+    tl = second.timeline["main"]
     head = {"r": 999, "p": keys.project, "t": "up", "k": "s", "q": 1, "tl": tl + 1}
     await second._deliver(keys.project, head, json.dumps({"t": "up", "q": 1, "d": "x", "s": "y"}))
     await until(lambda: len([m for m in b.heard if m["t"] in ("recheck", "up")]) >= 2, 5)
     order = [m["t"] for m in b.heard if m["t"] in ("recheck", "up")]
     check("the relay deals with the failover first: its apps are asked to recheck, and then get the change",
-          order[:2] == ["recheck", "up"] and second.timeline == tl + 1, order)
-    second.timeline = tl
+          order[:2] == ["recheck", "up"] and second.timeline["main"] == tl + 1, order)
+    second.timeline["main"] = tl
     await a.close()
     await b.close()
 

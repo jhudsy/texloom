@@ -139,7 +139,7 @@ class Endpoints:
                 refused = None
             else:
                 refused = await self.policy.may_store(project, len(data), self.policy.codes.check(request.headers.get("X-Create-Code")),
-                                                     await self.store.owner_of(project))
+                                                     await self.store.owner_of(project), upload=True)
                 if not refused:  # counted from here, through any server (put_blob ends it)
                     reservation = await self.store.reserve_upload(project, len(data))
         if had:

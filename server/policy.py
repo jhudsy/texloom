@@ -437,13 +437,16 @@ class Policy:
         return {"code": "update-needed", "min": m, "m": f"this server needs TeXLoom {m} or later"}
 
     # --- storage policy ------------------------------------------------------------
-    async def may_store(self, project: str, nbytes: int, code: str | None, registered: str | None) -> str | None:
+    async def may_store(self, project: str, nbytes: int, code: str | None, registered: str | None,
+                        upload: bool = False) -> str | None:
         """None if this write (signed: checked already) may be stored, else a reason code for the
         client. In a transaction holding the project (Store.locked), which then stores it, given its
         owner as read in it (`registered`: Store.owner_of, or before_storing): a limited owner's
         allowance is checked against what the database says it stores, holding the owner too, so
         writes to its projects through any server can't together pass it. The server's total is
-        this server's count (see store.py)."""
+        this server's count (see store.py). With several database groups, an edit is checked against what the owner
+        stores as read seconds ago; an `upload` (the one way to add a lot at once) still exactly.
+        (DESIGN.md, "Projects across several databases")."""
         owner = registered
         claim = self.private and code is not None and owner == "default"
         if claim:  # a private server: the first signed write with a code binds a project made without one
@@ -455,8 +458,7 @@ class Policy:
         allowance = self.codes.allowance(owner)
         if nbytes > 0:
             if allowance != UNLIMITED:  # (an unlimited owner's total isn't needed: none is added up)
-                async with self.store.owner_locked(owner):
-                    used, project_used = await self.store.totals(owner, project)
+                used, project_used = await self._totals(owner, project, upload)
                 if registered is not None and self.codes.lapsed(owner) and allowance <= used + nbytes:
                     return "code-expired"
                 if used + nbytes > allowance:
@@ -471,6 +473,14 @@ class Policy:
             await self.store.claim(project, owner)
         return None
 
+    async def _totals(self, owner: str, project: str, upload: bool) -> tuple[int, int]:
+        """What `owner` and `project` store (Store.totals): holding the owner, unless the database is split in groups
+        and this is an edit."""
+        if self.store.split and not upload:
+            return await self.store.totals(owner, project, exact=False)
+        async with self.store.owner_locked(owner):
+            return await self.store.totals(owner, project)
+
     async def may_store_many(self, project: str, sizes: list[int], owner: str | None) -> list[str | None] | None:
         """may_store for several writes to a registered project, stored together in a transaction holding it: each
         one's answer as if those before it that may be stored were (their bytes counted), from one read of the totals.
@@ -481,8 +491,7 @@ class Policy:
         allowance = self.codes.allowance(owner)
         used = project_used = 0
         if allowance != UNLIMITED and any(sizes):
-            async with self.store.owner_locked(owner):
-                used, project_used = await self.store.totals(owner, project)
+            used, project_used = await self._totals(owner, project, False)
         out: list[str | None] = []
         added = 0
         for n in sizes:

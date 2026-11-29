@@ -23,8 +23,8 @@ from texloom.crypto import b64e, canonical_pub, revoke_msg, signer
 
 from .bus import Bus, BusError, MemoryBus
 from .policy import KiB, MiB, Policy
-from .db import unavailable
-from .store import Store
+from .db import Moved, unavailable
+from .store import MAIN, Store, bucket
 from .metrics import METRICS, app_label, version_label
 from .wire import b64d, canonical_id, client_address, verify, version_tuple
 
@@ -310,7 +310,7 @@ class Relay:
         self._beating: asyncio.Task | None = None  # the heartbeat (_beat)
         self._trouble_at = 0.0  # when trouble with the bus was last logged (_bus_trouble)
         self.tracks: dict[str, Track] = {}  # per stored project open here: the changes passed on to its connections
-        self.timeline = 0  # the database's timeline, as this relay last saw it (0: not read yet); see _failover
+        self.timeline: dict[str, int] = {}  # each database group's timeline, as this relay last saw it (none: not read yet); see _failover
         self._db_trouble = False  # the database was unavailable lately: the head check looks every second until it's back
         self._bus_away_since: float | None = None  # when the bus was found away (health)
         self._checking: asyncio.Task | None = None  # the periodic head check (_check_heads)
@@ -425,11 +425,13 @@ class Relay:
         else:
             asyncio.create_task(ws.close(code=1008, message=b"too slow"))
 
-    async def try_again(self, ws: web.WebSocketResponse) -> None:
+    async def try_again(self, ws: web.WebSocketResponse, why: BaseException | None = None) -> None:
         """The database is unavailable just now: close the connection saying so (1013, "try again later"). Every app
         connects again after a close, with a growing wait, and sends again what wasn't acknowledged. Meanwhile the head
-        check reads the database's timeline every second, to notice a failover as soon as it answers."""
-        self._db_trouble = True
+        check reads the database's timeline every second, to notice a failover as soon as it answers. (A project whose
+        bucket has just moved group (Moved) isn't the database being unavailable: the app connects again at once.)"""
+        if not isinstance(why, Moved):
+            self._db_trouble = True
         try:
             await asyncio.wait_for(ws.close(code=1013, message=b"database unavailable: try again"), 5)
         except (asyncio.TimeoutError, ConnectionError, RuntimeError):
@@ -519,7 +521,12 @@ class Relay:
         if peers:
             await asyncio.gather(*(self.send(ws, text) for ws in peers))
         q = msg.get("q", 0) if msg.get("t") == "up" else 0
-        await self.pass_on(project, text, msg.get("t", ""), "s", q=q, tl=(tl or self.timeline) if q else 0)
+        await self.pass_on(project, text, msg.get("t", ""), "s", q=q, tl=(tl or self.timeline.get(self._group(project), 0)) if q else 0)
+
+    def _group(self, project: str) -> str:
+        """The database group a project is in, as this relay's map says (one group: MAIN)."""
+        store = self.policy.store
+        return store.group_of(project) if store is not None else MAIN
 
     # --- the bus ------------------------------------------------------------------------
     async def join_bus(self, bus: Bus) -> None:
@@ -575,9 +582,11 @@ class Relay:
     # presence, likewise with less room (see send and send_unsigned).
     async def pass_on(self, project: str, text: str, t: str, kind: str, to: int | None = None, relay: int | None = None,
                       q: int = 0, tl: int = 0) -> None:
-        """`q`, `tl`: a stored change's number, and the database's timeline that numbered it."""
+        """`q`, `tl`: a stored change's number, and the timeline of the database (group) that numbered it, which `g`
+        names when it isn't MAIN."""
+        g = self._group(project) if q else MAIN
         head = {"r": self.number, "p": project, "t": t, "k": kind, **({"to": to} if to is not None else {}),
-                **({"q": q, "tl": tl} if q else {})}
+                **({"q": q, "tl": tl} if q else {}), **({"g": g} if g != MAIN else {})}
         try:
             await self.bus.publish(f"r:{relay}" if relay is not None else f"p:{project}",
                                    json.dumps(head, separators=(",", ":")).encode() + b"\n", text.encode())
@@ -628,12 +637,13 @@ class Relay:
             return
         t, kind = h.get("t"), h.get("k")
         if t == "up" and h.get("q"):
-            tl = h.get("tl", 0)
-            if tl > self.timeline:  # numbered after a failover this relay hasn't noticed: it does first (models/relays)
-                await self._failover(tl)
-            if tl == self.timeline and not self._new(project, h["q"]):
+            tl, g = h.get("tl", 0), h.get("g", MAIN)
+            if tl > self.timeline.get(g, 0):  # numbered after a failover this relay hasn't noticed: it does first (models/relays)
+                await self._failover(tl, g)
+            if g == self._group(project) and tl == self.timeline.get(g) and not self._new(project, h["q"]):
                 return  # passed on here already (through the bus, or read from the database)
-            # (numbered by an older timeline: passed on, as any copy may be, but its number now means another change)
+            # (numbered by an older timeline, or by a group the project has moved from: passed on, as any copy may be,
+            # but its number isn't one this relay tracks)
         if t == "moved":  # what's stored and the limits changed: each connection told what it may see (see _move)
             for ws in peers:
                 if (c := self.conns.get(ws)) is not None:
@@ -832,7 +842,8 @@ class Relay:
                 return
             projects = [p for p in self.tracks if p in self.rooms]
             try:
-                await self._failover(await self.store.db.timeline())
+                for name, g in self.store.groups.items():
+                    await self._failover(await g.timeline(), name)
                 self._db_trouble = False
                 heads = await self.store.heads(projects) if projects else {}
                 for project, head in heads.items():
@@ -847,24 +858,38 @@ class Relay:
             if once:
                 return
 
-    async def _failover(self, tl: int) -> None:
-        """The database's timeline is `tl`: if it went up, the database failed over, and may have lost changes it had
-        acknowledged, and numbers changes again from where its new primary's log ends. So this relay's connections are
-        asked to recheck (their hello's "last" finds what's lost, and they send it again), and what it tracks of each
-        project starts afresh from the new heads. Changes it stored before and hasn't acknowledged are stored again
-        (_up). Decided before any wait, so that it happens once."""
-        if tl <= self.timeline:
+    async def _failover(self, tl: int, group: str = MAIN) -> None:
+        """A database group's timeline is `tl`: if it went up, it failed over, and may have lost changes it had
+        acknowledged, and numbers changes again from where its new primary's log ends. So this relay's connections (to
+        that group's projects) are asked to recheck (their hello's "last" finds what's lost, and they send it again),
+        and what it tracks of each project starts afresh from the new heads. Changes it stored before and hasn't
+        acknowledged are stored again (_up). Decided before any wait, so that it happens once."""
+        before = self.timeline.get(group, 0)
+        if tl <= before:
             return
-        before, self.timeline = self.timeline, tl
+        self.timeline[group] = tl
         if not before:
             return  # (the first reading)
-        log.warning("the database failed over (timeline %d -> %d): asking every connection here to recheck", before, tl)
+        split = self.policy.store is not None and self.policy.store.split
+        log.warning("the database%s failed over (timeline %d -> %d): asking every connection here to recheck",
+                    f" group {group}" if split else "", before, tl)
         METRICS.inc("texloom_database_failovers_total")
         # recheck first, at once, before this relay passes anything else on (models/relays: no-timeline-on-bus)
-        await self.ask("recheck", spread=0)
-        heads = await self.store.heads(list(self.tracks))
-        for project, t in self.tracks.items():
-            t.upto, t.above = heads.get(project, 0), set()
+        await self.ask("recheck", None if not split else
+                       [ws for p, room in self.rooms.items() if self._group(p) == group for ws in room], spread=0)
+        tracked = [p for p in self.tracks if self._group(p) == group]
+        heads = await self.store.heads(tracked)
+        for project in tracked:
+            if (t := self.tracks.get(project)) is not None:
+                t.upto, t.above = heads.get(project, 0), set()
+
+    def buckets_moved(self, moved: set[int]) -> None:
+        """Buckets of projects moved to another database group (Store.on_moved): their connections here are closed,
+        and their apps connect again and catch up from where the projects are now (DESIGN.md, "Moving a bucket")."""
+        for project in [p for p in self.rooms if bucket(p) in moved]:
+            self.tracks.pop(project, None)
+            for ws in list(self.rooms.get(project, ())):
+                asyncio.create_task(ws.close(code=WSCloseCode.GOING_AWAY, message=b"project moved: connect again"))
 
     def db_back(self) -> None:
         """The database is back after a connection to it was lost (the store's listener says so): it may have failed
@@ -1005,7 +1030,7 @@ class Relay:
                 if not unavailable(e):
                     raise
                 log.warning("couldn't answer a hello, the database being unavailable (%s): asking the app to try again", e)
-                await self.try_again(ws)
+                await self.try_again(ws, e)
                 return
             async for raw in ws:
                 self.settle(conn)
@@ -1045,7 +1070,7 @@ class Relay:
                 except Exception as e:
                     if unavailable(e):
                         log.warning("the database is unavailable (%s): asking the app to try again", e)
-                        await self.try_again(ws)
+                        await self.try_again(ws, e)
                         break
                     log.exception("error handling message")
                 finally:
@@ -1230,7 +1255,8 @@ class Relay:
                 if changed == "revoked":
                     return await self._up(project, ws, conn, msg, relay_only, again=True)  # (checked against it read again)
                 return await self._deleted_meanwhile(project, ws)
-            await self._failover(tl)  # (a later timeline than this relay knew: it failed over before this was stored)
+            group = self._group(project)  # (the group it was stored in: a move meanwhile is refused, Moved)
+            await self._failover(tl, group)  # (a later timeline than this relay knew: it failed over before this was stored)
             if refused:
                 METRICS.inc("texloom_stores_refused_total")
                 # Collaborators online still get it; the sender keeps it (no ack) and retries later.
@@ -1245,7 +1271,7 @@ class Relay:
                 peers = len(self.rooms.get(project, ())) - 1
                 conn.pause = max(conn.pause, conn.pace.take(len(d) * max(peers, 0)))
                 await self.broadcast(project, {"t": "up", "q": dup, "d": d, "s": s}, ws, tl=tl)
-            if tl == self.timeline:
+            if tl == self.timeline.get(group):
                 break
         await ws.send_json({"t": "ack", "q": q, "id": msg.get("id")})
 

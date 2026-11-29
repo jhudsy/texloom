@@ -12,7 +12,9 @@ check-then-write steps (is it a replay? may it be stored? store it) run in one t
 holds the project (`locked`: a PostgreSQL advisory lock, so servers sharing the database take
 turns; SQLite has one writer anyway). An owner's allowance is checked in that transaction too,
 against what the database says the owner stores, holding the owner, so writes through several
-servers can't together pass it (DESIGN.md, "Where each piece of state goes").
+servers can't together pass it (DESIGN.md, "Where each piece of state goes"). With projects across
+several database groups (`at`, BUCKETS), an edit is checked against a total a few seconds old instead
+(OWNER_TOTAL_AGE), and an upload still exactly (DESIGN.md, "Projects across several databases").
 
 Some things are also kept in memory, because they're consulted often: how much each project and
 owner stores, owners, deletions, last-seen times, storage modes and revocations. They follow the
@@ -39,7 +41,7 @@ from pathlib import Path
 
 from texloom.crypto import b64e, canonical_pub
 
-from .db import LONG, Database, DatabaseError, connect, copy_tables
+from .db import LONG, Database, DatabaseError, Moved, connect, copy_tables
 from .files import Files, FilesError, FolderFiles
 
 log = logging.getLogger("texloom.relay")
@@ -69,6 +71,17 @@ REVOKED_KEPT = 10_000  # projects whose revocations are kept in memory
 # nothing counted for good.
 RESERVE_TIME = 900
 TOTALS_EVERY = 60  # seconds between readings of the server's total from the database (see the module docstring)
+# Projects across several databases (DESIGN.md, "Projects across several databases"): a project's bucket is a hash of
+# its id, and the shared database's `buckets` table says which group holds each (none listed: MAIN, the shared
+# database itself). Relays read the map again when told (MAP_CHANNEL) and every MAP_EVERY seconds.
+BUCKETS = 4096
+MAIN = "main"
+MAP_CHANNEL = "texloom_map"
+MAP_EVERY = 30
+# With several groups, an owner's total across them (what its projects store) is read at most this often by a relay
+# and kept in step with what it stores meanwhile: an edit is checked against it, so an owner can pass its allowance
+# by what it writes through the other relays in that time. Uploads are checked exactly (Policy.may_store).
+OWNER_TOTAL_AGE = 5.0
 ENTRY_BYTES = "octet_length(data) + octet_length(sig)"  # what a log entry stores
 # What projects' data counts for, as (project, bytes) rows to add up: the log, stored files, and
 # remembered edits (GONE_COST each). `where` narrows it, to one project say.
@@ -139,6 +152,12 @@ CREATE TABLE IF NOT EXISTS codes (
 -- When the last backup was begun (one row; texloom-server --backup): of several servers sharing the database, each
 -- trying every hour, the first makes it
 CREATE TABLE IF NOT EXISTS backups (id integer PRIMARY KEY, at double precision NOT NULL);
+-- Which database group holds each bucket of projects (BUCKETS), in the shared database; a bucket not listed is in the
+-- shared database itself (MAIN)
+CREATE TABLE IF NOT EXISTS buckets (bucket integer PRIMARY KEY, grp text NOT NULL);
+-- Buckets moved away from this group, which it refuses (Store.locked): a relay that hasn't heard of the move can't
+-- store there
+CREATE TABLE IF NOT EXISTS fenced (bucket integer PRIMARY KEY, at double precision NOT NULL);
 """
 SCHEMA_POSTGRESQL = """
 -- ciphertext doesn't compress: store it as it is, out of line, without trying. Only if it isn't so already: ALTER TABLE
@@ -154,7 +173,8 @@ END $$;
 TABLES = {"log": ("project", "seq"), "head": ("project",), "mode": ("project",), "stored": ("project", "id"),
           "trash": ("project", "id"), "revoked": ("project", "pub"), "projects": ("project",), "gone": ("project", "h"),
           "kept": ("project", "h"), "floor": ("project",), "deleted": ("project",), "clients": ("app", "version"), "lists": ("id",),
-          "usage": ("project",), "reserved": ("id",), "codes": ("code",), "backups": ("id",)}
+          "usage": ("project",), "reserved": ("id",), "codes": ("code",), "backups": ("id",), "buckets": ("bucket",),
+          "fenced": ("bucket",)}
 BOOLEANS = frozenset({"snap", "relay"})
 
 
@@ -190,11 +210,22 @@ OWNER_TOTAL = ("(COALESCE((SELECT SUM(u.bytes) FROM usage u JOIN projects p ON p
                " + COALESCE((SELECT SUM(bytes) FROM reserved WHERE owner=$1 AND until>$2), 0))")
 PROJECT_TOTAL = ("(COALESCE((SELECT bytes FROM usage WHERE project=$3), 0)"
                  " + COALESCE((SELECT SUM(bytes) FROM reserved WHERE project=$3 AND until>$2), 0))")
+# The same with several groups: what an owner's projects store, in one group ($1: the owner); its project lists and
+# uploads under way, in the shared database ($1: the owner, $2: now); a project's uploads under way ($3: the project)
+OWNER_PROJECTS = "SELECT COALESCE(SUM(u.bytes), 0) FROM usage u JOIN projects p ON p.project=u.project WHERE p.owner=$1"
+OWNER_SHARED = ("(COALESCE((SELECT SUM(octet_length(data)) FROM lists WHERE owner=$1), 0)"
+                " + COALESCE((SELECT SUM(bytes) FROM reserved WHERE owner=$1 AND until>$2), 0))")
+PROJECT_SHARED = "COALESCE((SELECT SUM(bytes) FROM reserved WHERE project=$3 AND until>$2), 0)"
 # whether a project ($1) was deleted, and how many revocations it has (Store.changed)
 CURRENT = ("EXISTS (SELECT 1 FROM deleted WHERE project=$1) AS deleted, "
            "(SELECT COUNT(*) FROM revoked WHERE project=$1) AS revocations")
 DUPLICATE = ("COALESCE((SELECT seq FROM log WHERE project=$1 AND h=$2 LIMIT 1),"
              " (SELECT 0 FROM gone WHERE project=$1 AND h=$2), (SELECT 0 FROM kept WHERE project=$1 AND h=$2))")
+
+
+def bucket(project: str) -> int:
+    """A project's bucket (BUCKETS): which database group holds it is the map's say, the bucket never changes."""
+    return int.from_bytes(hashlib.sha256(project.encode()).digest()[:4], "big") % BUCKETS
 
 
 def key(kind: str, name: str) -> int:
@@ -255,8 +286,14 @@ class CodeTable:
 class Store:
     """Open with `await Store.open(url, ...)`; close with `await store.close()`."""
 
-    def __init__(self, db: Database, files: Files, data: Path):
-        self.db = db
+    def __init__(self, db: Database, files: Files, data: Path, groups: dict[str, Database] | None = None):
+        self.db = db  # the shared database (codes, project lists, the bucket map, uploads under way), and group MAIN
+        self.groups: dict[str, Database] = {MAIN: db, **(groups or {})}  # where projects are, by name
+        self.split = len(self.groups) > 1  # (one group: everything as it always was, owners' totals exact)
+        self.map: list[str] = [MAIN] * BUCKETS  # bucket -> group
+        self.on_moved: Callable[[set[int]], None] = lambda buckets: None  # told when buckets have moved group
+        self._owner_totals: dict[str, list] = {}  # with several groups: owner -> [what its projects store, read when]
+        self._map_task: asyncio.Task | None = None
         self.files = files
         self.dir = data  # this server's own disk: uploads are spooled here, and it must keep room
         self._revoked = Recent(REVOKED_KEPT)  # project -> {canonical pub: owner's signature}
@@ -283,37 +320,97 @@ class Store:
         self._totals: asyncio.Task | None = None  # reading the server's total again (TOTALS_EVERY)
 
     @classmethod
-    async def open(cls, url: str, files: Files | None = None, data: Path = Path("data"), serving: bool = False) -> Store:
-        """`serving`: for a server (an SQLite database allows only one), not a one-off command.
-        Exits, saying why, if the database can't be used."""
+    async def open(cls, url: str, files: Files | None = None, data: Path = Path("data"), serving: bool = False,
+                   groups: dict[str, str] | None = None) -> Store:
+        """`serving`: for a server (an SQLite database allows only one), not a one-off command. `groups`: the other
+        database groups projects are in, by name (PostgreSQL; the shared database `url` is MAIN).
+        Exits, saying why, if a database can't be used."""
         data.mkdir(parents=True, exist_ok=True)
+        opened: dict[str, Database] = {}
         try:
             db = await connect(url, SCHEMA, SCHEMA_POSTGRESQL, serving)
+            opened[MAIN] = db
+            for name, gurl in (groups or {}).items():
+                if name == MAIN or not name.isidentifier():
+                    raise DatabaseError(f"database group {name!r}: a name of letters, digits and _, other than {MAIN!r}")
+                if db.kind != "postgresql" or not gurl.startswith(("postgres://", "postgresql://")):
+                    raise DatabaseError("database groups are PostgreSQL databases, with a PostgreSQL shared database")
+                opened[name] = await connect(gurl, SCHEMA, SCHEMA_POSTGRESQL, serving)
+            s = cls(db, files or FolderFiles(data / "files"), data, {n: d for n, d in opened.items() if n != MAIN})
+            await s.read_map()
+            await s._load()
         except DatabaseError as e:
+            for d in opened.values():
+                await d.close()
             raise SystemExit(str(e)) from None
-        s = cls(db, files or FolderFiles(data / "files"), data)
-        await s._load()
+        except BaseException:
+            for d in opened.values():
+                await d.close()
+            raise
         return s
 
+    def at(self, project: str) -> Database:
+        """The database a project is in (its bucket's group)."""
+        return self.groups[self.map[bucket(project)]]
+
+    def group_of(self, project: str) -> str:
+        return self.map[bucket(project)]
+
+    async def read_map(self) -> set[int]:
+        """Read which group holds each bucket from the shared database; returns the buckets that moved since last read
+        (the relay closes their projects' connections: Store.on_moved). A bucket in a group this server doesn't know
+        is an error: its settings lack that group."""
+        rows = await self.db.fetch("SELECT bucket, grp FROM buckets")
+        new = [MAIN] * BUCKETS
+        for r in rows:
+            if r["grp"] not in self.groups:
+                raise DatabaseError(f"bucket {r['bucket']} is in database group {r['grp']!r}, which isn't in this "
+                                    "server's settings (database_group)")
+            new[int(r["bucket"])] = r["grp"]
+        moved = {b for b in range(BUCKETS) if new[b] != self.map[b]}
+        self.map = new
+        return moved
+
+    async def _keep_map(self) -> None:
+        """Read the map again when told it changed, and every MAP_EVERY seconds (a notice that didn't arrive)."""
+        told = asyncio.Event()
+        await self.db.listen(MAP_CHANNEL, lambda _payload: told.set())
+        while True:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(told.wait(), MAP_EVERY)
+            told.clear()
+            try:
+                moved = await self.read_map()
+            except Exception:  # (the shared database away for a while: the map is kept, and the groups fence moves)
+                log.warning("couldn't read the bucket map again", exc_info=True)
+                continue
+            if moved:
+                log.info("%d bucket(s) moved to another database group", len(moved))
+                for project in [p for p in self.owners if bucket(p) in moved]:
+                    self._facts.drop(project)
+                    self._revoked.drop(project)
+                self.on_moved(moved)
+
     async def _load(self) -> None:
-        c = self.db
-        ledger = await c.fetch("SELECT project, bytes FROM usage")
-        if ledger:
-            for project, n in ledger:
-                self.usage[project] += int(n)
-        else:  # first start with a ledger (or nothing stored): add it up once, and keep it from now on
-            for project, n in await c.fetch(USAGE.format(where=""), timeout=LONG):
-                self.usage[project] += int(n or 0)
-            async with c.tx() as t:
-                await t.executemany("INSERT INTO usage(project, bytes) VALUES ($1,$2) ON CONFLICT (project) DO NOTHING",
-                                    [(p, n) for p, n in self.usage.items() if n])
-        self.list_bytes = defaultdict(int, {r["owner"]: int(r["n"]) for r in await c.fetch(
+        for c in self.groups.values():
+            ledger = await c.fetch("SELECT project, bytes FROM usage")
+            if ledger:
+                for project, n in ledger:
+                    self.usage[project] += int(n)
+            else:  # first start with a ledger (or nothing stored): add it up once, and keep it from now on
+                found = {p: int(n or 0) for p, n in await c.fetch(USAGE.format(where=""), timeout=LONG)}
+                for project, n in found.items():
+                    self.usage[project] += n
+                async with c.tx() as t:
+                    await t.executemany("INSERT INTO usage(project, bytes) VALUES ($1,$2) ON CONFLICT (project) DO NOTHING",
+                                        [(p, n) for p, n in found.items() if n])
+            projects = await c.fetch("SELECT project, owner, seen, created, evicted FROM projects")
+            self.owners.update({r["project"]: r["owner"] for r in projects})
+            self.evicted.update(r["project"] for r in projects if r["evicted"])
+            self.seen.update({r["project"]: max(r["seen"], r["created"]) for r in projects})
+        self.list_bytes = defaultdict(int, {r["owner"]: int(r["n"]) for r in await self.db.fetch(
             "SELECT owner, SUM(octet_length(data)) AS n FROM lists GROUP BY owner")})
         self.total = sum(self.usage.values()) + sum(self.list_bytes.values())
-        projects = await c.fetch("SELECT project, owner, seen, created, evicted FROM projects")
-        self.owners = {r["project"]: r["owner"] for r in projects}
-        self.evicted = {r["project"] for r in projects if r["evicted"]}
-        self.seen = {r["project"]: max(r["seen"], r["created"]) for r in projects}
         for project, n in self.usage.items():
             if project in self.owners:
                 self.owner_bytes[self.owners[project]] += n
@@ -324,20 +421,26 @@ class Store:
         leftovers stay: its writers may have uploaded again since, and what's there is valid.)"""
         await self.files.check()
         log.info("stored files: %s", self.files.name)
-        await self.db.listen(CHANNEL, self._heard)
+        for g in self.groups.values():
+            await g.listen(CHANNEL, self._heard)
         self._totals = asyncio.get_running_loop().create_task(self._keep_totals())
-        left = await self.db.fetch("SELECT DISTINCT project FROM stored WHERE project IN "
-                                     "(SELECT project FROM deleted UNION SELECT project FROM mode WHERE relay)")
-        for (project,) in left:
-            await self._trash_files(project)
+        if self.split:
+            self._map_task = asyncio.get_running_loop().create_task(self._keep_map())
+        for g in self.groups.values():
+            left = await g.fetch("SELECT DISTINCT project FROM stored WHERE project IN "
+                                 "(SELECT project FROM deleted UNION SELECT project FROM mode WHERE relay)")
+            for (project,) in left:
+                if self.at(project) is g:
+                    await self._trash_files(project)
         self._kick_reaper()
 
     async def close(self) -> None:
-        for task in (self._reaper, self._totals):
+        for task in (self._reaper, self._totals, self._map_task):
             if task and not task.done():
                 task.cancel()
         await self.files.close()
-        await self.db.close()
+        for g in self.groups.values():
+            await g.close()
 
     def tx(self):
         """A transaction: `async with store.tx() as c:`, and then only `c`'s calls until it ends."""
@@ -364,14 +467,31 @@ class Store:
         a transaction holding the project already, it is that one. This server's tasks queue here rather
         than in the database, each holding a connection. Memory follows once it commits (Tx.later)."""
         k = key("project", project)
-        if (c := self.db.current()) is not None:
+        db = self.at(project)
+        if (c := db.current()) is not None:
             if k not in c.held:  # (another project's: two tasks could each hold one and wait for the other)
                 raise RuntimeError("a project is locked in a transaction of its own")
             yield c
             return
-        async with self._holding(f"project:{project}"), self.tx() as c:
+        async with self._holding(f"project:{project}"), db.tx() as c:
             await c.xlock(k)
+            if self.split:
+                await self._unfenced(c, project)
             yield c
+
+    async def _unfenced(self, c, project: str) -> None:
+        """With several groups, in a transaction holding a project: hold its bucket too (shared: a move holds it alone
+        while it fences the bucket), and refuse (Moved) if the bucket was moved away from this group."""
+        b = bucket(project)
+        if await c.fetchval("SELECT EXISTS (SELECT 1 FROM fenced WHERE bucket=$2) FROM pg_advisory_xact_lock_shared($1)",
+                            key("bucket", str(b)), b):
+            asyncio.get_running_loop().create_task(self._map_again())
+            raise Moved(f"project {project[:8]}…'s bucket moved to another database group")
+
+    async def _map_again(self) -> None:
+        with contextlib.suppress(Exception):
+            if moved := await self.read_map():
+                self.on_moved(moved)
 
     @contextlib.asynccontextmanager
     async def owner_locked(self, owner: str):
@@ -384,17 +504,39 @@ class Store:
 
     async def owner_of(self, project: str) -> str | None:
         """Who owns a project, as the database says now (memory: `owner`)."""
-        return await self.db.calls().fetchval("SELECT owner FROM projects WHERE project=$1", project)
+        return await self.at(project).calls().fetchval("SELECT owner FROM projects WHERE project=$1", project)
 
     async def owner_total(self, owner: str) -> int:
         """What an owner stores, as the database says now: its projects, its project lists, and uploads
-        to its projects under way. Exact in a transaction holding the owner (Policy.may_store)."""
-        return int(await self.db.calls().fetchval(f"SELECT {OWNER_TOTAL}", owner, time.time()))
+        to its projects under way. Exact in a transaction holding the owner (Policy.may_store); with several groups,
+        what its projects store may be seconds old (OWNER_TOTAL_AGE)."""
+        if not self.split:
+            return int(await self.db.calls().fetchval(f"SELECT {OWNER_TOTAL}", owner, time.time()))
+        return await self._owner_projects(owner) + int(await self.db.calls().fetchval(
+            f"SELECT {OWNER_SHARED}", owner, time.time()))
 
-    async def totals(self, owner: str, project: str) -> tuple[int, int]:
-        """What an owner stores (owner_total) and what one project stores, uploads under way included, at once."""
-        r = await self.db.calls().fetchrow(f"SELECT {OWNER_TOTAL} AS o, {PROJECT_TOTAL} AS p", owner, time.time(), project)
-        return int(r["o"]), int(r["p"])
+    async def totals(self, owner: str, project: str, exact: bool = True) -> tuple[int, int]:
+        """What an owner stores (owner_total) and what one project stores, uploads under way included, at once. With
+        several groups, and not `exact` (an edit): from what this server knows, read again every few seconds."""
+        if not self.split:
+            r = await self.db.calls().fetchrow(f"SELECT {OWNER_TOTAL} AS o, {PROJECT_TOTAL} AS p", owner, time.time(), project)
+            return int(r["o"]), int(r["p"])
+        stored = int(await self.at(project).calls().fetchval("SELECT bytes FROM usage WHERE project=$1", project) or 0)
+        if not exact:
+            return await self._owner_projects(owner) + self.list_bytes.get(owner, 0), stored + self.pending.get(project, 0)
+        r = await self.db.calls().fetchrow(f"SELECT {OWNER_SHARED} AS o, {PROJECT_SHARED} AS p", owner, time.time(), project)
+        return await self._owner_projects(owner) + int(r["o"]), stored + int(r["p"])
+
+    async def _owner_projects(self, owner: str) -> int:
+        """With several groups: what an owner's projects store, across them, as read at most OWNER_TOTAL_AGE ago
+        (and what this server stored since)."""
+        known = self._owner_totals.get(owner)
+        if known is None or time.monotonic() - known[1] > OWNER_TOTAL_AGE:
+            sums = await asyncio.gather(*(g.fetchval(OWNER_PROJECTS, owner) for g in self.groups.values()))
+            known = self._owner_totals[owner] = [sum(int(n or 0) for n in sums), time.monotonic()]
+            if len(self._owner_totals) > FACTS_KEPT:
+                self._owner_totals.pop(next(iter(self._owner_totals)))
+        return known[0]
 
     # --- registration & accounting -------------------------------------------
     def owner(self, project: str) -> str | None:
@@ -435,7 +577,7 @@ class Store:
         Best effort: the project's own server is the one that changes it, and a server that missed this
         looks again when it next hears, or at its next reconcile."""
         try:
-            await self.db.notify(CHANNEL, json.dumps({"p": project, "n": self.node}, separators=(",", ":")))
+            await self.at(project).notify(CHANNEL, json.dumps({"p": project, "n": self.node}, separators=(",", ":")))
         except (DatabaseError, OSError) as e:
             log.warning("couldn't tell the other servers about project %s…: %s", project[:8], e)
         except Exception:  # (a failing database call: the change itself is made, and is what matters)
@@ -466,8 +608,8 @@ class Store:
         this server remembers: it was changed by another server. What's kept only for speed (its storage
         mode, the revocations) is dropped, to be read again when asked for."""
         try:
-            row = await self.db.fetchrow("SELECT owner, seen, created, evicted FROM projects WHERE project=$1", project)
-            n = int(await self.db.fetchval("SELECT bytes FROM usage WHERE project=$1", project) or 0)
+            row = await self.at(project).fetchrow("SELECT owner, seen, created, evicted FROM projects WHERE project=$1", project)
+            n = int(await self.at(project).fetchval("SELECT bytes FROM usage WHERE project=$1", project) or 0)
         except DatabaseError:
             log.warning("couldn't look again at project %s…", project[:8], exc_info=True)
             return
@@ -508,6 +650,8 @@ class Store:
         self.total += n
         if project in self.owners:
             self.owner_bytes[self.owners[project]] += n
+            if (known := self._owner_totals.get(self.owners[project])) is not None:
+                known[0] += n
 
     def meta_budget(self) -> bool:
         """Take one unit from the server-wide budget for rows that store nothing (see META_RATE)."""
@@ -528,7 +672,7 @@ class Store:
             return
         self.seen[project] = now
         self.evicted.discard(project)
-        await self.db.execute("UPDATE projects SET seen=$1, evicted=0 WHERE project=$2", now, project)
+        await self.at(project).execute("UPDATE projects SET seen=$1, evicted=0 WHERE project=$2", now, project)
 
     def idle(self, days: float) -> list[str]:
         """Stored projects nobody has opened for `days` (not those evicted already, which keep only
@@ -597,9 +741,11 @@ class Store:
         of the ledger). Returns how many were wrong. Each one found is checked again, and recounted, under
         the project's lock, so a write meanwhile is neither undone nor reported."""
         truth: dict[str, int] = defaultdict(int)
-        for project, n in await self.db.fetch(USAGE.format(where=""), timeout=LONG):
-            truth[project] += int(n or 0)
-        ledger = {r["project"]: int(r["bytes"]) for r in await self.db.fetch("SELECT project, bytes FROM usage")}
+        ledger: dict[str, int] = {}
+        for g in self.groups.values():
+            for project, n in await g.fetch(USAGE.format(where=""), timeout=LONG):
+                truth[project] += int(n or 0)
+            ledger.update({r["project"]: int(r["bytes"]) for r in await g.fetch("SELECT project, bytes FROM usage")})
         wrong = 0
         for project in sorted(set(truth) | set(ledger)):
             if truth.get(project, 0) == ledger.get(project, 0) and truth.get(project, 0) == self.usage.get(project, 0) - self.pending.get(project, 0):
@@ -631,13 +777,17 @@ class Store:
         reservations that have run out."""
         now = time.time()
         await self.db.execute("DELETE FROM reserved WHERE until<=$1", now)
-        self.total = int(await self.db.fetchval(
+        total = int(await self.db.fetchval(
             "SELECT COALESCE((SELECT SUM(bytes) FROM usage), 0) + COALESCE((SELECT SUM(octet_length(data)) FROM lists), 0)"
             " + COALESCE((SELECT SUM(bytes) FROM reserved WHERE until>$1), 0)", now))
+        for name, g in self.groups.items():
+            if name != MAIN:
+                total += int(await g.fetchval("SELECT COALESCE(SUM(bytes), 0) FROM usage"))
+        self.total = total
 
     # --- log ---------------------------------------------------------------------
     async def head(self, project: str) -> int:
-        return await self.db.calls().fetchval("SELECT seq FROM head WHERE project=$1", project) or 0
+        return await self.at(project).calls().fetchval("SELECT seq FROM head WHERE project=$1", project) or 0
 
     # --- creation codes (CodeBook) -----------------------------------------------------
     async def all_codes(self) -> list[tuple[str, str, str, str]]:
@@ -647,21 +797,25 @@ class Store:
     async def heads(self, projects: list[str]) -> dict[str, int]:
         """The heads of many projects at once (a relay's periodic check of the projects it has open)."""
         out: dict[str, int] = {}
-        for i in range(0, len(projects), 500):
-            chunk = projects[i:i + 500]
-            marks = ",".join(f"${n + 1}" for n in range(len(chunk)))
-            for r in await self.db.fetch(f"SELECT project, seq FROM head WHERE project IN ({marks})", *chunk):
-                out[r["project"]] = int(r["seq"])
+        by_group: dict[str, list[str]] = defaultdict(list)
+        for p in projects:
+            by_group[self.group_of(p)].append(p)
+        for name, ps in by_group.items():
+            for i in range(0, len(ps), 500):
+                chunk = ps[i:i + 500]
+                marks = ",".join(f"${n + 1}" for n in range(len(chunk)))
+                for r in await self.groups[name].fetch(f"SELECT project, seq FROM head WHERE project IN ({marks})", *chunk):
+                    out[r["project"]] = int(r["seq"])
         return out
 
     async def floor(self, project: str) -> int:
         """Entries up to this sequence number were dropped by eviction."""
-        return await self.db.calls().fetchval("SELECT seq FROM floor WHERE project=$1", project) or 0
+        return await self.at(project).calls().fetchval("SELECT seq FROM floor WHERE project=$1", project) or 0
 
     async def duplicate(self, project: str, data: bytes) -> int | None:
         """A replay of an update already stored (its seq), or already compacted away (0). Exact in a
         transaction holding the project (`locked`), which then stores it or not."""
-        seq = await self.db.calls().fetchval(f"SELECT {DUPLICATE}", project, hashlib.sha256(data).digest())
+        seq = await self.at(project).calls().fetchval(f"SELECT {DUPLICATE}", project, hashlib.sha256(data).digest())
         return None if seq is None else int(seq)
 
     async def before_storing(self, project: str, data: bytes, revoked: dict[str, bytes]
@@ -670,7 +824,7 @@ class Store:
         once (each is a round trip to the database, while the project waits): whether it is a replay
         (`duplicate`), the project's owner (None: not registered), its head, the database's timeline, and what
         changed since its signature was checked against `revoked` (`changed`)."""
-        c = self.db.calls()
+        c = self.at(project).calls()
         r = await c.fetchrow(f"SELECT {DUPLICATE} AS dup, (SELECT owner FROM projects WHERE project=$1) AS owner, "
                              f"(SELECT seq FROM head WHERE project=$1) AS head, {c.TIMELINE} AS tl, {CURRENT}",
                              project, hashlib.sha256(data).digest())
@@ -681,7 +835,7 @@ class Store:
         """before_storing for several changes at once (in one round trip where the database can: db.py, MANY): each one's `duplicate` as the
         database has it now (not counting each other), the owner, head and timeline, and the row Store.checked reads
         what changed from."""
-        c = self.db.calls()
+        c = self.at(project).calls()
         if not c.MANY:
             rows = [await c.fetchrow(f"SELECT {DUPLICATE} AS dup, (SELECT owner FROM projects WHERE project=$1) AS owner, "
                                      f"(SELECT seq FROM head WHERE project=$1) AS head, {c.TIMELINE} AS tl, {CURRENT}",
@@ -708,7 +862,7 @@ class Store:
         (that it wasn't deleted, the revocations `revoked`): None if that still holds; else "deleted" or "revoked",
         another server having deleted it or revoked a key and the word (best effort) not having reached here yet. What
         this server knew is then dropped, to be read again (Store.deleted, Store.revoked)."""
-        return self._changed(project, await self.db.calls().fetchrow(f"SELECT {CURRENT}", project), revoked)
+        return self._changed(project, await self.at(project).calls().fetchrow(f"SELECT {CURRENT}", project), revoked)
 
     def _changed(self, project: str, r, revoked: dict[str, bytes]) -> str | None:
         found = "deleted" if r["deleted"] else "revoked" if int(r["revocations"]) != len(revoked) else None
@@ -733,7 +887,7 @@ class Store:
         """Several changes appended at once (with one statement for all of them where the database can: db.py, MANY):
         the head moved on by as many, each logged, the usage added up. Their numbers, in order."""
         n, size = len(changes), sum(len(d) + len(s) for d, s in changes)
-        if not self.db.calls().MANY:
+        if not self.at(project).calls().MANY:
             return [await self.append(project, d, s) for d, s in changes]
         async with self.locked(project) as c:
             last = await c.fetchval("INSERT INTO head(project, seq) VALUES ($1, $2) "
@@ -751,18 +905,18 @@ class Store:
         """Is the change numbered `seq` here the one with content hash `h` (a client's record of the
         last change it has)? None when it can't be told: no change of that number is known any
         more (compacted long ago, evicted), or it is a snapshot's number."""
-        rows = await self.db.fetch("SELECT h FROM log WHERE project=$1 AND seq=$2 AND NOT snap"
+        rows = await self.at(project).fetch("SELECT h FROM log WHERE project=$1 AND seq=$2 AND NOT snap"
                                    " UNION ALL SELECT h FROM gone WHERE project=$1 AND seq=$2", project, seq)
         if not rows:
             return None
         return any(bytes(r["h"]) == h for r in rows)
 
     async def last_snapshot(self, project: str) -> int:
-        return await self.db.calls().fetchval("SELECT MAX(seq) FROM log WHERE project=$1 AND snap", project) or 0
+        return await self.at(project).calls().fetchval("SELECT MAX(seq) FROM log WHERE project=$1 AND snap", project) or 0
 
     async def snapshot_delta(self, project: str, upto: int, size: int) -> int:
         """Bytes a snapshot would add (negative when it frees space)."""
-        r = await self.db.calls().fetchrow(
+        r = await self.at(project).calls().fetchrow(
             f"SELECT COALESCE(SUM({ENTRY_BYTES}), 0) AS freed, COUNT(*) FILTER (WHERE NOT snap) AS remembered, "
             "COUNT(*) FILTER (WHERE NOT snap AND octet_length(data)>=$4) AS kept, "
             "(SELECT COUNT(*) FROM gone WHERE project=$1 AND seq<=$3) AS forgotten FROM log WHERE project=$1 AND seq<=$2",
@@ -790,7 +944,7 @@ class Store:
 
     async def since_size(self, project: str, start: int) -> int:
         """Bytes that since() would return."""
-        return int(await self.db.fetchval(
+        return int(await self.at(project).fetchval(
             f"SELECT COALESCE(SUM({ENTRY_BYTES}), 0) FROM log WHERE project=$1 AND seq>$2",
             project, start))
 
@@ -800,7 +954,7 @@ class Store:
         first, then only that page's rows, so a long log goes out without ever being in memory whole."""
         upto, done = None, True
         if limit:
-            sizes = await self.db.fetch(f"SELECT seq, {ENTRY_BYTES} AS n FROM log"
+            sizes = await self.at(project).fetch(f"SELECT seq, {ENTRY_BYTES} AS n FROM log"
                                         " WHERE project=$1 AND seq>$2 ORDER BY seq LIMIT 4096", project, start)
             size, done = 0, len(sizes) < 4096
             for r in sizes:
@@ -810,17 +964,28 @@ class Store:
                 size, upto = size + r["n"], r["seq"]
             if upto is None:
                 return [], start, True
-        rows = await self.db.fetch("SELECT seq, snap, data, sig FROM log WHERE project=$1 AND seq>$2 AND seq<=$3 ORDER BY seq",
+        rows = await self.at(project).fetch("SELECT seq, snap, data, sig FROM log WHERE project=$1 AND seq>$2 AND seq<=$3 ORDER BY seq",
                                      project, start, upto if upto is not None else 2**62)
         out = [{"q": r["seq"], "snap": bool(r["snap"]), "d": b64e(r["data"]), "s": b64e(r["sig"])} for r in rows]
         return out, (rows[-1]["seq"] if rows else start), done
 
     async def log_state(self, project: str) -> tuple[int, int, int]:
-        """The log's head, floor and number of entries, in one query."""
-        r = await self.db.fetchrow(
+        """The log's head, floor and number of entries, in one query (a catch-up's start: with several groups, Moved
+        if the project's bucket has moved away from the group this relay's map says)."""
+        if not self.split:
+            r = await self.at(project).fetchrow(
+                "SELECT COALESCE((SELECT seq FROM head WHERE project=$1), 0) AS head,"
+                " COALESCE((SELECT seq FROM floor WHERE project=$1), 0) AS floor,"
+                " (SELECT COUNT(*) FROM log WHERE project=$1) AS count", project)
+            return r["head"], r["floor"], r["count"]
+        r = await self.at(project).fetchrow(
             "SELECT COALESCE((SELECT seq FROM head WHERE project=$1), 0) AS head,"
             " COALESCE((SELECT seq FROM floor WHERE project=$1), 0) AS floor,"
-            " (SELECT COUNT(*) FROM log WHERE project=$1) AS count", project)
+            " (SELECT COUNT(*) FROM log WHERE project=$1) AS count,"
+            " EXISTS (SELECT 1 FROM fenced WHERE bucket=$2) AS fenced", project, bucket(project))
+        if r["fenced"]:
+            asyncio.get_running_loop().create_task(self._map_again())
+            raise Moved(f"project {project[:8]}…'s bucket moved to another database group")
         return r["head"], r["floor"], r["count"]
 
     # --- storage mode & revocations ---------------------------------------------------
@@ -828,7 +993,7 @@ class Store:
         """Personal keys the owner revoked: canonical pub -> owner's signature."""
         known = self._revoked.get(project)
         if known is None:
-            rows = await self.db.calls().fetch("SELECT pub, sig FROM revoked WHERE project=$1", project)
+            rows = await self.at(project).calls().fetch("SELECT pub, sig FROM revoked WHERE project=$1", project)
             known = {c: r["sig"] for r in rows if (c := canonical_pub(r["pub"]))}
             self._revoked.put(project, known)
         return known
@@ -840,7 +1005,7 @@ class Store:
             return True
         if len(known) >= MAX_REVOKED:
             return False
-        await self.db.execute("INSERT INTO revoked(project, pub, sig, at) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING",
+        await self.at(project).execute("INSERT INTO revoked(project, pub, sig, at) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING",
                                 project, pub, sig, time.time())
         self._revoked.drop(project)
         await self._told(project)  # (the other servers drop what they knew of its revocations)
@@ -851,7 +1016,7 @@ class Store:
         fact = self._facts.get(project)
         if fact is not None:
             return fact
-        r = await self.db.calls().fetchrow(
+        r = await self.at(project).calls().fetchrow(
             "SELECT d.at, d.ts, d.sig, (SELECT relay FROM mode WHERE project=$1) AS relay "
             "FROM (SELECT 1) one LEFT JOIN deleted d ON d.project=$1", project)
         fact = (self._deleted_msg(r["at"], r["ts"], r["sig"]) if r["sig"] is not None else None,
@@ -870,7 +1035,7 @@ class Store:
         return (await self._fact(project))[1] is not None
 
     async def deleted_count(self) -> int:
-        return await self.db.fetchval("SELECT COUNT(*) FROM deleted")
+        return sum([int(await g.fetchval("SELECT COUNT(*) FROM deleted")) for g in self.groups.values()])
 
     async def set_mode(self, project: str, relay_only: bool) -> None:
         async with self.locked(project) as c:
@@ -897,8 +1062,9 @@ class Store:
             await c.execute("INSERT INTO deleted(project, at, sig, ts) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING",
                             project, time.time(), sig, ts)
             # the tombstone above is all that's kept: its registration (owner, dates) goes too
-            for table in ("log", "gone", "kept", "head", "floor", "mode", "projects", "usage", "reserved"):
+            for table in ("log", "gone", "kept", "head", "floor", "mode", "projects", "usage"):
                 await c.execute(f"DELETE FROM {table} WHERE project=$1", project)
+            await self.db.calls().execute("DELETE FROM reserved WHERE project=$1", project)
             await self._trash_files(project)
             r = await c.fetchrow("SELECT at, ts, sig FROM deleted WHERE project=$1", project)  # the first deletion's, if there were two
 
@@ -927,21 +1093,30 @@ class Store:
             self._reaper = asyncio.get_running_loop().create_task(self._reap())
 
     async def _reap(self) -> None:
-        while True:
-            rows = await self.db.fetch("SELECT project, id FROM trash LIMIT 100")
-            if not rows:
+        for g in list(self.groups.values()):
+            if not await self._reap_in(g):
                 return
+
+    async def _reap_in(self, g: Database) -> bool:
+        """Erase what's in one group's trash; False if the file store failed (tried again later)."""
+        while True:
+            rows = await g.fetch("SELECT project, id FROM trash LIMIT 100")
+            if not rows:
+                return True
             for project, bid in rows:
                 key = f"{project}/{bid}"
                 async with self._holding(key):
-                    if not await self.db.fetchval("SELECT 1 FROM trash WHERE project=$1 AND id=$2", project, bid):
+                    if not await g.fetchval("SELECT 1 FROM trash WHERE project=$1 AND id=$2", project, bid):
                         continue  # uploaded again meanwhile: it's a stored file once more
+                    if self.at(project) is not g and await self.at(project).fetchval(
+                            "SELECT 1 FROM stored WHERE project=$1 AND id=$2", project, bid):
+                        continue  # (left behind by a move, and stored where the project is now)
                     try:
                         await self.files.delete(key)
                     except (FilesError, OSError):
                         log.exception("erasing a stored file (tried again later)")
-                        return
-                    await self.db.execute("DELETE FROM trash WHERE project=$1 AND id=$2", project, bid)
+                        return False
+                    await g.execute("DELETE FROM trash WHERE project=$1 AND id=$2", project, bid)
 
     async def empty_trash(self) -> None:
         """Erase everything in the trash now (the command line's --purge-code)."""
@@ -952,7 +1127,7 @@ class Store:
 
     async def blob_size(self, project: str, bid: str) -> int | None:
         """A stored file's size; None if it isn't stored (or is in the trash)."""
-        n = await self.db.calls().fetchval("SELECT size FROM stored WHERE project=$1 AND id=$2", project, bid)
+        n = await self.at(project).calls().fetchval("SELECT size FROM stored WHERE project=$1 AND id=$2", project, bid)
         return None if n is None else int(n)
 
     async def has_blob(self, project: str, bid: str) -> bool:
@@ -970,8 +1145,9 @@ class Store:
         rid = secrets.token_hex(8)
         async with self.locked(project) as c:
             owner = await self.owner_of(project) or "default"
-            await c.execute("INSERT INTO reserved(id, project, owner, bytes, until) VALUES ($1,$2,$3,$4,$5)",
-                            rid, project, owner, n, time.time() + RESERVE_TIME)
+            # in the shared database (with one group, the project's transaction; with several, a write of its own)
+            await self.db.calls().execute("INSERT INTO reserved(id, project, owner, bytes, until) VALUES ($1,$2,$3,$4,$5)",
+                                          rid, project, owner, n, time.time() + RESERVE_TIME)
             c.later.append(lambda: self.reserve(project, n))
         return rid
 
@@ -1005,14 +1181,14 @@ class Store:
             if not self.pending[project]:
                 del self.pending[project]
             # the stored size instead of the reservation (or nothing), both at once
-            async with self.locked(project) as c:
+            async with self.locked(project):
                 if reservation is not None:
-                    await c.execute("DELETE FROM reserved WHERE id=$1", reservation)
+                    await self.db.calls().execute("DELETE FROM reserved WHERE id=$1", reservation)
                 await self._recount(project)
 
     async def mark_file(self, project: str, bid: str) -> None:
         """Content uploaded as a project file is a file, even if it was first stored as output."""
-        await self.db.calls().execute("UPDATE stored SET kind='file' WHERE project=$1 AND id=$2 AND kind<>'file'", project, bid)
+        await self.at(project).calls().execute("UPDATE stored SET kind='file' WHERE project=$1 AND id=$2 AND kind<>'file'", project, bid)
 
     async def delete_blob(self, project: str, bid: str, any_kind: bool) -> bool:
         async with self.locked(project) as c:
@@ -1032,7 +1208,8 @@ class Store:
     async def files_to_folder(self, dest: Path) -> tuple[int, int]:
         """Make `dest` hold exactly the stored files (<project>/<id>), copying only those it lacks
         (a file never changes, so one already there is the same). Returns (copied, removed)."""
-        want = {(r["project"], r["id"]): r["size"] for r in await self.db.fetch("SELECT project, id, size FROM stored")}
+        want = {(r["project"], r["id"]): r["size"] for g in self.groups.values()
+                for r in await g.fetch("SELECT project, id, size FROM stored")}
         copied = removed = 0
         for (project, bid), size in want.items():
             path = dest / project / bid
@@ -1062,7 +1239,7 @@ class Store:
     async def files_from_folder(self, src: Path) -> tuple[int, int]:
         """Put back into the file store every stored file it lacks, from `src` (<project>/<id>, as
         files_to_folder or a folder store leaves them). Returns (copied, still missing)."""
-        rows = await self.db.fetch("SELECT project, id FROM stored")
+        rows = [tuple(r) for g in self.groups.values() for r in await g.fetch("SELECT project, id FROM stored")]
         copied = missing = 0
         for project, bid in rows:
             key = f"{project}/{bid}"
@@ -1086,13 +1263,16 @@ class Store:
         """Storage modes, project registrations, the apps that connect, and each project's latest
         snapshot's size (its log entry: a snapshot too big for a message is an upload, and its
         entry a short reference to it)."""
-        c = self.db
-        modes = {r["project"]: bool(r["relay"]) for r in await c.fetch("SELECT project, relay FROM mode")}
-        projects = [tuple(r) for r in await c.fetch("SELECT project, created, owner, seen, evicted FROM projects")]
-        apps = [tuple(r) for r in await c.fetch("SELECT app, version, n, seen FROM clients ORDER BY seen DESC LIMIT 200")]
-        snaps = {r["project"]: r["n"] for r in await c.fetch(
-            "SELECT l.project, octet_length(l.data) AS n FROM log l JOIN (SELECT project, MAX(seq) AS seq FROM log"
-            " WHERE snap GROUP BY project) newest ON l.project = newest.project AND l.seq = newest.seq")}
+        modes: dict[str, bool] = {}
+        projects: list = []
+        snaps: dict[str, int] = {}
+        for c in self.groups.values():
+            modes.update({r["project"]: bool(r["relay"]) for r in await c.fetch("SELECT project, relay FROM mode")})
+            projects += [tuple(r) for r in await c.fetch("SELECT project, created, owner, seen, evicted FROM projects")]
+            snaps.update({r["project"]: r["n"] for r in await c.fetch(
+                "SELECT l.project, octet_length(l.data) AS n FROM log l JOIN (SELECT project, MAX(seq) AS seq FROM log"
+                " WHERE snap GROUP BY project) newest ON l.project = newest.project AND l.seq = newest.seq")})
+        apps = [tuple(r) for r in await self.db.fetch("SELECT app, version, n, seen FROM clients ORDER BY seen DESC LIMIT 200")]
         return modes, projects, apps, snaps
 
 

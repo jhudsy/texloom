@@ -16,6 +16,11 @@
 # "postgresql://texloom:PASSWORD@db.example.org:5432/texloom?sslmode=require". To move from one to
 # the other: texloom-server --copy-database-from (INSTALL.md, "The database").
 database = "sqlite:///var/lib/texloom/texloom.db"
+# Past what one PostgreSQL primary can write: other PostgreSQL databases that projects are kept in, each
+# named (DESIGN.md, "Projects across several databases"). `database` is then the shared one, holding codes,
+# project lists and which group holds which projects, and a group of its own, named main. Every relay
+# lists the same groups.
+# database_group = ["g1=postgresql://texloom:PASSWORD@db1.example.org/texloom"]
 # The bus, for several servers (relays) sharing the database: how they pass messages to each other.
 # Leave it unset for one server. Several need a Redis-compatible server (Valkey, Redis, or a managed one):
 # "redis://texloom:PASSWORD@bus.example.org:6379", "rediss://…" over TLS, or

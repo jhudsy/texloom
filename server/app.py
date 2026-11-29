@@ -32,6 +32,7 @@ class Settings:
     """What the server is run with (the command line's options: see cli.py)."""
 
     database: str
+    groups: dict[str, str] = field(default_factory=dict)  # other database groups projects are in (issue 58), by name
     static: Path | None = None  # the web app
     data: Path = Path("data")  # the server's own folder (--data)
     files: Files | None = None  # where stored files' content goes (default: a folder in `data`)
@@ -104,7 +105,7 @@ def make_app(s: Settings) -> web.Application:
     held = contextlib.AsyncExitStack()  # the database's ALONE_LOCK, while it's held
 
     async def open_store() -> None:
-        store = await Store.open(s.database, s.files, s.data, serving=True)
+        store = await Store.open(s.database, s.files, s.data, serving=True, groups=s.groups)
         log.info("database: %s", redact(s.database))
         if alone and store.db.kind == "postgresql":
             # With no bus, a second server on this database would split each project's people into rooms that
@@ -116,6 +117,7 @@ def make_app(s: Settings) -> web.Application:
                                  "database must both have the same `bus` (a Redis-compatible server)")
         policy.attach(store)
         store.on_back = relay.db_back
+        store.on_moved = relay.buckets_moved
         await store.start()
         await policy.load_codes()  # (before serving)
         relay.database_open()
