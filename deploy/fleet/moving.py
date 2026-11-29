@@ -32,7 +32,12 @@ files = env.get("TEXLOOM_FILES") or s.get("files") or ""
 codes = [*s.get("codes_file", []), *[x for x in env.get("TEXLOOM_CODES_FILES", "").split(":") if x]]
 codes = [str(c if Path(c).is_absolute() else app / c) for c in codes]
 print(json.dumps({"database": database, "data": str(data), "files": files, "folder": str(data / "files"), "codes": codes,
-                  "settings": {k: v for k, v in s.items() if not isinstance(v, dict)},
+                  # (a drop-in's TEXLOOM_PURGE_EXPIRED_AFTER, say: settings as much as the file's; not the bucket's, as
+                  # the file's [s3], nor anything secret, which `plan` would print)
+                  "settings": {**{k: v for k, v in s.items() if not isinstance(v, dict)},
+                               **{k[8:].lower(): v for k, v in env.items() if k != "TEXLOOM_CODES_FILES"
+                                  and not k.startswith("TEXLOOM_S3_")
+                                  and not any(w in k for w in ("SECRET", "TOKEN", "PASSWORD", "KEY"))}},
                   "moved": os.path.exists("/etc/texloom/moved-in")}))
 PY
 """
@@ -58,7 +63,9 @@ def moving(c: Cluster, remotes: dict[str, Remote]) -> tuple[Remote, dict] | None
 def carried(c: Cluster, m: Machine, old: dict) -> list[str]:
     """The moving-in server's settings that the cluster's relay settings don't give the same."""
     new = {**example_settings(), **c.relay_settings, **m.relay}
-    return [f"{k} = {json.dumps(v)}" for k, v in old["settings"].items() if k not in CLUSTER_OWN and new.get(k) != v]
+    # (one from the environment is text: 30 and "30" are the same)
+    return [f"{k} = {json.dumps(v)}" for k, v in old["settings"].items()
+            if k not in CLUSTER_OWN and new.get(k) != v and str(new.get(k)) != str(v)]
 
 SNAPSHOT = "/var/tmp/texloom-move-in"  # the moving server's database (SQLite) and codes files, on their way in
 
