@@ -21,6 +21,7 @@ projects and a project list there, as a person would. Use a server meant for tes
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import sys
@@ -46,6 +47,7 @@ class Session:
         self.extra = extra or {}
         self.urls: dict[str, str] = {}
         self.failed = False
+        self._list_keys: set[str] = set()
         self.loop = asyncio.new_event_loop()
 
     # --- the server, on its own thread ---
@@ -89,6 +91,7 @@ class Session:
 
     def __exit__(self, *exc) -> None:
         try:
+            self._retire_lists()
             self.browser.close()
             self._pw.stop()
         finally:
@@ -101,12 +104,29 @@ class Session:
                 self._pg.__exit__(None, None, None)
             self._tmp.cleanup()
 
+    def _retire_lists(self) -> None:
+        """The project lists the pages used, retired: given a creation code the web app makes one, a code holds at most
+        32 (server/lists.py, MAX_PER_OWNER), and the checks run against staging under one again and again."""
+        from texloom.crypto import b64d
+        from texloom.listsync import ListError, ListKey, _retire_list
+        server = self.urls["texloom"]
+        for key in self._list_keys:
+            with contextlib.suppress(ListError, ValueError):
+                _retire_list(ListKey(b64d(key)), server, [server])  # (with its tags, settings and ways in)
+
     # --- pages ---
     def page(self, storage: dict[str, str] | None = None, **kw):
         """A page in a new browser profile, with the test hooks and these localStorage entries set."""
         p = self.browser.new_page(viewport={"width": 1400, "height": 950}, **kw)
         p.on("pageerror", lambda e: print("  page error:", e))
         items = {"texloom.testHooks": "1", **({"texloom.code": self.code} if self.code else {}), **(storage or {})}
+        # every project list key the page keeps is noted, to retire at the end (_retire_lists)
+        p.expose_function("__texloomListKey", lambda key: self._list_keys.add(key))
+        p.add_init_script("""{ const set = Storage.prototype.setItem
+            Storage.prototype.setItem = function (k, v) {
+                if (k === 'texloom.listKey' && v) window.__texloomListKey?.(String(v))?.catch?.(() => {})
+                return set.call(this, k, v)
+            } }""")
         p.add_init_script(f"try {{ for (const [k, v] of Object.entries({json.dumps(items)})) localStorage.setItem(k, v) }} catch {{}}")  # (none on about:blank)
         return p
 
