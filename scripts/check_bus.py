@@ -246,21 +246,24 @@ async def valkey_breaks(url: str) -> None:
     sub = a._sub
     assert sub is not None
     sub.w.transport.pause_reading()  # (as if the relay were too busy to read)
-    for _ in range(12):
+    # (32 MB: the sockets' buffers on each side take some before Valkey's own fills, several MB on Linux)
+    breaks = ea.breaks
+    for _ in range(128):
         await b.publish("p:1", b"y" * 256 * 1024)
     await asyncio.sleep(0.5)
     sub.w.transport.resume_reading()
     check("a subscriber too slow to keep up is dropped by Valkey, and that is a break, not a silent loss",
-          await until(lambda: ea.breaks == 2, 15), ea.breaks)
+          await until(lambda: ea.breaks > breaks, 15), (breaks, ea.breaks))
     await b.publish("p:1", b"after slow")
     check("... after which messages flow again", await until(lambda: ea.on("p:1")[-1:] == [b"after slow"], 5))
     cli(NAME, "config", "set", "client-output-buffer-limit", "pubsub 32mb 8mb 60")
 
+    breaks = ea.breaks
     docker("restart", "-t", "0", NAME)
     await asyncio.sleep(0.3)
     away = await raises(b.get("x"))
     check("a request while the server restarts raises BusError (or it was already back)", away or await b.get("x") is None)
-    check("once it is back the relay is told", await until(lambda: ea.breaks == 3, 30), ea.breaks)
+    check("once it is back the relay is told", await until(lambda: ea.breaks > breaks, 30), ea.breaks)
     ok = False
     for _ in range(50):  # (the requests' connection is made again by the next request)
         with contextlib.suppress(BusError):
@@ -270,6 +273,7 @@ async def valkey_breaks(url: str) -> None:
         await asyncio.sleep(0.2)
     check("and requests work again, the subscriptions in effect", ok and await until(lambda: ea.on("p:2")[-1:] == [b"back"], 5))
 
+    breaks = ea.breaks
     docker("pause", NAME)
     t0 = time.monotonic()
     check("a server that answers nothing (paused): requests raise BusError in time",
@@ -277,7 +281,7 @@ async def valkey_breaks(url: str) -> None:
     await asyncio.sleep(12)  # (more than a ping's interval and its wait)
     docker("unpause", NAME)
     check("and the silence is noticed as a break (a ping unanswered); once it answers, the relay is told",
-          await until(lambda: ea.breaks == 4, 30), ea.breaks)
+          await until(lambda: ea.breaks > breaks, 30), ea.breaks)
     await b.publish("p:1", b"unpaused")
     check("... and messages flow again", await until(lambda: ea.on("p:1")[-1:] == [b"unpaused"], 10))
     await a.close()
