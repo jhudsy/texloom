@@ -20,19 +20,17 @@ running it on several machines, in [CLUSTER.md](CLUSTER.md). A standby switched 
    compiled PDFs fetched only while someone is looking, is done (`scripts/check_web_pdf.py`).
 2. **[A model of the client-side GitHub lease](https://github.com/jhudsy/texloom/issues/8)** (TLA+). The model of
    how several relays order each project's changes is done (`models/relays`).
-3. **[Several relays at once](https://github.com/jhudsy/texloom/issues/12)**: any relay serves any connection; live
-   messages (cursors, presence, sync-only projects) pass between relays through a bus (Valkey, with Sentinels); the
-   database is kept available by Patroni. Built on the branch `stateless-relays`, merged once it is proven: the bus,
-   quotas read from the database, creation codes kept in it, gaps and failovers handled, a TLA+ model
-   (`models/relays`), a Docker rehearsal (`scripts/rehearse_relays.py`), a load test across relays
-   (`scripts/loadtest.py --relays 3`), the deploy tool (`deploy/cluster.py`, CLUSTER.md, rehearsed by
-   `scripts/rehearse_deploy.py`) with a certificate on every door and a server moved in by copying it from a machine
-   that stays outside, optional monitoring (the relay's `/metrics`, Prometheus and Grafana), and hourly backups that
-   work the same on one server and on several (`texloom-server --backup`, `deploy/texloom-backup`), and `rotate`,
-   changing every secret (so that a lost machine's passwords stop working). Left: a refactor and simplification of
-   the code (one way where one server and several differ needlessly: install.sh's certificate, the codes files), a
-   security audit, and a rehearsal on real machines (a few hourly-billed servers in two datacentres, for what Docker
-   can't show: real networks and clocks, TLS, systemd, a provider's own failures); then the merge.
+3. **[Several relays at once](https://github.com/jhudsy/texloom/issues/12)**: done in 0.5.0. Any relay serves any
+   connection; live messages pass between relays through a bus (Valkey, with Sentinels); the database is kept
+   available by Patroni; the deploy tool (`deploy/cluster.py`, CLUSTER.md) sets it up, rehearsed in Docker
+   (`scripts/rehearse_deploy.py`) and on real machines (`scripts/rehearse_hosts.py`: a machine lost and rebooted,
+   an update and every secret changed while apps edit, a server moved in, a backup restored, load tests). One server
+   runs as a cluster of one. On machines of one size the cluster carried what one server did (CLUSTER.md, "Load"): it
+   buys staying up, not capacity, so one server stays the default. Left, for when it's needed:
+   - large downloads and uploads pass through a relay ([#57](https://github.com/jhudsy/texloom/issues/57));
+   - past what one database primary can write (thousands of edits a second): read copies for catch-ups, then
+     projects split across databases by project id (DESIGN.md, "The database, kept available"); or several single
+     servers, each with its own projects, behind a front door routing by project id.
 
 ## Later
 
