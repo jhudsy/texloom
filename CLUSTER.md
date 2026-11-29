@@ -297,11 +297,13 @@ etcd only which PostgreSQL is the primary, each relay's own folder only uploads 
 (fetched again), WireGuard's keys are made again by a new machine, and the dashboards come from this repository
 (Prometheus's history would be lost).
 
-**Restoring**: `restic restore latest --target /root/restore` on a relay; stop the relays (`systemctl stop texloom`
-on each); empty the database (on the primary: `DROP DATABASE texloom`, `CREATE DATABASE texloom OWNER texloom`) and put
-the copy into it (`texloom-server --config /etc/texloom/texloom.toml --copy-database-from
-sqlite:/root/restore/var/lib/texloom-backup/texloom.db`; the standbys follow by themselves); put back into the bucket
-what it lacks, if it lost files (`--files-restore` the restored folder, or copy them back from the second bucket); and
+**Restoring**: `restic restore latest --target /root/restore` on a relay, as root; stop the relays (`systemctl stop
+texloom` on each); empty the database (on the primary: `DROP DATABASE texloom`, `CREATE DATABASE texloom OWNER
+texloom`) and put the copy into it as the relay's user, from a copy of its own (`install -o texloom -g texloom -m 600
+/root/restore/var/lib/texloom-backup/texloom.db /var/tmp/texloom-restored.db`, then `sudo -u texloom
+/var/www/texloom/.venv/bin/texloom-server --config /etc/texloom/texloom.toml --copy-database-from
+sqlite:/var/tmp/texloom-restored.db`; the standbys follow by themselves); put back into the bucket what it lacks, if
+it lost files (from the second bucket's `current/`, or `--files-restore` a restored folder: INSTALL.md, "Backups"); and
 start the relays. Or build a new cluster and move in a server restored from the backup (a
 [cold standby](INSTALL.md#a-cold-standby) is one). Either way people lose nothing made since the backup: each app finds
 that the server's log isn't the one it saw, and sends its changes again.

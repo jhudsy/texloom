@@ -56,7 +56,7 @@ from rehearse_deploy import apps_agree, get_file, machine_status, put_file, say,
 from texloom import tls  # noqa: E402
 from texloom.crypto import Keys  # noqa: E402
 
-STEPS = ("apply", "apps", "backup", "lose", "reboot", "rotate")
+STEPS = ("apply", "apps", "backup", "lose", "reboot", "reboot-primaries", "update", "rotate")
 TUNNEL_PORT = 18400  # + the door's place in the settings: this computer's end of the tunnel to its nginx
 CUT = """nft -f - <<'EOF'
 table inet texloom_lab {
@@ -208,6 +208,39 @@ async def edit_until(writer: App, reader: App, t0: float, seconds: float = 180) 
     return live, stored
 
 
+async def edit_through(writer: App, reader: App, seconds: float, done=None) -> tuple[float, float]:
+    """A change a second through `writer` for `seconds`: the longest any took to reach `reader` live, and the longest
+    stretch with changes waiting to be stored (a machine restarting cleanly hands over at a moment of its own, so the
+    whole time is watched rather than the first change through)."""
+    sent: dict[str, float] = {}
+    seen: set[str] = set()
+    live = unstored = 0.0
+    waiting_since = None
+    t0, n = time.monotonic(), 0
+    while time.monotonic() - t0 < seconds and not (done and done()):
+        line = f"probe {n}"
+        add_line(writer.r, line)
+        sent[line] = time.monotonic()
+        n += 1
+        await asyncio.sleep(1)
+        now = time.monotonic()
+        for got in set(text(reader.r).splitlines()) & sent.keys() - seen:
+            seen.add(got)
+            live = max(live, now - sent[got])
+        if writer.r.outbox:
+            waiting_since = waiting_since or now
+            unstored = max(unstored, now - waiting_since)
+        else:
+            waiting_since = None
+    await asyncio.sleep(5)  # (the last ones' time to arrive)
+    now = time.monotonic()
+    for got in set(text(reader.r).splitlines()) & sent.keys() - seen:
+        seen.add(got)
+        live = max(live, now - sent[got])
+    late = [now - t for line, t in sent.items() if line not in seen]  # (never arrived)
+    return max([live, *late]), unstored
+
+
 async def step_lose(h: Hosts, keys: Keys) -> None:
     print("a machine lost (cut off: its packets going nowhere):")
     target = next((m for m in h.c.machines if m.has("postgresql") and m.has("valkey") and m.has("door")), h.c.machines[0])
@@ -245,12 +278,8 @@ async def step_lose(h: Hosts, keys: Keys) -> None:
     check("and apps through every door agree", await apps_agree(h, keys, h.doors, "mended"))
 
 
-async def step_reboot(h: Hosts, keys: Keys) -> None:
-    print("a machine rebooted:")
-    m = h.c.machines[-1].name
-    h.close(m)
-    h.on(m, "systemd-run --on-active=2 systemctl reboot >/dev/null")
-    t0 = time.monotonic()
+def booted(h: Hosts, m: str, t0: float) -> float | None:
+    """Seconds from t0 until m's boot finished (checked: no ordering cycle, no unit failed); None if not in 10 min."""
     time.sleep(15)
     back, state = None, ""
     while back is None and time.monotonic() - t0 < 600:
@@ -264,15 +293,88 @@ async def step_reboot(h: Hosts, keys: Keys) -> None:
         why = h.on(m, "systemctl list-jobs --no-pager; journalctl -b --no-pager -t systemd | grep -A12 'ordering cycle'").stdout
         check(f"{m} rebooted: its boot finished within 10 min", False,
               (f"state {state!r}\n{why}" if state else "not back (a Docker container doesn't come back by itself)")[-2500:])
-        return
+        return None
     cycles = h.on(m, "journalctl -b --no-pager -t systemd | grep -A12 'ordering cycle'; "
                      "systemctl --failed --no-legend --no-pager").stdout.strip()
     check(f"{m}'s boot: no ordering cycle, no unit failed", state == "running" and not cycles, cycles[-2500:])
+    return back
+
+
+async def step_reboot(h: Hosts, keys: Keys) -> None:
+    print("a machine rebooted:")
+    m = h.c.machines[-1].name
+    h.close(m)
+    h.on(m, "systemd-run --on-active=2 systemctl reboot >/dev/null")
+    t0 = time.monotonic()
+    back = booted(h, m, t0)
+    if back is None:
+        return
     ok, out = h.well(300)
     check(f"{m} rebooted: back after {back:.0f} s, every part well after {time.monotonic() - t0:.0f} s", ok, out[-1500:])
     for d in h.doors:  # (its own again, and the others' if no earlier step opened them: --only reboot)
         h.open(d)
     check("and apps through every door agree", await apps_agree(h, keys, h.doors, "rebooted"))
+
+
+async def step_reboot_primaries(h: Hosts, keys: Keys) -> None:
+    """The machine holding both primaries rebooted, as a night's update would: shut down cleanly (Patroni and the
+    Sentinels can hand over at once), while apps edit through the other doors."""
+    print("the machine holding both primaries rebooted:")
+    target = next((m for m in h.c.machines if m.has("postgresql") and m.has("valkey") and m.has("door")), h.c.machines[0])
+    held = move_primaries(h, target)
+    survivors = [d for d in h.doors if d != target.name]
+    for d in survivors:
+        h.open(d)
+    writer, reader = (App(h.tmp / f"reboot-{d}", keys, h.url(d)) for d in survivors[:2])
+    await writer.start()
+    await reader.start()
+    h.close(target.name)
+    h.on(target.name, "systemd-run --on-active=1 systemctl reboot >/dev/null")
+    t0 = time.monotonic()
+    try:
+        live, unstored = await edit_through(writer, reader, 90)
+    finally:
+        await writer.stop()
+        await reader.stop()
+    say(f"{target.name} held {' and '.join(held) or 'neither primary'}; editing through its reboot (90 s): the slowest change "
+        f"reached another app after {live:.0f} s, and changes waited to be stored for {unstored:.0f} s at most")
+    check(f"apps through the other doors carry on: slowest live {live:.0f} s, stores waited {unstored:.0f} s at most",
+          live < 60 and unstored < 60)
+    back = booted(h, target.name, t0)
+    if back is None:
+        return
+    ok, out = h.well(300)
+    check(f"{target.name} back after {back:.0f} s, every part well after {time.monotonic() - t0:.0f} s", ok, out[-1500:])
+    for d in h.doors:
+        h.open(d)
+    check("and apps through every door agree", await apps_agree(h, keys, h.doors, "rebooted-primaries"))
+
+
+async def step_update(h: Hosts, keys: Keys) -> None:
+    """An update as it is done (`apply` from this checkout: each relay reinstalled, the first, then the rest at once),
+    while apps edit through two doors: the longest any change waited."""
+    print("an update (apply) while apps edit:")
+    two = h.doors[:2]
+    for d in two:
+        h.open(d)
+    writer, reader = (App(h.tmp / f"update-{d}", keys, h.url(d)) for d in two)
+    await writer.start()
+    await reader.start()
+    applied = asyncio.create_task(asyncio.to_thread(h.tool, "apply"))
+    try:
+        live, unstored = await edit_through(writer, reader, 3600, done=applied.done)
+    finally:
+        await writer.stop()
+        await reader.stop()
+    code, out, secs = await applied
+    check(f"`apply` updates every relay ({secs / 60:.1f} min)", code == 0, out[-2500:])
+    say(f"editing through it: the slowest change reached the other app after {live:.0f} s; changes waited to be stored "
+        f"for {unstored:.0f} s at most")
+    check(f"apps carry on through an update: slowest live {live:.0f} s, stores waited {unstored:.0f} s at most",
+          live < 30 and unstored < 30)
+    for d in h.doors:  # (the others' too, if no earlier step opened them: --only update)
+        h.open(d)
+    check("and apps through every door agree", await apps_agree(h, keys, h.doors, "updated"))
 
 
 async def step_rotate(h: Hosts, keys: Keys) -> None:
@@ -322,6 +424,10 @@ async def run(h: Hosts, steps: list[str]) -> None:
             await step_lose(h, keys)
         elif s == "reboot":
             await step_reboot(h, keys)
+        elif s == "reboot-primaries":
+            await step_reboot_primaries(h, keys)
+        elif s == "update":
+            await step_update(h, keys)
         elif s == "rotate":
             await step_rotate(h, keys)
 

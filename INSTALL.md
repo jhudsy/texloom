@@ -414,13 +414,20 @@ that the backups work. `ALSO_BACK_UP` names more of the machine to keep (another
 `APPEND_ONLY=yes`, with keys that may only add to the backups, has the server forget and delete nothing, so that
 whoever takes it can't destroy them (old ones are then forgotten from elsewhere: CLUSTER.md, "Backups").
 
-To restore: `restic restore latest --target /root/restore`, then install the server and stop it, and put back
+To restore: `restic restore latest --target /root/restore` (as root), then install the server and stop it, and put
+back what follows. `/root` is root's alone, and restored files keep the old machine's user numbers, which needn't be
+this one's: give the server's user its own copy of what it reads (`install -o texloom -g texloom`), and run
+`texloom-server` as that user (`sudo -u texloom /var/www/texloom/.venv/bin/texloom-server`).
 
-- the database: with SQLite, copy `/root/restore/var/lib/texloom-backup/texloom.db` over `texloom.db` (owned by
-  `texloom`; delete any `texloom.db-wal` and `texloom.db-shm` beside it); with PostgreSQL, into an empty database:
-  `texloom-server --config /etc/texloom/texloom.toml --copy-database-from sqlite:/root/restore/var/lib/texloom-backup/texloom.db`;
-- the stored files: into the files folder; with a bucket, `texloom-server --config /etc/texloom/texloom.toml
-  --files-restore /root/restore/var/lib/texloom-backup/files` puts back whatever the bucket lacks;
+- the database: with SQLite, `install -o texloom -g texloom -m 600 /root/restore/var/lib/texloom-backup/texloom.db
+  /var/lib/texloom/texloom.db` (delete any `texloom.db-wal` and `texloom.db-shm` beside it); with PostgreSQL, into an
+  empty database: `install -o texloom -g texloom -m 600 /root/restore/var/lib/texloom-backup/texloom.db
+  /var/tmp/texloom-restored.db`, then `sudo -u texloom /var/www/texloom/.venv/bin/texloom-server --config
+  /etc/texloom/texloom.toml --copy-database-from sqlite:/var/tmp/texloom-restored.db` (and delete that copy);
+- the stored files: into the files folder (`cp -r /root/restore/var/lib/texloom-backup/files/. /var/lib/texloom/files/`,
+  then `chown -R texloom:texloom /var/lib/texloom/files`); with a bucket, copy them to `/var/tmp` for `texloom` the
+  same way and `texloom-server --files-restore` that folder, which puts back whatever the bucket lacks; with a second
+  bucket keeping them (CLUSTER.md, `bucket_copy`), from its `current/` (`rclone copy`);
 - the settings, from `/root/restore/etc/texloom`,
 
 and start it. Everyone's devices hold full copies of their projects, so edits made since the backup come back as
