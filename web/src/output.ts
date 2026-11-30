@@ -7,7 +7,9 @@ import { icon } from './icons'
 import { quiet } from './quiet'
 import { PdfView, type CommentTarget, type PdfSelection } from './pdfview'
 import { anchorInSource, findAnywhere } from './pdfanchor'
-import { addItem } from './review'
+import { addItem, allItems, rangeOf, reply, setResolved } from './review'
+import type { PdfNote } from './pdfnotes'
+import { openContextMenu } from './contextmenu'
 import * as Y from 'yjs'
 import { pdfWindowLink } from './pdfwindow'
 import { compileInBrowser, defaultEngine, browserCompileAvailable, type Progress, CompileStopped, stopBrowserCompile } from './compile'
@@ -44,7 +46,7 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
   ask?: (p: Problem) => void): Output {
   const pdfView = new PdfView()
   const pdfWindow = pdfWindowLink(r.keys.project, () => String(r.meta.get('name') ?? ''), (at) => pdfView.onPick?.(at.page, at.x, at.y),
-    writable ? (sel) => commentTarget(sel) : null, () => renderLatest().catch(console.error))
+    writable ? (sel) => commentTarget(sel) : null, () => renderLatest().catch(console.error), (id, act, text) => noteAct(id, act, text))
   const info = h('div', { class: 'pdfinfo muted' }, t('No PDF yet.'))
   // While this browser shows another document's PDF (main_short.tex, say), a collaborator's new PDF of
   // the main document doesn't replace it: this offers it instead.
@@ -79,7 +81,22 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
     setString(LOG_KEY, open ? '1' : '')
   }
   const logBtn = h('button', { title: t('Show/hide the compile log'), onclick: () => setLogOpen(!!logBox.hidden) }, t('Log'))
-  const dlBtn = h('button', { class: 'iconbtn', title: t('Download the PDF'), 'aria-label': t('Download the PDF'), disabled: true, onclick: () => lastPdf && saveFile(`${pdfName ?? fileBase(r)}.pdf`, lastPdf, 'application/pdf') }, icon('download'))
+  const download = () => lastPdf && saveFile(`${pdfName ?? fileBase(r)}.pdf`, lastPdf, 'application/pdf')
+  // with comments in the PDF, a choice: the PDF as compiled, or with them in it as the PDF's own comments
+  const dlBtn: HTMLButtonElement = h('button', { class: 'iconbtn', title: t('Download the PDF'), 'aria-label': t('Download the PDF'), 'aria-haspopup': 'menu', disabled: true, onclick: async () => {
+    const pdf = lastPdf
+    if (!pdf) return
+    const placed = await pdfView.notes.placements()
+    if (!placed.length) { download(); return }
+    const box = dlBtn.getBoundingClientRect()
+    openContextMenu(box.left, box.bottom + 2, [
+      [t('Download the PDF'), download],
+      [tn(placed.length, 'With its comment, for any PDF reader', 'With its {{n}} comments, for any PDF reader'), () => {
+        import('./pdfexport').then(({ pdfWithComments }) => pdfWithComments(pdf, placed))
+          .then((out) => saveFile(`${pdfName ?? fileBase(r)} ${t('(comments)')}.pdf`, out, 'application/pdf'))
+          .catch((e) => alert(t('Couldn’t add the comments to the PDF: {{error}}', { error: e })))
+      }]])
+  } }, icon('download'))
   const compileBtn = h('button', { class: 'primary', title: t('Compile (⌘S / Ctrl+S)'), onclick: (e: Event) => {
     if (stopRunning) { e.stopImmediatePropagation(); again = null; stopRunning() } else compile() // stopping shouldn't change what's on show
   } }, t('Compile')) as HTMLButtonElement
@@ -122,6 +139,39 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
     else info.textContent = st ? t('No source line for that spot.') : t('Compile first: the PDF has no SyncTeX data yet.')
   }
   if (writable) pdfView.onComment = (sel) => commentTarget(sel)
+
+  // The open comments and suggestions, shaded in the PDF (pdfnotes.ts), here and in a pop-out window:
+  // what each says and is on, and SyncTeX's box for its first line to look for its words near.
+  async function notes(): Promise<PdfNote[]> {
+    const st = await syncTex()
+    const texts = new Map<string, string>()
+    return allItems(r).flatMap((it): PdfNote[] => {
+      const rg = rangeOf(r, it.id), yt = r.files.get(it.file)
+      if (it.resolved || it.merge || !rg || !yt) return []
+      if (!texts.has(it.file)) texts.set(it.file, yt.toString())
+      const src = texts.get(it.file)!
+      const line = src.slice(0, rg.from).split('\n').length
+      return [{ id: it.id, kind: it.kind, by: it.by, signed: it.signed, at: it.at, text: it.text, quote: it.quote,
+        source: src.slice(rg.from, rg.to), replies: it.replies, near: st?.toPdf(it.file, line) ?? null }]
+    })
+  }
+  let notesTimer: ReturnType<typeof setTimeout> | undefined
+  const showNotes = () => {
+    clearTimeout(notesTimer) // (many changes at once, a collaborator's save, say: once)
+    notesTimer = setTimeout(() => notes().then((n) => { pdfView.notes.set(n); pdfWindow.notes(n, writable) }).catch(console.error), 200)
+  }
+  r.review.observeDeep(showNotes)
+  function noteAct(id: string, act: 'reply' | 'resolve' | 'source', text = '') {
+    if (act === 'source') {
+      const it = allItems(r).find((i) => i.id === id), rg = rangeOf(r, id), yt = it && r.files.get(it.file)
+      if (it && rg && yt) goto(it.file, yt.toString().slice(0, rg.from).split('\n').length, true)
+    } else if (!writable) return
+    else if (act === 'reply') reply(r, id, text, userName())
+    else setResolved(r, id, true)
+  }
+  pdfView.notes.actions = writable
+    ? { source: (id) => noteAct(id, 'source'), reply: (id, text) => noteAct(id, 'reply', text), resolve: (id) => noteAct(id, 'resolve') }
+    : { source: (id) => noteAct(id, 'source') }
 
   /** Where a comment on text selected in the PDF goes: SyncTeX's lines, then the selected words
    *  near them; failing that, those lines; for text SyncTeX can't place (a bibliography from a .bib
@@ -196,6 +246,7 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
       pdfView.show(pdf).catch((e) => { console.error('PDF render failed', e); pdfError = t('PDF error: {{error}}', { error: e }); info.textContent = pdfError })
       pdfWindow.pdf(pdf)
     }
+    if (pdf || stx !== undefined) showNotes() // (SyncTeX's boxes are this PDF's)
     logPre.textContent = log
     lastLog = log
     info.textContent = pdfError ?? text

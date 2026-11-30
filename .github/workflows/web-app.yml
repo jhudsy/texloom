@@ -69,6 +69,9 @@ jobs:
       - name: A compiled PDF is downloaded only while someone is looking at it
         if: (success() || failure()) && steps.chromium.outcome == 'success'
         run: uv run --extra server --with playwright python scripts/check_web_pdf.py
+      - name: Comments shaded in the PDF, read and answered there, and in a downloaded copy
+        if: (success() || failure()) && steps.chromium.outcome == 'success'
+        run: uv run --extra server --with playwright python scripts/check_web_pdfnotes.py
       - name: A new version of the app is offered to a tab that is already open
         if: (success() || failure()) && steps.chromium.outcome == 'success'
         run: uv run --extra server --with playwright python scripts/check_web_update.py

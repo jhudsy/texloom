@@ -67,6 +67,9 @@ const de: Catalog = {
   'Ask the Assistant to fix this: the message goes into its box, for you to add to and send': 'Den Assistenten bitten, das zu beheben: Die Meldung kommt in sein Eingabefeld, zum Ergänzen und Senden',
   'Fix this problem from the compile log ({{where}}): {{message}}': 'Behebe dieses Problem aus dem Kompilierprotokoll ({{where}}): {{message}}',
   'Fix this problem from the compile log: {{message}}': 'Behebe dieses Problem aus dem Kompilierprotokoll: {{message}}',
+  "With its {{n}} comments, for any PDF reader": { one: "Mit seinem Kommentar, für jeden PDF-Reader", other: "Mit seinen {{n}} Kommentaren, für jeden PDF-Reader" },
+  "(comments)": "(Kommentare)",
+  "Couldn’t add the comments to the PDF: {{error}}": "Die Kommentare konnten nicht ins PDF eingefügt werden: {{error}}",
 }
 
 export default de

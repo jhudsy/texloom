@@ -123,7 +123,7 @@ function fit(want: string[], have: Word[], near: number): { lo: number; hi: numb
     }
   }
   let endJ = 0, top = -Infinity
-  const dist = (j: number) => Math.abs(have[j - 1].from - near)
+  const dist = (j: number) => { const d = have[j - 1].from - near; return d >= 0 ? d : -3 * d } // (the text starts at `near`: what ends before it is further off)
   for (let j = 1; j <= m; j++) {
     const s = score[n * W + j]
     if (s > top || (s === top && dist(j) < dist(endJ))) { top = s; endJ = j }
@@ -179,4 +179,58 @@ export function findAnywhere(files: { name: string; text: string }[], selected: 
     if (f && (!best || f.matched > best.matched)) best = { file: name, from: have[f.lo].from, to: have[f.hi].to, matched: f.matched }
   }
   return best && { file: best.file, from: best.from, to: best.to }
+}
+
+// ---- the other way: where source text (a comment's) is in the PDF -------------------------------
+
+/** A run of a page's text as PDF.js reads it, with its box in PDF points from the page's top-left. */
+export interface TextRun { str: string; x: number; y: number; w: number; h: number; eol: boolean }
+/** A box on a page, in PDF points from its top-left. */
+export interface PdfBox { page: number; x: number; y: number; w: number; h: number }
+
+const NONE: TextRun = { str: '', x: 0, y: 0, w: 0, h: 0, eol: false } // (between pages)
+
+/** Where the words of `source` (LaTeX: a comment's text) are on `pages`: a box over each line of
+ *  them, or null if too few are found. `near`: SyncTeX's box for its line, preferred when the words
+ *  are there more than once. The same matching as a selection's, the other way round: words only
+ *  the source has (a label's name, a citation key) and only the PDF has (a citation number) are
+ *  allowed for. */
+export function anchorInPdf(source: string, pages: { page: number; runs: TextRun[] }[], near: PdfBox | null): PdfBox[] | null {
+  const want = sourceWords(source).map((w) => w.w).slice(0, 300)
+  if (!want.length) return null
+  // the pages' text as one string, each character knowing its run
+  let text = ''
+  const owner: { page: number; run: TextRun; i: number }[] = []
+  for (const { page, runs } of pages) {
+    for (const run of runs) {
+      for (let i = 0; i < run.str.length; i++) owner.push({ page, run, i })
+      text += run.str
+      if (run.eol) { text += '\n'; owner.push({ page, run, i: run.str.length }) }
+    }
+    text += '\n'; owner.push({ page, run: NONE, i: 0 })
+  }
+  // words as pdfWords reads them, hyphenated across a line break included, each with its place
+  const have: Word[] = [...text.matchAll(/[\p{L}\p{N}]+(?:[-­]\n?[\p{L}\p{N}]+)*/gu)]
+    .map((m) => ({ w: word(m[0].replace(/[­\n]/g, '')), from: m.index, to: m.index + m[0].length }))
+  let at = 0
+  if (near) { // the first word at or below the top of SyncTeX's line
+    const k = have.findIndex((w) => { const o = owner[w.from]; return o.page > near.page || (o.page === near.page && o.run.y + o.run.h >= near.y) })
+    if (k >= 0) at = have[k].from
+  }
+  const f = fit(want, have, at)
+  if (!f) return null
+  // a box per line: the characters' share of their run's width
+  const boxes: PdfBox[] = []
+  for (let c = have[f.lo].from; c < have[f.hi].to; c++) {
+    const { page, run, i } = owner[c]
+    if (i >= run.str.length || !run.str.length) continue
+    const x = run.x + (run.w * i) / run.str.length, w = run.w / run.str.length
+    const last = boxes[boxes.length - 1]
+    if (last && last.page === page && Math.abs(last.y - run.y) < run.h / 2 && x <= last.x + last.w + run.h) {
+      const right = Math.max(last.x + last.w, x + w)
+      last.x = Math.min(last.x, x); last.w = right - last.x
+      last.y = Math.min(last.y, run.y); last.h = Math.max(last.h, run.h)
+    } else boxes.push({ page, x, y: run.y, w, h: run.h })
+  }
+  return boxes.length ? boxes : null
 }

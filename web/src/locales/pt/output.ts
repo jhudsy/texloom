@@ -67,6 +67,9 @@ const pt: Catalog = {
   'Ask the Assistant to fix this: the message goes into its box, for you to add to and send': 'Pedir ao assistente que o corrija: a mensagem vai para a caixa dele, para completar e enviar',
   'Fix this problem from the compile log ({{where}}): {{message}}': 'Corrige este problema do registo de compilação ({{where}}): {{message}}',
   'Fix this problem from the compile log: {{message}}': 'Corrige este problema do registo de compilação: {{message}}',
+  "With its {{n}} comments, for any PDF reader": { one: "Com o seu comentário, para qualquer leitor de PDF", other: "Com os seus {{n}} comentários, para qualquer leitor de PDF" },
+  "(comments)": "(comentários)",
+  "Couldn’t add the comments to the PDF: {{error}}": "Não foi possível acrescentar os comentários ao PDF: {{error}}",
 }
 
 export default pt

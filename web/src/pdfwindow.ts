@@ -6,6 +6,7 @@
 import { $, h } from './dom'
 import { t } from './i18n'
 import { PdfView, type CommentTarget, type PdfSelection } from './pdfview'
+import type { PdfNote } from './pdfnotes'
 import { quiet } from './quiet'
 
 type Point = { page: number; x: number; y: number }
@@ -21,6 +22,9 @@ type Message =
   | { t: 'located'; id: string; where?: string; quote?: string; exact?: boolean; error?: string } // editor: there (or why not)
   | { t: 'save'; id: string; text: string } // window: add the comment
   | { t: 'saved'; id: string; error: string | null } // editor: done (or why not)
+  | { t: 'notes'; notes: PdfNote[]; writable: boolean; from: string } // editor -> window: the comments to shade
+  | { t: 'note'; id: string; act: NoteAct; text?: string; to: string } // window -> that editor (not every tab of the project: one reply): reply to one, resolve it, or show it in the source
+type NoteAct = 'reply' | 'resolve' | 'source'
 
 const HASH = '#pdf-window='
 const channel = (project: string) => new BroadcastChannel(`texloom-pdf-${project}`)
@@ -32,20 +36,28 @@ export function pdfWindowProject(): string | null {
   return /^[\w-]+$/.test(project) ? project : null
 }
 
-/** The editor's end. `onPick`: the window asked for the source of a point; `onOpen`: a window opened and wants the PDF. */
+/** The editor's end. `onPick`: the window asked for the source of a point; `onOpen`: a window opened and wants the PDF;
+ *  `onNote`: a button on a comment's card was pressed there. */
 export function pdfWindowLink(project: string, name: () => string, onPick: (at: Point) => void,
-  onComment: ((sel: PdfSelection) => Promise<CommentTarget | string>) | null, onOpen: () => void = () => {}) {
+  onComment: ((sel: PdfSelection) => Promise<CommentTarget | string>) | null, onOpen: () => void = () => {},
+  onNote: (id: string, act: NoteAct, text?: string) => void = () => {}) {
   const ch = channel(project)
   let latest: Uint8Array | null = null
   let connected = false // PDFs can be large: copy them only when a window wants them
   const say = (m: Message) => ch.postMessage(m)
-  const send = () => { if (latest && connected) say({ t: 'pdf', data: latest, name: name(), comment: !!onComment }) }
+  const me = crypto.randomUUID()
+  let notes: Message | null = null
+  const send = () => {
+    if (latest && connected) say({ t: 'pdf', data: latest, name: name(), comment: !!onComment })
+    if (notes && connected) say(notes)
+  }
   const targets = new Map<string, CommentTarget>() // comments being written in the window
   ch.onmessage = (e: MessageEvent<Message>) => {
     const m = e.data
     if (m.t === 'ask') { connected = true; send(); onOpen() }
     else if (m.t === 'gone') connected = false
     else if (m.t === 'pick') onPick(m)
+    else if (m.t === 'note' && m.to === me) onNote(m.id, m.act, m.text)
     else if (m.t === 'locate' && onComment) {
       onComment(m.sel).then((found) => {
         if (typeof found === 'string') { say({ t: 'located', id: m.id, error: found }); return }
@@ -69,6 +81,7 @@ export function pdfWindowLink(project: string, name: () => string, onPick: (at: 
       return !!win
     },
     pdf(data: Uint8Array) { latest = data; send() },
+    notes(list: PdfNote[], writable: boolean) { notes = { t: 'notes', notes: list, writable, from: me }; if (connected) say(notes) },
     /** A window is open and wants each new PDF. */
     connected: () => connected,
     mark(page: number, x: number, y: number, w: number, boxH: number) { if (connected) say({ t: 'mark', page, x, y, w, h: boxH }) },
@@ -106,10 +119,13 @@ export function openPdfWindow(project: string) {
       },
     }
   }
+  const toEditor = () => { try { window.opener?.focus() } catch (e) { quiet('browsers may not allow it: the editor still jumps', e) } }
   view.onPick = (page, x, y) => {
     say({ t: 'pick', page, x, y })
-    try { window.opener?.focus() } catch (e) { quiet('browsers may not allow it: the editor still jumps', e) } // browsers may not allow it: the editor still jumps
+    toEditor()
   }
+  let editor = '' // the editor tab the comments came from, which acts on them
+  const act = (id: string, act: NoteAct, text?: string) => say({ t: 'note', id, act, text, to: editor })
   ch.onmessage = (e: MessageEvent<Message>) => {
     const m = e.data
     if ((m.t === 'located' || m.t === 'saved') && waiting.has(m.id)) { waiting.get(m.id)!(m); waiting.delete(m.id); return }
@@ -121,6 +137,12 @@ export function openPdfWindow(project: string) {
       status.textContent = ''
       view.show(m.data).then(() => { if (document.activeElement === document.body) view.el.focus({ focusVisible: false } as FocusOptions) }) // the arrow keys turn pages at once
         .catch((err) => { status.textContent = t('PDF error: {{error}}', { error: err }) })
+    } else if (m.t === 'notes') {
+      editor = m.from
+      view.notes.actions = m.writable
+        ? { source: (id) => { act(id, 'source'); toEditor() }, reply: (id, text) => act(id, 'reply', text), resolve: (id) => act(id, 'resolve') }
+        : { source: (id) => { act(id, 'source'); toEditor() } }
+      view.notes.set(m.notes)
     } else if (m.t === 'mark') view.highlight(m.page, m.x, m.y, m.w, m.h)
     else if (m.t === 'ready') say({ t: 'ask' })
     else if (m.t === 'closed') status.textContent = t('The editor has closed, so this PDF is no longer updating.')

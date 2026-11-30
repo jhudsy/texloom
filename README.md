@@ -330,6 +330,13 @@ math in `$…$` or `$$…$$`. Raw HTML appears as plain text, and images from ot
   or press C. A box opens beside the text, and the comment goes on those words in the source: SyncTeX gives the
   lines, and the selected words are found there. Where they aren't in the source as such (maths, tables, generated text),
   it goes on the line they come from, and the box says so; a bibliography entry is found in the `.bib` file.
+- **Comments in the PDF:** the open comments and suggestions are shaded over their words in the PDF (in the app and a
+  popped-out window), for whoever reads the PDF rather than the source. Click the shading to read one beside it, with its
+  replies, a box to reply and **Resolve**; ‹ › step through them in reading order. **💬** in the PDF's toolbar says how many
+  there are and hides or shows them. A suggestion is accepted in the editor (**Show in source**). Text changed since the
+  last compile isn't in the PDF, so its comment shows after the next one. With comments open, the download button
+  offers the PDF **with its comments** as the PDF's own (highlights with a note), which Acrobat, Preview, Zotero and
+  browsers show: for someone who doesn't use TeXLoom.
 - **In your own editor:** a synced folder keeps the open comments in `.texloom/comments.md`, the desktop app and `texloom comments` list and answer them, and a language server (`texloom lsp`, with a VS Code extension) shows them beside the text: see [Comments in your own editor](#comments-in-your-own-editor).
 
 ### Starting and exporting projects

@@ -44,6 +44,7 @@
     "fflate": "^0.8.3",
     "katex": "0.19.1",
     "lib0": "^0.2.119",
+    "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^6.5.438",
     "texlyre-busytex": "^1.4.1",
     "y-codemirror.next": "^0.3.6",

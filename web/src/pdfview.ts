@@ -12,6 +12,7 @@ import { icon } from './icons'
 import { openContextMenu, type MenuItem } from './contextmenu'
 import { quiet } from './quiet'
 import { getString, setString } from './store'
+import { PdfNotes, placeBeside } from './pdfnotes'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 export { pdfjs }
@@ -142,6 +143,8 @@ export class PdfView {
   private drawing = false
   private renderedWidth = 0
   private links = new PdfLinks((page, top) => this.jumpTo(page, top), () => this.pages.length)
+  /** The project's comments, shaded in the PDF (pdfnotes.ts): the host gives them and says what their buttons do. */
+  readonly notes: PdfNotes
   /** Where the view was before following a link inside the PDF (Back returns there). */
   private before: number | null = null
   private backBtn: HTMLButtonElement
@@ -149,6 +152,7 @@ export class PdfView {
     this.el = document.createElement('div')
     this.el.className = 'pdf'
     this.el.tabIndex = 0 // so that, once clicked, the arrow keys turn its pages
+    this.notes = new PdfNotes({ el: this.el, pages: () => this.pages, doc: () => this.doc, pointAt: (e) => this.pointAt(e) })
     const saved = savedZoom()
     if (saved === 'page') this.fitPage = true; else this.zoom = saved
     // Re-render at the new width after the pane is resized (canvases scale via CSS meanwhile).
@@ -216,6 +220,7 @@ export class PdfView {
     this.el.addEventListener('scroll', () => {
       this.closeMenu()
       this.boxes.forEach((b) => b.place())
+      this.notes.reposition()
       this.pageFrame ||= requestAnimationFrame(() => { this.pageFrame = 0; this.showPage(); this.update() })
     }, { passive: true })
     // Ctrl or ⌘ + scroll; a trackpad pinch arrives as Ctrl + scroll
@@ -252,6 +257,7 @@ export class PdfView {
       this.backBtn,
       h('span', { class: 'pdfpage' }, this.pageBox, this.pageTotal),
       h('span', { class: 'pdfzoom', role: 'group', 'aria-label': t('PDF zoom') }, this.zoomOut, this.zoomReset, this.zoomIn),
+      this.notes.button,
       this.printBtn)
     this.showZoom()
   }
@@ -293,7 +299,8 @@ export class PdfView {
     }
   }
 
-  /** A comment box beside the selected text, which stays marked meanwhile: the PDF stays in view. */
+  /** A comment box beside the selected text (placed as pdfnotes.ts places a comment's card), which
+   *  stays marked meanwhile: the PDF stays in view. */
   private commentOn(sel: PdfSelection) {
     if (!this.onComment) return
     for (const b of [...this.boxes]) if (!b.area.value.trim()) b.close() // an empty one gives way
@@ -309,22 +316,16 @@ export class PdfView {
         h('button', { onclick: () => close() }, t('Cancel')), add)) as HTMLDivElement
     // beside the text: below it, else above it, else wherever it fits; never covering it if it can help it
     const place = () => {
-      let top = Infinity, bottom = -Infinity, left = Infinity
+      const rects: DOMRect[] = []
       for (const { b, el } of marks) {
         const p = this.pages[b.page - 1]
         if (!p) continue
         if (el.parentElement !== p.wrap) p.wrap.append(el) // (a recompile makes new pages)
         const s = this.scaleOf(p)
         Object.assign(el.style, { left: `${b.x * s}px`, top: `${b.y * s}px`, width: `${b.w * s}px`, height: `${b.h * s}px` })
-        const r = el.getBoundingClientRect()
-        top = Math.min(top, r.top); bottom = Math.max(bottom, r.bottom); left = Math.min(left, r.left)
+        rects.push(el.getBoundingClientRect())
       }
-      const view = this.el.getBoundingClientRect(), bw = box.offsetWidth, bh = box.offsetHeight
-      if (!isFinite(top)) { top = bottom = view.top + view.height / 2; left = view.left + 20 }
-      let y = bottom + 8 <= view.bottom - bh ? bottom + 8 : top - 8 - bh >= view.top ? top - 8 - bh : view.bottom - bh - 8
-      y = Math.max(view.top + 4, Math.min(y, innerHeight - bh - 4))
-      const x = Math.max(4, Math.min(left, view.right - bw - 8, innerWidth - bw - 4))
-      Object.assign(box.style, { left: `${x}px`, top: `${y}px` })
+      placeBeside(box, rects, this.el.getBoundingClientRect())
     }
     const close = () => {
       marks.forEach(({ el }) => el.remove())
@@ -688,5 +689,6 @@ export class PdfView {
     this.showPage()
     this.update()
     this.boxes.forEach((b) => b.place()) // their marks onto the new pages
+    this.notes.newDocument()
   }
 }

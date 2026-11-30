@@ -67,6 +67,9 @@ const zh: Catalog = {
   'Ask the Assistant to fix this: the message goes into its box, for you to add to and send': '让助手修复它：消息会放进助手的输入框，你可以补充后发送',
   'Fix this problem from the compile log ({{where}}): {{message}}': '修复编译日志中的这个问题（{{where}}）：{{message}}',
   'Fix this problem from the compile log: {{message}}': '修复编译日志中的这个问题：{{message}}',
+  "With its {{n}} comments, for any PDF reader": { other: "附带 {{n}} 条评论，任何 PDF 阅读器都可查看" },
+  "(comments)": "（评论）",
+  "Couldn’t add the comments to the PDF: {{error}}": "无法将评论加入 PDF：{{error}}",
 }
 
 export default zh

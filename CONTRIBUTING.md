@@ -56,7 +56,7 @@ install postgresql@17`, `apt install postgresql`; nothing is installed as a serv
 | `web/src/replica.ts` | browser replica: Yjs + IndexedDB, outbox, peer handshake, awareness, blobs |
 | `web/src/filetree.ts`, `projectfiles.ts` | folders and files, moves, zip export |
 | `web/src/editor.ts`, `latex.ts` | CodeMirror editor; LaTeX completion, shortcuts, reference checks |
-| `web/src/output.ts`, `compile.ts`, `pdfview.ts` | compiling (in browser or via the helper), PDF view, log |
+| `web/src/output.ts`, `compile.ts`, `pdfview.ts`, `pdfnotes.ts`, `pdfexport.ts` | compiling (in browser or via the helper), PDF view, log, comments shaded in the PDF and in a downloaded copy |
 | `web/src/settings.ts`, `storagenotice.ts`, `projects.ts`, `layout.ts` | setup and settings, storage warnings, start-page list, panes |
 | `web/src/assistant/` | assistant: provider adapters (`llm.ts`), tools (`tools.ts`), chat panel (`panel.ts`) |
 | `web/src/history.ts`, `diff.ts` | versions, compare, restore, line authors |
@@ -96,7 +96,7 @@ above too, a few at once, as CI does):
 npm run check-i18n         # every text has its translations, plural forms and placeholders
 npm run check-versions     # saved versions: every one opens exactly, and storing them stays small
 npm run check-suggest      # suggest mode: random typing and collaborators' edits keep the view and suggestions in step
-npm run check-pdfanchor    # comments from the PDF: selected text is found in its LaTeX source
+npm run check-pdfanchor    # comments and the PDF: selected text is found in its LaTeX source, and a comment's text in the PDF
 npm run check-submission   # the arXiv / journal .zip: files followed, comments removed, files merged
 npm run check-mcpclient    # the Assistant's MCP client, against a stand-in server: JSON and event-stream replies, sessions, tokens, errors, tool names
 npm run check-gitshacache  # the git id cache keeps only the project's current files, and survives blocked storage
@@ -204,6 +204,7 @@ starts its own throwaway server; `scripts/webcheck.py` is what they share, for w
 uv run --extra server --with playwright python scripts/check_web_git.py     # keeping a project in step with GitHub, GitLab and Gitea (stand-ins: scripts/fakeforge.py)
 uv run --extra server --with playwright python scripts/check_web_review.py  # the Review tab: comments in reading order, several drafts at once, acting on several
 uv run --extra server --with playwright python scripts/check_web_pdf.py     # a compiled PDF is downloaded only while the PDF is on screen (or popped out), and only the newest
+uv run --extra server --with playwright python scripts/check_web_pdfnotes.py  # comments shaded in the PDF: opened, replied to and resolved there; the PDF downloaded with them
 uv run --extra server --with playwright python scripts/check_web_update.py  # a new version of the app is offered (Reload) to a tab that is already open
 uv run --extra server --with playwright python scripts/check_keepalive.py   # a server that stops answering without closing anything is noticed (web app and desktop helper), and connected to again
 uv run --extra server --with playwright python scripts/check_resync.py      # "resync" and "recheck" from a relay: the web app and the desktop helper catch up again, and send a lost change again

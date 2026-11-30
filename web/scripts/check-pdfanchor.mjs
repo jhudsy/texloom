@@ -3,7 +3,7 @@
 // isn't in the source must fall back to those lines; a bibliography entry must be found in the .bib.
 import { load, report } from './lib.mjs'
 
-const [{ anchorInSource, findAnywhere }] = await load('src/pdfanchor.ts')
+const [{ anchorInSource, findAnywhere, anchorInPdf }] = await load('src/pdfanchor.ts')
 
 const src = `\\section{Intro}\\label{sec:intro}
 % a comment that is not in the PDF: quick brown fox
@@ -40,4 +40,31 @@ const bib = `@article{knuth,\n  author = {Donald E. Knuth},\n  title = {The {\\T
 const f = findAnywhere([{ name: 'main.tex', text: src }, { name: 'refs.bib', text: bib }], 'Donald E. Knuth. The TeXbook. Computers and Typesetting, 1984.')
 check('bibliography entry in the .bib', f?.file === 'refs.bib' && bib.slice(f.from, f.to).includes('Computers and Typesetting'), JSON.stringify(f))
 check('a word or two is not looked for everywhere', findAnywhere([{ name: 'main.tex', text: src }], 'brown fox') === null, 'found')
-report('pdfanchor', bad, `pdfanchor: all ${cases.length + 2} cases found where they should be`)
+
+// The other way (a comment shaded in the PDF): the source text it's on, found among a page's runs of
+// text as PDF.js gives them: across a line break with a hyphen, past a citation number the source
+// hasn't and a label the PDF hasn't; the copy nearest SyncTeX's line when the words come twice.
+const run = (str, x, y, eol = false) => ({ str, x, y, w: str.length * 5, h: 10, eol })
+const page1 = [
+  run('The quick brown fox, as Knuth [1] said, jumps over the', 72, 100, true),
+  run('lazy dog. A well-known over-crediting problem; contin-', 72, 112, true),
+  run('uous effort. The quick brown fox again.', 72, 124, true),
+]
+const page2 = [run('Nothing here but the quick brown fox.', 72, 100, true)]
+const pages = [{ page: 1, runs: page1 }, { page: 2, runs: page2 }]
+const boxes = (source, near = null) => anchorInPdf(source, pages, near)
+const covered = (bs) => (bs ?? []).map((b) => `${b.page}:${b.y}:${Math.round(b.x)}-${Math.round(b.x + b.w)}`).join(' ')
+const pdfCases = [
+  // [the source text, SyncTeX's box, the boxes expected]
+  ['\\textbf{quick} brown fox, as Knuth~\\cite{knuth} said', null, '1:100:92-262'],
+  ['jumps over the \\emph{lazy} dog\\label{dog}', null, '1:100:272-342 1:112:72-112'],
+  ['continuous effort', null, '1:112:307-342 1:124:72-127'],
+  ['quick brown fox', { page: 2, x: 72, y: 95, w: 300, h: 12 }, '2:100:177-252'],
+  ['quick brown fox again', { page: 1, x: 72, y: 119, w: 300, h: 12 }, '1:124:157-262'],
+  ['$E = mc^2$ holds', null, ''],
+]
+for (const [source, near, want] of pdfCases) {
+  const got = covered(boxes(source, near))
+  check(`in the PDF: ${JSON.stringify(source)}`, got === want, `got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`)
+}
+report('pdfanchor', bad, `pdfanchor: all ${cases.length + 2 + pdfCases.length} cases found where they should be`)

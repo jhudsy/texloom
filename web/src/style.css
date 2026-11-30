@@ -520,6 +520,23 @@ dialog.dlg .taglist label { display: flex; flex-direction: row; align-items: cen
 .pdf-comment .row { margin: 0; }
 .pdf-mark { position: absolute; background: color-mix(in srgb, #ffd400 45%, transparent); outline: 2px solid #e6b800; border-radius: 3px; pointer-events: none; animation: pdfmark 2.5s ease-out forwards; }
 @keyframes pdfmark { 0%, 70% { opacity: 1 } 100% { opacity: 0 } }
+/* the project's comments, shaded over their text in the PDF (pdfnotes.ts): the page is white in either theme, so fixed colours, multiplied like a highlighter's */
+.pdf-notes { position: absolute; inset: 0; pointer-events: none; }
+.pdf-note { position: absolute; border-radius: 2px; mix-blend-mode: multiply; background: rgb(255 214 64 / .45); box-shadow: inset 0 -2px 0 rgb(217 154 0 / .8); }
+.pdf-note.suggestion { background: rgb(120 170 255 / .35); box-shadow: inset 0 -2px 0 rgb(59 111 216 / .8); }
+.pdf-note.line { background: none; box-shadow: inset 0 -2px 0 rgb(217 154 0 / .6); } /* its words not found: the line it's on, underlined */
+.pdf-note.suggestion.line { background: none; box-shadow: inset 0 -2px 0 rgb(59 111 216 / .6); }
+.pdf-note.hot { background: rgb(255 196 0 / .7); }
+.pdf-note.suggestion.hot { background: rgb(100 150 255 / .55); }
+.pdf.on-note .textLayer span, .pdf.on-note .textLayer { cursor: pointer; }
+.pdfnotes-btn[hidden] { display: none; }
+.pdfnotes-btn:not(.on) { opacity: .65; }
+.pdf-note-card .pdf-note-head { display: flex; align-items: center; gap: 6px; }
+.pdf-note-card .pdf-note-nav { display: inline-flex; align-items: center; gap: 2px; font-variant-numeric: tabular-nums; }
+.pdf-note-card.suggestion .rkind, .pdf-note-card .rkind.suggestion { color: var(--suggest); }
+.pdf-note-card .pdf-note-body { max-height: 40vh; overflow: auto; }
+.pdf-note-card del { color: var(--del); } .pdf-note-card ins { color: var(--ins); text-decoration: none; }
+.pdf-note-card textarea.rreply-in { display: block; width: 100%; box-sizing: border-box; margin: 6px 0; }
 
 /* comments and suggested changes */
 .cm-comment { background: color-mix(in srgb, var(--comment) 26%, transparent); border-bottom: 2px solid var(--comment); cursor: pointer; }

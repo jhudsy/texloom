@@ -37,7 +37,7 @@ Not broken, but costing more the longer it's left (label `tech-debt`), roughly m
 
 - **[Browser checks for the PDF view, comments from the PDF, the service worker and the arXiv
   download](https://github.com/jhudsy/texloom/issues/21)**: the kept browser checks cover the git hosts, Dropbox,
-  the Review tab, when PDFs are fetched, the new-version notice and project lists. Still without one: the PDF
+  the Review tab, comments shaded in the PDF, when PDFs are fetched, the new-version notice and project lists. Still without one: the PDF
   viewer's controls (zoom, pages, links), comments from the PDF, working offline and the arXiv download.
 - **[Code kept for older apps and data](https://github.com/jhudsy/texloom/issues/27)**: each place is marked and listed
   (`scripts/check_compat.py`, DESIGN.md). Everything up to 0.4.33 is gone except the shim that keeps an app too old to say its
