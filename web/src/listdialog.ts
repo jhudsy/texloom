@@ -197,20 +197,20 @@ export function listDialog(onClose?: () => void, fromLink?: { secret: Uint8Array
 
   function renderOpen(secret: Uint8Array) {
     const count = projects.list().length
-    title.textContent = t('Project list sync')
+    title.textContent = t('Your projects on your other devices')
     const copyBtn = h('button', { class: 'primary', title: t('Copy the link, to paste into another browser or a password manager'), onclick: () => {
       navigator.clipboard.writeText(linkFor(secret)).then(() => done(t('Sync link copied.')), () => say(t('Couldn’t copy: your browser didn’t allow it.')))
     } }, t('Copy sync link'))
     body.replaceChildren(
-      h('div', { class: 'row listsync-status' },
-        h('span', { class: 'spacer' }, '✓ ', count ? tn(count, 'Your {{n}} project is synced, encrypted.', 'Your {{n}} projects are synced, encrypted.') : t('Your list is synced, encrypted.')),
-        btn(t('Sync now'), t('Send and fetch changes to the list now. It also happens by itself.'), syncNow, { class: 'small' })),
+      h('p', { class: 'listsync-status' }, '✓ ', count
+        ? tn(count, 'This browser’s list of {{n}} project is on your other devices too, encrypted.', 'This browser’s list of {{n}} projects is on your other devices too, encrypted.')
+        : t('Your list is synced, encrypted.')),
       lastProblem() ? h('p', { class: 'err small' }, explain(lastProblem())) : '',
-      section(t('Your sync link'),
-        h('p', { class: 'muted small' }, t('It opens this list on any computer or browser. Save it in a password manager.')),
+      section(t('On another computer or browser'),
+        h('p', {}, t('Open TeXLoom there ({{site}}), choose “Use on your other devices…”, then “I’ve set it up elsewhere”. Open the list with a passkey or password added below, or with the sync link.', { site: location.host })),
         h('div', { class: 'row' }, copyBtn,
           h('button', { title: t('Use this list, and your creation code, in the TeXLoom app on this computer'), onclick: () => sendListToApp(linkFor(secret)) }, t('Use in the TeXLoom app'))),
-        warning()),
+        h('p', { class: 'muted small', title: NO_RECOVERY() }, t('Keep the sync link in a password manager: it always opens the list, and nobody can recover a lost one.'))),
       section(t('Other ways to open it'),
         ways,
         h('div', { class: 'row' },
@@ -226,10 +226,12 @@ export function listDialog(onClose?: () => void, fromLink?: { secret: Uint8Array
           }))),
       h('details', {},
         h('summary', {}, t('More options')),
+        h('div', { class: 'row' }, h('span', { class: 'muted small spacer' }, t('The list syncs by itself as it changes.')),
+          btn(t('Sync now'), t('Send and fetch changes to the list now. It also happens by itself.'), syncNow, { class: 'small' })),
         copies,
         h('h5', {}, t('Stop or start over')),
         h('div', { class: 'row' },
-          h('button', { title: t('This browser keeps its projects but stops syncing the list. Other devices carry on.'), onclick: () => { say(''); saveSecret(null); render() } }, t('Stop on this browser')),
+          h('button', { title: t('This browser keeps its projects but stops syncing the list. Other devices carry on.'), onclick: () => { say(''); saveSecret(null); step = 'choose'; render() } }, t('Stop on this browser')),
           btn(t('Replace the sync link…'), t('If the link has got out: a new link, and the old one stops working everywhere'), async () => {
             const keep = await askReplace()
             if (!keep) return
@@ -244,43 +246,61 @@ export function listDialog(onClose?: () => void, fromLink?: { secret: Uint8Array
     showCopies()
   }
 
+  /** Before this browser syncs: first which of the two it is, then how. */
+  let step: 'choose' | 'start' | 'open' = 'choose'
+  const go = (to: typeof step) => { step = to; say(''); render() }
+
   function renderClosed() {
-    title.textContent = t('Sync your project list')
+    title.textContent = t('Use your projects on your other devices')
     ways.replaceChildren()
-    const input = h('input', { type: 'password', placeholder: t('Paste a sync link'), 'aria-label': t('Sync link'), autocomplete: 'off' }) as HTMLInputElement
-    const useIfMine = async (secret: Uint8Array, server?: string) => { if (confirm(ADD_WARNING())) await adopt(secret, server) }
+    const back = h('div', { class: 'row' }, h('button', { class: 'small plain', onclick: () => go('choose') }, t('‹ Back')))
     const PASSKEY_TIP = t('Touch ID, Windows Hello, your phone or a security key. Works on this server only.')
     const PASSWORD_TIP = t('A username and password of your choice. Nobody can reset it if you forget it.')
+    if (step === 'choose') {
+      const choice = (label: string, sub: string, to: typeof step, primary: boolean) =>
+        h('button', { class: `listsync-choice${primary ? ' primary' : ''}`, onclick: () => go(to) }, h('b', {}, label), h('span', {}, sub))
+      body.replaceChildren(
+        h('p', {}, t('Keep this browser’s list of projects on all your computers and browsers: a project you open or make on one is listed on the others. The list is encrypted: the server can’t read it.')),
+        h('div', { class: 'listsync-choices' },
+          choice(t('Set it up'), t('The first of your devices to use it: start with this browser.'), 'start', true),
+          choice(t('I’ve set it up elsewhere'), t('Open the list you already use on another computer or browser.'), 'open', false)))
+      return
+    }
+    if (step === 'start') {
+      body.replaceChildren(
+        section(t('How will you open the list on your other devices?'),
+          h('p', { class: 'muted small' }, t('You also get a sync link, which always works.')),
+          h('div', { class: 'row' },
+            passkeySupported() ? btn(t('With a passkey'), PASSKEY_TIP, async () => {
+              if (!await haveCode()) return
+              const unlocking = await createPasskey()
+              if (unlocking && await startList((secret) => addSlot(secret, unlocking, 'passkey'))) done(t('Syncing. Now copy the sync link and keep it safe: it’s your way back in if you lose this passkey.'))
+            }, { class: 'primary' }) : '',
+            btn(t('With a password'), PASSWORD_TIP, async () => {
+              if (!await haveCode()) return
+              const asked = await askPassword(true)
+              if (!asked) return
+              say(t('Working…'), true)
+              try {
+                const started = await startList((secret) => setPassword(secret, asked.username, asked.password))
+                if (started) done(t('Syncing. Now copy the sync link and keep it safe: it’s your way back in if you forget this password.'))
+                else say('')
+              } catch (e) {
+                if (!(e instanceof ListError && e.message === 'password-taken')) throw e
+                say(t('That username and password are already in use. If the list is yours, go back and choose “I’ve set it up elsewhere”.'))
+              }
+            }, passkeySupported() ? {} : { class: 'primary' }),
+            btn(t('With the link only'), t('Paste the sync link into each browser where you want the list.'), async () => {
+              if (await startList()) done(t('Syncing. Now copy the sync link and keep it safe.'))
+            }, { class: 'plain' })),
+          warning()),
+        back)
+      return
+    }
+    const input = h('input', { type: 'password', placeholder: t('Paste a sync link'), 'aria-label': t('Sync link'), autocomplete: 'off' }) as HTMLInputElement
+    const useIfMine = async (secret: Uint8Array, server?: string) => { if (confirm(ADD_WARNING())) await adopt(secret, server) }
     body.replaceChildren(
-      h('p', {}, t('See the same projects on all your computers and browsers. The list is encrypted: the server can’t read it.')),
-      section(t('First time? Start syncing'),
-        h('p', { class: 'muted small' }, t('Choose how you’ll open the list elsewhere. You also get a sync link, which always works.')),
-        h('div', { class: 'row' },
-          passkeySupported() ? btn(t('With a passkey'), PASSKEY_TIP, async () => {
-            if (!await haveCode()) return
-            const unlocking = await createPasskey()
-            if (unlocking && await startList((secret) => addSlot(secret, unlocking, 'passkey'))) done(t('Syncing. Now copy the sync link and keep it safe: it’s your way back in if you lose this passkey.'))
-          }, { class: 'primary' }) : '',
-          btn(t('With a password'), PASSWORD_TIP, async () => {
-            if (!await haveCode()) return
-            const asked = await askPassword(true)
-            if (!asked) return
-            say(t('Working…'), true)
-            try {
-              const started = await startList((secret) => setPassword(secret, asked.username, asked.password))
-              if (started) done(t('Syncing. Now copy the sync link and keep it safe: it’s your way back in if you forget this password.'))
-              else say('')
-            } catch (e) {
-              if (!(e instanceof ListError && e.message === 'password-taken')) throw e
-              say(t('That username and password are already in use. If the list is yours, open it with “Password” below instead.'))
-            }
-          }, passkeySupported() ? {} : { class: 'primary' }),
-          btn(t('With the link only'), t('Paste the sync link into each browser where you want the list.'), async () => {
-            if (await startList()) done(t('Syncing. Now copy the sync link and keep it safe.'))
-          })),
-        warning()),
-      section(t('Already syncing on another device?'),
-        h('p', { class: 'muted small' }, t('Open the same list here with:')),
+      section(t('Open the same list here with:'),
         h('div', { class: 'row' },
           passkeySupported() ? btn(t('Passkey'), PASSKEY_TIP, async () => {
             const unlocked = await unlockWithPasskey()
@@ -295,12 +315,13 @@ export function listDialog(onClose?: () => void, fromLink?: { secret: Uint8Array
             say('')
             await useIfMine(unlocked)
           })),
+        h('p', { class: 'muted small' }, t('Or its sync link:')),
         h('div', { class: 'row' }, input, btn(t('Open'), t('Open the list this sync link belongs to'), async () => {
           const got = secretFromLink(input.value)
           if (typeof got === 'string') say(got)
           else await useIfMine(got.secret, got.server)
         }))),
-    )
+      back)
   }
 
   /** A sync link that came in a link (#sync=…), from anywhere: used only once confirmed, with

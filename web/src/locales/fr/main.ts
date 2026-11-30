@@ -20,7 +20,6 @@ const fr: Catalog = {
   'Editor': 'Éditeur',
   'LaTeX characters': 'Caractères LaTeX',
   'Sync {{name}} to a folder…': 'Synchroniser {{name}} dans un dossier…',
-  'Manage sync…': 'Gérer la synchronisation…',
   'Preview': 'Aperçu',
   'This list is synced between your devices, encrypted. The server can’t read it.': 'Cette liste est synchronisée entre vos appareils, chiffrée. Le serveur ne peut pas la lire.',
   'This list is kept only in this browser: clearing this site’s data deletes it.{{safari}} A project stored on the server can always be reopened from its link, so keep your links safe, or sync this list to have it on all your devices.': 'Cette liste n’est conservée que dans ce navigateur : effacer les données de ce site la supprime.{{safari}} Un projet stocké sur le serveur peut toujours être rouvert à partir de son lien : gardez donc vos liens en lieu sûr, ou synchronisez cette liste pour la retrouver sur tous vos appareils.',
@@ -146,7 +145,6 @@ const fr: Catalog = {
   "deleted by the owner": "supprimé par le propriétaire",
   "The owner deleted this project for everyone on {{date}}. This copy in your browser is read-only and is the only one left here: download it to keep it.": "Le propriétaire a supprimé ce projet pour tout le monde le {{date}}. La copie dans votre navigateur est en lecture seule et c’est la seule qui reste ici : téléchargez-la pour la garder.",
   "Create project": "Créer un projet",
-  "Synced between your devices": "Synchronisée entre vos appareils",
   "No projects here yet. Start one:": "Aucun projet ici pour l’instant. Commencez-en un :",
   "From a template…": "À partir d’un modèle…",
   "An article, a paper with references, slides, a thesis or a letter.": "Un article, un article avec bibliographie, des diapositives, une thèse ou une lettre.",
@@ -167,7 +165,6 @@ const fr: Catalog = {
   'Start a new project from a template, an import or a folder': 'Commencer un nouveau projet à partir d’un modèle, d’une importation ou d’un dossier',
   'Have a link to a project?': 'Vous avez un lien vers un projet ?',
   "Sort by": "Trier par",
-  "Sync between your devices…": "Synchroniser entre vos appareils…",
   "Kept in step with the Dropbox folder {{folder}}": "Synchronisé avec le dossier Dropbox {{folder}}",
   "Kept in step with {{repo}} on {{service}}": "Synchronisé avec {{repo}} sur {{service}}",
   'Remove the tag “{{tag}}” from {{name}}': 'Retirer l’étiquette « {{tag}} » de {{name}}',
@@ -175,5 +172,9 @@ const fr: Catalog = {
   'The assistant is waiting for you to apply or reject a change': 'L’assistant attend que vous appliquiez ou refusiez une modification',
   'The assistant has answered': 'L’assistant a répondu',
   '{{n}} open comments mention you': ['{{n}} commentaire ouvert vous mentionne', '{{n}} commentaires ouverts vous mentionnent'],
+  "This list is on all your devices": "Cette liste est sur tous vos appareils",
+  "This list is only in this browser": "Cette liste n’est que dans ce navigateur",
+  "Use on your other devices…": "Utiliser sur vos autres appareils…",
 }
+
 export default fr

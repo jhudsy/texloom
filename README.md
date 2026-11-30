@@ -132,12 +132,12 @@ project; links, collaborators and history stay as they are.
 ### Your project list on other devices
 
 The start page lists the projects opened in that browser, and only there. To take the list with
-you, choose **Sync between your devices…**: the list is kept on the server, encrypted, and merged
+you, choose **Use on your other devices…**: the list is kept on the server, encrypted, and merged
 between every browser and computer you connect. The server can't read it. Removing a project from
 the list on one device removes it on the others.
 
-**Copies on several servers.** Under **Copies on other TeXLoom servers** (web app: Manage sync…;
-desktop app: Project list…), tick other servers to keep a copy of the list there too, encrypted like
+**Copies on several servers.** Under **Copies on other TeXLoom servers** (web app: Use on your other
+devices… ▸ More options; desktop app: Project list…), tick other servers to keep a copy of the list there too, encrypted like
 the first. Every device keeps all the copies up to date, a copy that was offline catches up, and the
 list lives on if one of its servers closes. A sync link or a password opens the list on any of these
 servers (for a link, change the address in it); a passkey works only on the server where you added it.

@@ -20,7 +20,6 @@ const zh: Catalog = {
   'Editor': '编辑器',
   'LaTeX characters': 'LaTeX 字符',
   'Sync {{name}} to a folder…': '将 {{name}} 同步到文件夹…',
-  'Manage sync…': '管理同步…',
   'Preview': '预览',
   'This list is synced between your devices, encrypted. The server can’t read it.': '此列表已在你的设备间加密同步。服务器无法读取它。',
   'This list is kept only in this browser: clearing this site’s data deletes it.{{safari}} A project stored on the server can always be reopened from its link, so keep your links safe, or sync this list to have it on all your devices.': '此列表仅保存在此浏览器中：清除此网站的数据会将其删除。{{safari}} 存储在服务器上的项目始终可以通过链接重新打开，所以请妥善保存链接，或同步此列表以便在所有设备上使用。',
@@ -146,7 +145,6 @@ const zh: Catalog = {
   "deleted by the owner": "已被所有者删除",
   "The owner deleted this project for everyone on {{date}}. This copy in your browser is read-only and is the only one left here: download it to keep it.": "所有者已于 {{date}} 为所有人删除此项目。你浏览器中的这份副本是只读的，也是这里仅剩的一份：请下载以便保留。",
   "Create project": "创建项目",
-  "Synced between your devices": "已在你的设备间同步",
   "No projects here yet. Start one:": "这里还没有项目。新建一个：",
   "From a template…": "从模板开始…",
   "An article, a paper with references, slides, a thesis or a letter.": "文章、带参考文献的论文、幻灯片、学位论文或信件。",
@@ -167,7 +165,6 @@ const zh: Catalog = {
   'Start a new project from a template, an import or a folder': '从模板、导入或文件夹开始新项目',
   'Have a link to a project?': '有项目链接？',
   "Sort by": "排序方式",
-  "Sync between your devices…": "在你的设备之间同步…",
   "Kept in step with the Dropbox folder {{folder}}": "与 Dropbox 文件夹 {{folder}} 保持同步",
   "Kept in step with {{repo}} on {{service}}": "与 {{service}} 上的 {{repo}} 保持同步",
   'Remove the tag “{{tag}}” from {{name}}': '从 {{name}} 移除标签“{{tag}}”',
@@ -175,6 +172,9 @@ const zh: Catalog = {
   'The assistant is waiting for you to apply or reject a change': '助手正在等你应用或拒绝一项修改',
   'The assistant has answered': '助手已回复',
   '{{n}} open comments mention you': { other: '有 {{n}} 条未处理的评论提到了你' },
+  "This list is on all your devices": "此列表在你的所有设备上",
+  "This list is only in this browser": "此列表仅在此浏览器中",
+  "Use on your other devices…": "在你的其他设备上使用…",
 }
 
 export default zh

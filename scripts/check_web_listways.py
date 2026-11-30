@@ -74,7 +74,8 @@ def main() -> None:
         p = s.page()
         p.on("dialog", lambda d: d.accept())  # "Use this list here?"
         p.goto(url + "/")
-        p.click("button:has-text('Sync between your devices')")
+        p.click("button:has-text('Use on your other devices')")
+        p.locator("dialog[open] button", has_text="set it up elsewhere").click()
         p.locator("dialog[open] button", has_text="Password").last.click()
         password_dialog(p, *DESK, again=False)
         p.wait_for_function("() => localStorage.getItem('texloom.listKey')", timeout=30000)
@@ -139,7 +140,7 @@ def main() -> None:
         s.check("and this computer uses the new link", listsync.saved_link() == new_link)
         p.goto(url + "/")
         p.wait_for_timeout(3000)
-        p.click("button:has-text('Manage sync')")
+        p.click("button:has-text('Use on your other devices')")
         s.check("the browser on the old list is told", p.locator("dialog[open]", has_text="replaced or deleted").count() > 0)
 
         # deleting it
