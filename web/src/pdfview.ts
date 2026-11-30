@@ -390,21 +390,23 @@ export class PdfView {
   }
 
   private setFitPage() {
-    // the page under the middle of the view; when it's in a gap or past the end (zoomed far out,
-    // every page in view), the first one in view
-    const view = this.el.getBoundingClientRect(), mid = view.top + view.height / 2
-    const under = this.pages.findIndex((p) => { const r = p.wrap.getBoundingClientRect(); return r.top <= mid && r.bottom >= mid })
-    const page = (under >= 0 ? under : Math.max(0, this.pages.findIndex((p) => p.wrap.getBoundingClientRect().bottom > view.top))) + 1
+    const page = this.currentPage()
     this.setZoom(this.pageFitZoom())
     this.fitPage = true
     setString(ZOOM_KEY, 'page')
     this.showZoom()
     this.goToPage(page)
+    this.showPage()
   }
 
-  /** The page in the middle of the view. */
+  /** The page one is on: the first page in view if the whole of it is (zoomed out, with several in view,
+   *  it's the one at the top, not whichever is at the middle); otherwise the one at the middle of the view. */
   private currentPage(): number {
-    const mid = this.el.getBoundingClientRect().top + this.el.clientHeight / 2
+    const view = this.el.getBoundingClientRect(), bottom = view.top + this.el.clientHeight
+    const first = this.pages.findIndex((p) => p.wrap.getBoundingClientRect().bottom > view.top)
+    const r = first >= 0 ? this.pages[first].wrap.getBoundingClientRect() : null
+    if (r && r.top >= view.top - 1 && r.bottom <= bottom + 1) return first + 1
+    const mid = view.top + this.el.clientHeight / 2
     const i = this.pages.findIndex((p) => p.wrap.getBoundingClientRect().bottom >= mid)
     return i < 0 ? this.pages.length : i + 1
   }
@@ -494,6 +496,7 @@ export class PdfView {
     this.layout()
     this.el.scrollLeft = across * this.el.scrollWidth - x
     this.el.scrollTop = down * this.el.scrollHeight - y
+    this.showPage() // (when the zoom doesn't scroll, no scroll event says so)
     clearTimeout(this.zoomTimer)
     this.zoomTimer = setTimeout(() => this.update(), 300) // sharp again, once the zooming stops
   }

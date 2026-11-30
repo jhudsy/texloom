@@ -25,7 +25,9 @@ self.addEventListener('install', (event) => {
         const hit = await c.match(p)
         if (hit) return cache.put(p, hit)
       }
-      return cache.add(p)
+      // (checked with the server: the browser's own HTTP cache may hold the previous deploy's copy, as
+      // the web server says when a file last changed but not how long to keep it)
+      return cache.add(new Request(p, { cache: 'no-cache' }))
     }))
     await cache.put(HASHES, new Response(JSON.stringify(SHELL)))
     await self.skipWaiting()

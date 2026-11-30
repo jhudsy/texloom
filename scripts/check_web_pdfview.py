@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""The PDF view (web/src/pdfview.ts) and comments made from it, in headless Chromium (issue 21).
+
+A real pdflatex PDF with its SyncTeX (scripts/pdfview-fixture: three pages, a link to the last one and a
+web address; CI has no TeX, so they are kept built) is shown as a collaborator's compile:
+
+- the zoom menu: a size below 50%, Fit page (a whole page in view), Fit width;
+- the arrow keys turn pages, Home and End go to the first and last;
+- a link inside the PDF moves within it without touching the page's address (whose #fragment holds the
+  project's key), and Back returns; a web address opens in a new tab, never in place of the app;
+- Copy in the right-click menu copies the selected text;
+- text selected in the PDF and C: the comment box finds the words in the source (through SyncTeX), and
+  the comment is made on them.
+
+    cd web && npm run build && cd ..
+    uv run --extra server --with playwright python scripts/check_web_pdfview.py
+"""
+
+from __future__ import annotations
+
+import webcheck
+from webcheck import ROOT
+
+FIXTURE = ROOT / "scripts" / "pdfview-fixture"
+FILES = {"main.tex": (FIXTURE / "main.tex").read_text()}
+
+# Selects `phrase` in the text layer of page `n` (0-based), as a drag would; returns the selection's middle.
+SELECT = """([phrase, n]) => {
+  const layer = document.querySelectorAll('.pane.output .page')[n]?.querySelector('.textLayer')
+  if (!layer) return null
+  const walk = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT), nodes = []
+  let all = ''
+  while (walk.nextNode()) { nodes.push([walk.currentNode, all.length]); all += walk.currentNode.data }
+  const re = new RegExp(phrase.split(' ').map((w) => w.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&')).join('\\\\s*'))
+  const m = re.exec(all)
+  if (!m) return null
+  const at = (i, end) => { for (let k = nodes.length - 1; k >= 0; k--) if (end ? nodes[k][1] < i : nodes[k][1] <= i) return [nodes[k][0], i - nodes[k][1]] }
+  const range = document.createRange()
+  range.setStart(...at(m.index, false))
+  range.setEnd(...at(m.index + m[0].length, true))
+  const sel = getSelection()
+  sel.removeAllRanges()
+  sel.addRange(range)
+  const r = range.getBoundingClientRect()
+  return { x: r.left + r.width / 2, y: r.top + r.height / 2, text: sel.toString() }
+}"""
+
+
+def main() -> None:
+    with webcheck.Session() as s:
+        page = s.project(FILES, permissions=["clipboard-read", "clipboard-write"])
+        page.evaluate("""async ([pdf, stx]) => {
+          const r = __texloom.r
+          const [p, x, l] = await Promise.all([r.putBlob(new Uint8Array(pdf), 'output'), r.putBlob(new Uint8Array(stx), 'output'),
+            r.putBlob(new TextEncoder().encode('This is a log.'), 'output')])
+          r.out.set('latest', { pdf: p, synctex: x, log: l, ok: true, by: 'Compiler', at: Date.now() / 1000, main: 'main.tex' })
+        }""", [list((FIXTURE / "main.pdf").read_bytes()), list((FIXTURE / "main.synctex.gz").read_bytes())])
+        page.locator("button.tab", has_text="PDF").click()
+        out = page.locator(".pane.output")
+        view, pages, box = out.locator(".pdf"), out.locator(".page"), out.locator(".pagebox")
+        page.wait_for_function("() => document.querySelectorAll('.pane.output .page').length === 3"
+                               " && document.querySelector('.pane.output .textLayer')?.textContent.includes('quick')", timeout=30000)
+        s.check("the PDF's three pages are shown, from the first", pages.count() == 3 and box.input_value() == "1", f"{pages.count()} pages, at {box.input_value()}")
+
+        def at() -> str:
+            page.wait_for_timeout(400)
+            return box.input_value()
+
+        def width() -> float:
+            return pages.first.bounding_box()["width"]
+
+        # turning pages from the keyboard, once the PDF has the focus
+        view.focus()
+        page.keyboard.press("ArrowRight")
+        s.check("→ turns to the next page", at() == "2", at())
+        page.keyboard.press("End")
+        s.check("End goes to the last page", at() == "3", at())
+        page.keyboard.press("Home")
+        s.check("Home goes to the first", at() == "1", at())
+        page.keyboard.press("ArrowLeft")
+        s.check("← on the first page stays there", at() == "1", at())
+
+        # the zoom menu
+        pct, menu = out.locator("button.pct"), page.locator("[role=menu] [role=menuitem]")
+        full = width()
+
+        def choose(label: str) -> None:
+            pct.click()
+            menu.filter(has_text=label).first.click()
+            page.wait_for_timeout(800)
+
+        choose("25%")
+        s.check("25% (below 50%): the pages a quarter as wide", abs(width() / full - 0.25) < 0.03 and pct.inner_text().startswith("25%"),
+                f"{width() / full:.2f} of the width, the button says {pct.inner_text()!r}")
+        s.check("with every page in view, the page box says the first (the one at the top)", at() == "1", at())
+        choose("Fit page")
+        b, v = pages.first.bounding_box(), view.bounding_box()
+        s.check("Fit page from there: the whole of the first page in view", at() == "1" and v["y"] <= b["y"] and b["y"] + b["height"] <= v["y"] + v["height"]
+                and "fit-page" in (pct.get_attribute("class") or ""), f"at {at()}, page {b} in the view {v}")
+        view.focus()
+        before = at()
+        page.keyboard.press("ArrowDown")
+        now = at()
+        s.check("and there ↓ turns the page too", now == "2", f"from {before!r} to {now!r}, focus on {page.evaluate('() => document.activeElement.className')}")
+        choose("Fit width")
+        s.check("Fit width: back to the pane's width", abs(width() / full - 1) < 0.02, f"{width() / full:.2f}")
+        view.focus()
+        page.keyboard.press("Home")
+        at()
+
+        # links
+        address = page.url
+        inside = pages.first.locator(".annotationLayer a:not([target])")
+        web = pages.first.locator(".annotationLayer a[target]")
+        s.check("the PDF's links are there: one inside it, one to a web address", inside.count() == 1 and web.count() == 1,
+                f"{inside.count()} inside, {web.count()} web")
+        inside.click()
+        s.check("a link inside the PDF goes to its page", at() == "3", at())
+        s.check("without touching the page's address", page.url == address, page.url)
+        back = out.locator("button.pdfback")
+        s.check("and Back is offered", back.is_visible())
+        back.click()
+        s.check("Back returns to where it was, and goes", at() == "1" and back.is_hidden(), f"at {at()}, back shown={back.is_visible()}")
+
+        page.context.route("https://example.org/**", lambda r: r.fulfill(body="<p>elsewhere</p>", content_type="text/html"))
+        s.check("a web address opens in a new tab, with nothing of the app's",
+                web.get_attribute("href") == "https://example.org/texloom" and web.get_attribute("target") == "_blank"
+                and "noopener" in (web.get_attribute("rel") or ""), f"{web.get_attribute('href')} {web.get_attribute('target')} {web.get_attribute('rel')}")
+        with page.context.expect_page() as tab:
+            web.click()
+        tab.value.wait_for_load_state()
+        s.check("following it: the new tab has it, the app stays", tab.value.url == "https://example.org/texloom" and page.url == address, f"{tab.value.url} / {page.url}")
+        tab.value.close()
+
+        # Copy
+        sel = page.evaluate(SELECT, ["lazy dog", 0])
+        page.mouse.click(sel["x"], sel["y"], button="right")
+        menu.filter(has_text="Copy").first.click()
+        page.wait_for_timeout(300)
+        copied = page.evaluate("() => navigator.clipboard.readText()")
+        s.check("Copy in the right-click menu copies the selected text", copied.strip() == "lazy dog", repr(copied))
+
+        # a comment on text selected in the PDF
+        sel = page.evaluate(SELECT, ["quick brown fox jumps", 0])
+        view.focus()
+        page.keyboard.press("c")
+        card = page.locator(".pdf-comment")
+        quote = card.locator("blockquote")
+        try:
+            page.wait_for_function("() => { const q = document.querySelector('.pdf-comment blockquote'); return q && !q.textContent.includes('…') }", timeout=10000)
+        except Exception:  # noqa: BLE001
+            pass
+        s.check("C on selected text opens a comment box, which finds the words in the source", quote.inner_text() == "quick brown fox jumps",
+                quote.inner_text() if quote.count() else "no box")
+        s.check("the text stays marked meanwhile", page.locator(".pdf-pending").count() >= 1)
+        page.keyboard.type("Too many animals?")
+        page.keyboard.press(f"{webcheck.MOD}+Enter")
+        page.wait_for_timeout(800)
+        items = page.evaluate("() => [...__texloom.r.review.values()].map(m => [m.get('file'), m.get('text')])")
+        s.check("saving makes the comment, on main.tex", items == [["main.tex", "Too many animals?"]], str(items))
+        s.check("the box and its marks go", card.count() == 0 and page.locator(".pdf-pending").count() == 0)
+        page.locator("button.tab", has_text="Review").click()
+        rq = page.locator(".review-list .rcard .rquote")
+        rq.first.wait_for(timeout=5000)
+        s.check("and the Review tab shows it on those words", rq.first.inner_text().strip() == "quick brown fox jumps", rq.first.inner_text())
+        s.done()
+
+
+if __name__ == "__main__":
+    main()

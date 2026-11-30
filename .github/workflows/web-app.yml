@@ -12,6 +12,7 @@ on:
       - 'server/**'
       - 'scripts/webcheck.py'
       - 'scripts/check_web_*.py'
+      - 'scripts/pdfview-fixture/**'
       - 'scripts/check_keepalive.py'
       - 'scripts/check_resync.py'
       - 'texloom/listsync.py'
@@ -29,6 +30,7 @@ on:
       - 'server/**'
       - 'scripts/webcheck.py'
       - 'scripts/check_web_*.py'
+      - 'scripts/pdfview-fixture/**'
       - 'scripts/check_keepalive.py'
       - 'scripts/check_resync.py'
       - 'texloom/listsync.py'
@@ -75,6 +77,15 @@ jobs:
       - name: A new version of the app is offered to a tab that is already open
         if: (success() || failure()) && steps.chromium.outcome == 'success'
         run: uv run --extra server --with playwright python scripts/check_web_update.py
+      - name: "A deploy that changes only an unhashed file reaches the browser; unchanged files aren't downloaded again"
+        if: (success() || failure()) && steps.chromium.outcome == 'success'
+        run: uv run --extra server --with playwright python scripts/check_web_sw.py
+      - name: "The PDF view: zoom, Fit page and width, the keys, links and Back, Copy; a comment on text selected in it (through SyncTeX)"
+        if: (success() || failure()) && steps.chromium.outcome == 'success'
+        run: uv run --extra server --with playwright python scripts/check_web_pdfview.py
+      - name: The arXiv / journal download's dialog and the keyboard shortcuts list
+        if: (success() || failure()) && steps.chromium.outcome == 'success'
+        run: uv run --extra server --with playwright python scripts/check_web_dialogs.py
       - name: A server that stops answering is noticed (keep-alive), by the web app and the desktop helper
         if: (success() || failure()) && steps.chromium.outcome == 'success'
         run: uv run --extra server --with playwright python scripts/check_keepalive.py

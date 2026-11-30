@@ -206,6 +206,9 @@ uv run --extra server --with playwright python scripts/check_web_review.py  # th
 uv run --extra server --with playwright python scripts/check_web_pdf.py     # a compiled PDF is downloaded only while the PDF is on screen (or popped out), and only the newest
 uv run --extra server --with playwright python scripts/check_web_pdfnotes.py  # comments shaded in the PDF: opened, replied to and resolved there; the PDF downloaded with them
 uv run --extra server --with playwright python scripts/check_web_update.py  # a new version of the app is offered (Reload) to a tab that is already open
+uv run --extra server --with playwright python scripts/check_web_sw.py  # a deploy changing only an unhashed file (/cmaps) reaches the browser; unchanged files aren't fetched again
+uv run --extra server --with playwright python scripts/check_web_pdfview.py  # the PDF view (zoom, keys, links, Back, Copy) and comments on text selected in it; PDF from scripts/pdfview-fixture (make.sh rebuilds it)
+uv run --extra server --with playwright python scripts/check_web_dialogs.py  # the arXiv / journal download's dialog and the keyboard shortcuts list
 uv run --extra server --with playwright python scripts/check_keepalive.py   # a server that stops answering without closing anything is noticed (web app and desktop helper), and connected to again
 uv run --extra server --with playwright python scripts/check_resync.py      # "resync" and "recheck" from a relay: the web app and the desktop helper catch up again, and send a lost change again
 uv run --extra server --with playwright python scripts/check_web_listsync.py  # the project list: a project opened while the list syncs keeps the time it was opened

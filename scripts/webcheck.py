@@ -46,6 +46,7 @@ class Session:
     def __init__(self, extra: dict | None = None) -> None:
         self.extra = extra or {}
         self.urls: dict[str, str] = {}
+        self.served: list[tuple[str, int]] = []  # what the TeXLoom server answered: (path, status), in order (not a remote one)
         self.failed = False
         self._list_keys: set[str] = set()
         self.loop = asyncio.new_event_loop()
@@ -69,7 +70,12 @@ class Session:
                 sys.exit("Build the web app first: cd web && npm run build")
             self._pg = testdb.running()
             db = self._pg.__enter__()
-            apps.insert(0, ("texloom", make_app(Settings(db, dist, data=Path(self._tmp.name)))))
+            app = make_app(Settings(db, dist, data=Path(self._tmp.name)))
+
+            async def note(request, response):
+                self.served.append((request.path, response.status))
+            app.on_response_prepare.append(note)
+            apps.insert(0, ("texloom", app))
 
         async def start():
             runners = []
@@ -130,10 +136,10 @@ class Session:
         p.add_init_script(f"try {{ for (const [k, v] of Object.entries({json.dumps(items)})) localStorage.setItem(k, v) }} catch {{}}")  # (none on about:blank)
         return p
 
-    def project(self, files: dict[str, str] | None = None, storage: dict[str, str] | None = None, name: str = "Tester"):
-        """A new project (not compiled in the browser), with these files, open in a new page."""
+    def project(self, files: dict[str, str] | None = None, storage: dict[str, str] | None = None, name: str = "Tester", **kw):
+        """A new project (not compiled in the browser), with these files, open in a new page (`kw`: the page's, as for page())."""
         from texloom.crypto import Keys
-        p = self.page(storage)
+        p = self.page(storage, **kw)
         p.link = Keys.generate().link(self.urls["texloom"])  # (for a collaborator to open)
         p.goto(p.link)
         p.wait_for_selector("dialog[open] button:has-text('Start')", timeout=30000)

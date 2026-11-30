@@ -19,15 +19,13 @@ running it on several machines, in [CLUSTER.md](CLUSTER.md). Several relays at o
 1. **[Comments in your own editor](https://github.com/jhudsy/texloom/issues/36)**, further, if `texloom lsp` and
    the VS Code extension are used: live updates in VS Code, and a standalone VS Code extension with the web app's
    collaboration.
-2. **[A PDF of the changes between two versions](https://github.com/jhudsy/texloom/issues/4)**, like
-   `latexdiff`. 2–3 days; builds on the export's merging into one file.
-3. **Project list passwords that resist offline guessing better** (no issue yet): today a list
+2. **Project list passwords that resist offline guessing better** (no issue yet): today a list
    password's secret is scrypt (N=2^17) of the password, salted with the username, so whoever holds
    a server's data can guess passwords offline, slowed only by scrypt and the strength check.
    Either a memory-hard KDF tuned harder (Argon2id, which `@noble/hashes` and `cryptography` both
    have), as a v2 secret alongside v1, or an OPRF with the server (OPAQUE-style), so guesses need the
    server and can be rate-limited. Needs both clients and the server; 2–4 days.
-4. **Relays added and replaced by themselves** (no issue yet): from load (connections per relay, CPU) and health (a
+3. **Relays added and replaced by themselves** (no issue yet): from load (connections per relay, CPU) and health (a
    relay unwell for minutes is replaced), through a provider's API. Relays first, since they're the tier that grows
    with people; today `deploy/cluster.py` adds and retires machines when told.
 
@@ -35,10 +33,6 @@ running it on several machines, in [CLUSTER.md](CLUSTER.md). Several relays at o
 
 Not broken, but costing more the longer it's left (label `tech-debt`), roughly most useful first:
 
-- **[Browser checks for the PDF view, comments from the PDF, the service worker and the arXiv
-  download](https://github.com/jhudsy/texloom/issues/21)**: the kept browser checks cover the git hosts, Dropbox,
-  the Review tab, comments shaded in the PDF, when PDFs are fetched, the new-version notice and project lists. Still without one: the PDF
-  viewer's controls (zoom, pages, links), comments from the PDF, working offline and the arXiv download.
 - **[Code kept for older apps and data](https://github.com/jhudsy/texloom/issues/27)**: each place is marked and listed
   (`scripts/check_compat.py`, DESIGN.md). Everything up to 0.4.33 is gone except the shim that keeps an app too old to say its
   version (before 0.4.30) from reconnecting every second when refused, which goes once the admin page shows none connect.
@@ -49,6 +43,9 @@ Not broken, but costing more the longer it's left (label `tech-debt`), roughly m
 
 Decided to wait; each says when to revisit it.
 
+- **[A PDF of the changes between two versions](https://github.com/jhudsy/texloom/issues/4)**: with `latexdiff` itself,
+  the standard tool, not one of our own. It loads in the in-browser engine's Perl but overflows that Perl's stack on any
+  comparison; revisit with a Perl built with a larger stack (notes on the branch `latexdiff-in-browser`).
 - **[The TeX engine from a CDN](https://github.com/jhudsy/texloom/issues/15)**: most of the traffic, off the relay;
   when monthly traffic nears what the server's hosting includes. The server stays self-contained: first a
   pull-through cache in front of the whole site (no TeXLoom change, but it sees all traffic's metadata), or an
