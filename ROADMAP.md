@@ -28,8 +28,8 @@ running it on several machines, in [CLUSTER.md](CLUSTER.md). A standby switched 
    runs as a cluster of one. On machines of one size, three carried what one server did, and six (the database on two
    of its own, four relays) twice that (CLUSTER.md, "Load"): a cluster buys staying up first, so one server stays the
    default. Left, for when it's needed:
-   - read copies of the database for catch-ups, if measurements ever show reads are the load (on 1-CPU machines
-     the relays filled first: CLUSTER.md, "Load"). Projects split across database groups, for past what one
+   - [read copies of the database for catch-ups](https://github.com/jhudsy/texloom/issues/59), if measurements
+     ever show reads are the load (on 1-CPU machines the relays filled first: CLUSTER.md, "Load"). Projects split across database groups, for past what one
      primary can write, are done ([#58](https://github.com/jhudsy/texloom/issues/58); CLUSTER.md, "Database
      groups").
 
