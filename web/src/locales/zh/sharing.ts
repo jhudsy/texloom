@@ -51,6 +51,8 @@ const zh: Catalog = {
   'Show your owner link': '显示您的所有者链接',
   '{{name}} can no longer edit, but their link still lets them read new changes. To stop that, open the project on {{server}} and move it to new keys there.': '{{name}} 已无法编辑，但其链接仍可读取新的更改。要阻止这一点，请在 {{server}} 上打开项目并在那里将其移至新密钥。',
   'You own this project.': "这个项目归你所有。",
+  "Template link": "模板链接",
+  "Whoever opens it gets a new project of their own, starting from this project’s current files: for handing out a template or a starting point. Like the read-only link, it lets them read this project.": "打开它的人会得到一个属于自己的新项目，从此项目当前的文件开始：用于分发模板或起点。与只读链接一样，它允许对方读取此项目。",
 }
 
 export default zh

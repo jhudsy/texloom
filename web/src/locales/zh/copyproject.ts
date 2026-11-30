@@ -12,6 +12,10 @@ const zh: Catalog = {
   'Copying… ({{done}} of {{total}})': '正在复制…（{{done}}/{{total}}）',
   'Couldn’t copy the project: {{err}}': '无法复制项目：{{err}}',
   'The copy is missing {{n}} files whose content isn’t available right now: {{files}}': { other: '副本缺少 {{n}} 个目前无法获取内容的文件：{{files}}' },
+  "A new project of your own, with its own links, starting from the current files and settings of “{{name}}”. It counts towards your storage.": "一个属于你自己的新项目，拥有自己的链接，从“{{name}}”当前的文件和设置开始。它会占用你的存储空间。",
+  "Opening the template…": "正在打开模板…",
+  "Couldn’t open the template: {{err}}": "无法打开模板：{{err}}",
+  "This template’s files aren’t available right now. If it has no server copy, someone who has it needs to be online.": "此模板的文件目前不可用。如果它在服务器上没有副本，需要有拥有它的人在线。",
 }
 
 export default zh

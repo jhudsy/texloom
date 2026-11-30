@@ -12,6 +12,10 @@ const fr: Catalog = {
   'Copying… ({{done}} of {{total}})': 'Copie en cours… ({{done}} sur {{total}})',
   'Couldn’t copy the project: {{err}}': 'Impossible de copier le projet : {{err}}',
   'The copy is missing {{n}} files whose content isn’t available right now: {{files}}': ['Il manque à la copie {{n}} fichier dont le contenu n’est pas disponible pour le moment : {{files}}', 'Il manque à la copie {{n}} fichiers dont le contenu n’est pas disponible pour le moment : {{files}}'],
+  "A new project of your own, with its own links, starting from the current files and settings of “{{name}}”. It counts towards your storage.": "Un nouveau projet à vous, avec ses propres liens, à partir des fichiers et réglages actuels de « {{name}} ». Il compte dans votre stockage.",
+  "Opening the template…": "Ouverture du modèle…",
+  "Couldn’t open the template: {{err}}": "Impossible d’ouvrir le modèle : {{err}}",
+  "This template’s files aren’t available right now. If it has no server copy, someone who has it needs to be online.": "Les fichiers de ce modèle ne sont pas disponibles pour le moment. S’il n’a pas de copie sur le serveur, quelqu’un qui l’a doit être en ligne.",
 }
 
 export default fr

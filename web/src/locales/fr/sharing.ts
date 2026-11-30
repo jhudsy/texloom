@@ -78,6 +78,8 @@ const fr: Catalog = {
   'Show your owner link': 'Afficher votre lien de propriétaire',
   '{{name}} can no longer edit, but their link still lets them read new changes. To stop that, open the project on {{server}} and move it to new keys there.': '{{name}} ne peut plus modifier, mais son lien lui permet encore de lire les nouvelles modifications. Pour l’en empêcher, ouvrez le projet sur {{server}} et déplacez-le vers de nouvelles clés là-bas.',
   'You own this project.': "Ce projet vous appartient.",
+  "Template link": "Lien de modèle",
+  "Whoever opens it gets a new project of their own, starting from this project’s current files: for handing out a template or a starting point. Like the read-only link, it lets them read this project.": "Qui l’ouvre obtient un nouveau projet à lui, à partir des fichiers actuels de ce projet : pour distribuer un modèle ou un point de départ. Comme le lien en lecture seule, il permet de lire ce projet.",
 }
 
 export default fr

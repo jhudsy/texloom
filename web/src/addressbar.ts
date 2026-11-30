@@ -43,6 +43,17 @@ function forKnown(project: string, fragment: string): string {
   return fragmentFor(own, keep ? mine : linked)
 }
 
+/** A template link (Share: “Template link”): a read-only link with c=1, which makes a copy of the
+ *  project instead of opening it (copyproject.ts). Taken out of the address bar; null for any other. */
+export function templateFromAddress(): Opened | null {
+  const fragment = location.hash.slice(1)
+  const params = new URLSearchParams(fragment)
+  if (params.get('c') !== '1' || !params.get('p') || !params.get('k')) return null
+  history.replaceState(null, '', location.pathname + location.search)
+  const found = opened(fragment)
+  return found && { keys: new Keys(found.keys.project, found.keys.key, null), server: found.server } // (read-only, whatever the link held)
+}
+
 /** The project the address opens: null if none, 'no-key' if this browser doesn't have its keys. */
 export function projectFromAddress(): Opened | 'no-key' | null {
   const fragment = location.hash.slice(1)

@@ -86,6 +86,9 @@ jobs:
       - name: The arXiv / journal download's dialog and the keyboard shortcuts list
         if: (success() || failure()) && steps.chromium.outcome == 'success'
         run: uv run --extra server --with playwright python scripts/check_web_dialogs.py
+      - name: "A template link: whoever opens it gets a project of their own from it, and nothing of the template stays"
+        if: (success() || failure()) && steps.chromium.outcome == 'success'
+        run: uv run --extra server --with playwright python scripts/check_web_template.py
       - name: A server that stops answering is noticed (keep-alive), by the web app and the desktop helper
         if: (success() || failure()) && steps.chromium.outcome == 'success'
         run: uv run --extra server --with playwright python scripts/check_keepalive.py

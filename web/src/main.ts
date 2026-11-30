@@ -1,5 +1,7 @@
 // TeXLoom web app entry: the start page or a project, whichever the address asks for.
-import { missingKeysDialog, projectFromAddress } from './addressbar'
+import { missingKeysDialog, projectFromAddress, templateFromAddress } from './addressbar'
+import { copyFromTemplate } from './copyproject'
+import { prefs } from './settings'
 import { handleListHash, takeListHash } from './listdialog'
 import { startListSync } from './listsync'
 import { watchForNewVersion } from './updatenotice'
@@ -20,7 +22,8 @@ if ('serviceWorker' in navigator && !noSW && (location.protocol === 'https:' || 
 window.addEventListener('hashchange', () => location.reload())
 const pdfWindowFor = pdfWindowProject() // this page is only a window showing a project's PDF
 const listHash = pdfWindowFor ? null : takeListHash()
-const opened = (() => { try { return projectFromAddress() } catch (e) { alert(e); return null } })()
+const template = pdfWindowFor ? null : (() => { try { return templateFromAddress() } catch (e) { alert(e); return null } })()
+const opened = template ? null : (() => { try { return projectFromAddress() } catch (e) { alert(e); return null } })()
 const openedProject = opened === 'no-key' ? null : opened
 
 // Last, so that everything above is defined by the time the page is built.
@@ -31,4 +34,5 @@ else {
   startListSync(() => refreshProjects())
   if (listHash) handleListHash(listHash)
   if (opened === 'no-key') missingKeysDialog()
+  if (template) void copyFromTemplate(template.keys, template.server, prefs.name)
 }

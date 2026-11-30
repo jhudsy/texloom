@@ -152,6 +152,9 @@ export function shareDialog(r: Replica, server: string, me: string) {
     who.length ? h('p', { class: 'who' }, who.join(' · ')) : null,
     ...ownerPart,
     h('h4', {}, t('Read-only link')), copyRow(keys.link(server, false), invitation(r, keys.link(server, false), 'read', me)),
+    h('details', { class: 'template-link' }, h('summary', {}, t('Template link')),
+      h('p', { class: 'muted small' }, t('Whoever opens it gets a new project of their own, starting from this project’s current files: for handing out a template or a starting point. Like the read-only link, it lets them read this project.')),
+      copyRow(`${keys.link(server, false)}&c=1`)),
     ownerLink,
     h('p', { class: 'muted small' }, t('“Email…” opens your own email app. The link travels in that email (not through this server), so anyone who can read the email can open the project.')),
     h('p', { class: 'muted small' }, t('Keys stay in the part after “#”, which is never sent to the server.') +

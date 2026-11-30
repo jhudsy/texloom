@@ -32,7 +32,8 @@ in step with an ordinary folder on your computer.
 - In English, French, German, Spanish, Brazilian Portuguese or Simplified Chinese: the browser's language is used, or choose one in Settings (the
   desktop app follows the system language, or the one chosen in its Settings).
 - Start from templates, or import a `.zip` (e.g. from Overleaf) or an arXiv paper's source.
-- Read-only links, and personal edit links that can be revoked one by one.
+- Read-only links, personal edit links that can be revoked one by one, and template links that
+  give whoever opens them a copy of their own.
 - The server is a single Python process, with an SQLite file or PostgreSQL as its database
   ([INSTALL.md](INSTALL.md)), or several on several machines that take over from each other
   ([CLUSTER.md](CLUSTER.md)).
@@ -111,6 +112,11 @@ password manager works well.
   is copied into a new project with new keys, files are re-encrypted, the old server copy is
   deleted, and you send new links to the people who should keep access.
 - The **read-only link** can be given to anyone. Only the owner can switch off server storage.
+- A **template link** (under the read-only link) gives whoever opens it a new project of their own,
+  starting from the project's current files and settings: a paper or thesis template, exercise sheets, a lab's
+  starting point. The project itself isn't added to their list, and nothing of it stays in their browser.
+  It's the read-only link with `c=1`, so it also lets them read the project; the desktop app opens it as a
+  read-only link.
 
 **Send links from Share, not the address bar.** In the web app the address bar shows only the
 project's id. The keys stay in the browser, so a copied address opens nothing for anyone else (it

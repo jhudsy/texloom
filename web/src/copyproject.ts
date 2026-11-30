@@ -6,7 +6,7 @@ import { dialog, h, sleep } from './dom'
 import { t, tn } from './i18n'
 import { cleanPath } from './projectfiles'
 import { projects } from './projects'
-import { Replica } from './replica'
+import { Replica, forgetLocalCopy } from './replica'
 import { awayServer, fragmentFor } from './servers'
 import { chooseNewProject, chooseServer } from './storagenotice'
 import { quiet } from './quiet'
@@ -55,21 +55,28 @@ async function fetchSource(keys: Keys, server: string): Promise<Replica> {
   return from
 }
 
-/** Ask for a name, make the copy and open it. Give `replica` when the project is already open. */
-export function copyDialog(source: { name: string; by: string; server: string } & ({ replica: Replica } | { keys: Keys })) {
-  const nameIn = h('input', { value: t('Copy of {{name}}', { name: source.name }), 'aria-label': t('Name of the copy') })
+/** Ask for a name, make the copy and open it. Give `replica` when the project is already open.
+ *  `template`: the copy is made from a template link (copyFromTemplate). `after` runs once, when the
+ *  dialog is done with the source (before the copy opens, or on closing without one). */
+export function copyDialog(source: { name: string; by: string; server: string; template?: boolean } & ({ replica: Replica } | { keys: Keys }), after?: () => Promise<void>) {
+  const nameIn = h('input', { value: source.template ? source.name : t('Copy of {{name}}', { name: source.name }), 'aria-label': t('Name of the copy') })
   const status = h('p', { class: 'muted small', role: 'status' })
   const cancel = h('button', { onclick: () => dlg.close() }, t('Cancel'))
-  const go = h('button', { class: 'primary', onclick: () => run() }, t('Make a copy'))
+  const go = h('button', { class: 'primary', onclick: () => run() }, source.template ? t('Create project') : t('Make a copy'))
   let busy = false
+  let finished: Promise<void> | null = null
+  const finish = () => (finished ??= (after?.() ?? Promise.resolve()).catch((e) => quiet('the source is left as it is', e)))
   const dlg = dialog('settings',
-    h('h3', {}, t('Make a copy')),
-    h('p', {}, t('The copy is a new project of your own, with its own links. It starts with the current files and settings, without the history, comments or collaborators, and it counts towards your storage.')),
+    h('h3', {}, source.template ? t('Start from a template') : t('Make a copy')),
+    h('p', {}, source.template
+      ? t('A new project of your own, with its own links, starting from the current files and settings of “{{name}}”. It counts towards your storage.', { name: source.name })
+      : t('The copy is a new project of your own, with its own links. It starts with the current files and settings, without the history, comments or collaborators, and it counts towards your storage.')),
     h('label', {}, t('Name'), nameIn),
     status,
     h('div', { class: 'row end' }, cancel, go),
   )
   dlg.addEventListener('cancel', (e) => { if (busy) e.preventDefault() })
+  dlg.addEventListener('close', () => { void finish() })
   nameIn.select()
   nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); run() } })
 
@@ -97,6 +104,7 @@ export function copyDialog(source: { name: string; by: string; server: string } 
       if (storage === 'relay') setString(`texloom.newRelay.${keys.project}`, '1')
       projects.update(keys.project, { fragment: keys.fragment(), server: awayServer(server), writable: true, at: Date.now(), name, storage, createdBy: source.by || undefined })
       if (missing.length) alert(tn(missing.length, 'The copy is missing {{n}} file whose content isn’t available right now: {{files}}', 'The copy is missing {{n}} files whose content isn’t available right now: {{files}}', { files: missing.slice(0, 5).join(', ') }))
+      await finish()
       location.hash = fragmentFor(keys.fragment(), server)
     } catch (e) {
       status.textContent = t('Couldn’t copy the project: {{err}}', { err: (e as Error).message })
@@ -106,4 +114,38 @@ export function copyDialog(source: { name: string; by: string; server: string } 
       if (from && !('replica' in source)) await from.close().catch((e) => quiet('the project copied from is closed either way', e))
     }
   }
+}
+
+/** A template link (#p=…&k=…&c=1, addressbar.ts): fetch the project read-only and offer a copy of it,
+ *  never opening it as a project or listing it. Unless it's already one of this browser's projects,
+ *  nothing of it stays here afterwards. */
+export async function copyFromTemplate(keys: Keys, server: string, by: string) {
+  const listed = projects.list().some((x) => x.project === keys.project)
+  let from: Replica | null = null
+  let cancelled = false
+  const tidy = async () => {
+    await from?.close().catch((e) => quiet('closed either way', e))
+    if (!listed) await forgetLocalCopy(keys.project).catch((e) => quiet('left for the browser to clear', e))
+  }
+  const wait = dialog('settings',
+    h('h3', {}, t('Start from a template')),
+    h('p', { class: 'muted', role: 'status' }, t('Opening the template…')),
+    h('div', { class: 'row end' }, h('button', { onclick: () => { cancelled = true; wait.close() } }, t('Cancel'))))
+  try {
+    from = await fetchSource(keys, server)
+  } catch (e) {
+    wait.close()
+    alert(t('Couldn’t open the template: {{err}}', { err: (e as Error).message }))
+    await tidy()
+    return
+  }
+  if (cancelled) { await tidy(); return }
+  wait.close()
+  if (!hasFiles(from)) {
+    alert(t('This template’s files aren’t available right now. If it has no server copy, someone who has it needs to be online.'))
+    await tidy()
+    return
+  }
+  const name = String(from.meta.get('name') ?? '').trim().slice(0, 80) || t('Untitled project')
+  copyDialog({ name, by, server, replica: from, template: true }, tidy)
 }
