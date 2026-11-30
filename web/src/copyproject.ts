@@ -69,9 +69,10 @@ export function copyDialog(source: { name: string; by: string; server: string; t
   const dlg = dialog('settings',
     h('h3', {}, source.template ? t('Start from a template') : t('Make a copy')),
     h('p', {}, source.template
-      ? t('A new project of your own, with its own links, starting from the current files and settings of “{{name}}”. It counts towards your storage.', { name: source.name })
+      ? t('You’ll get your own copy of “{{name}}” to edit and share. Your changes stay in your copy: the template itself isn’t changed, and later updates to the template won’t reach your copy.', { name: source.name })
       : t('The copy is a new project of your own, with its own links. It starts with the current files and settings, without the history, comments or collaborators, and it counts towards your storage.')),
-    h('label', {}, t('Name'), nameIn),
+    source.template ? h('p', { class: 'muted small' }, t('Like any project, your copy is saved on the server, encrypted, and uses some of your storage.')) : null,
+    h('label', { class: 'field' }, source.template ? t('Name of your project') : t('Name'), nameIn),
     status,
     h('div', { class: 'row end' }, cancel, go),
   )
