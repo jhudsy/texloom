@@ -529,6 +529,10 @@ dialog.dlg .taglist label { display: flex; flex-direction: row; align-items: cen
 .pdf-note.hot { background: rgb(255 196 0 / .7); }
 .pdf-note.suggestion.hot { background: rgb(100 150 255 / .55); }
 .pdf.on-note .textLayer span, .pdf.on-note .textLayer { cursor: pointer; }
+/* a comment on the preamble: a speech bubble in the first page's top-left margin */
+.pdf-note.pin { mix-blend-mode: normal; box-shadow: none; border-radius: 4px; background: #ffd640 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 5h16v11H9l-5 4z' fill='none' stroke='%23614500' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E") center / 75% no-repeat; }
+.pdf-note.pin.suggestion { background-color: #9ec4ff; }
+.pdf-note.pin.hot { outline: 2px solid #d99a00; }
 .pdfnotes-btn[hidden] { display: none; }
 .pdfnotes-btn:not(.on) { opacity: .65; }
 .pdf-note-card .pdf-note-head { display: flex; align-items: center; gap: 6px; }

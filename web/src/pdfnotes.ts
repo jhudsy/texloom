@@ -9,7 +9,7 @@ import { Util, type PDFDocumentProxy } from 'pdfjs-dist'
 import { t, tn, tNodes, locale } from './i18n'
 import { h } from './dom'
 import { getString, setString } from './store'
-import { anchorInPdf, type PdfBox, type TextRun } from './pdfanchor'
+import { anchorInPdf, sourceWords, type PdfBox, type TextRun } from './pdfanchor'
 import { quiet } from './quiet'
 
 /** A comment or suggestion as the PDF shows it. */
@@ -24,6 +24,7 @@ export interface PdfNote {
   source: string // the source text it's on, as it is now
   replies: { by: string; signed: string | null; at: number; text: string }[]
   near: PdfBox | null // SyncTeX's box for its first line
+  whole: boolean // on the preamble (before \begin{document}): about the whole document, say
 }
 
 /** What the card's buttons do. Without `reply` and `resolve` (a read-only link), they aren't there. */
@@ -34,8 +35,9 @@ export interface NoteActions {
 }
 
 /** A comment placed in the PDF: a box per line of its text. `exact` false: its words weren't found,
- *  so the line SyncTeX gives is shaded instead. */
-export interface Placed { note: PdfNote; boxes: PdfBox[]; exact: boolean }
+ *  so the line SyncTeX gives is shaded instead. `pin`: one on the preamble whose words aren't in the
+ *  PDF (\usepackage, say), shown as a marker in the first page's top-left margin; its one box is the marker. */
+export interface Placed { note: PdfNote; boxes: PdfBox[]; exact: boolean; pin: boolean }
 
 interface Host {
   el: HTMLElement
@@ -46,6 +48,9 @@ interface Host {
 
 const KEY = 'texloom.pdfNotes' // shown (the default) or hidden, remembered in this browser
 const PAD = 1 // PDF points around the words
+// the preamble's markers: in the first page's top-left margin, side by side (PDF points)
+const PIN = 16, PIN_GAP = 4, PIN_AT = 10
+const TOP: PdfBox = { page: 1, x: 0, y: 0, w: 0, h: 0 }
 
 /** Put `box` (position: fixed) beside the `rects` it is about: below them, else above them, else
  *  wherever it fits in `view`; never covering them if it can help it. */
@@ -117,7 +122,7 @@ export class PdfNotes {
   async placements(): Promise<Placed[]> {
     await this.placing
     return this.notes.map((n) => this.placed.get(n.id)).filter((p): p is Placed & { key: string } => !!p?.boxes.length)
-      .map(({ note, boxes, exact }) => ({ note, boxes, exact }))
+      .map(({ note, boxes, exact, pin }) => ({ note, boxes, exact, pin }))
   }
 
   /** The view scrolled or resized: the open card follows its text. */
@@ -163,13 +168,25 @@ export class PdfNotes {
       const key = `${note.source}\n${note.near ? `${note.near.page}:${Math.round(note.near.y)}` : ''}`
       const was = this.placed.get(note.id)
       if (was?.key === key) { was.note = note; continue }
+      if (note.whole) {
+        // the preamble: its words on the first page if they're there (\title, \author), else a marker
+        const words = sourceWords(note.source).length >= 2 ? anchorInPdf(note.source, [{ page: 1, runs: await this.pageText(1) }], TOP) : null
+        if (gen !== this.gen) return
+        this.placed.set(note.id, { note, key, boxes: words ?? [], exact: true, pin: !words })
+        continue
+      }
       // the pages around SyncTeX's line (the source may have moved a little since the compile);
       // without SyncTeX, every page of a document that isn't too long
       const around = note.near ? [note.near.page - 1, note.near.page, note.near.page + 1] : pages <= 60 ? Array.from({ length: pages }, (_, i) => i + 1) : []
       const text = await Promise.all(around.filter((p) => p >= 1 && p <= pages).map(async (page) => ({ page, runs: await this.pageText(page) })))
       if (gen !== this.gen) return
       const boxes = anchorInPdf(note.source, text, note.near)
-      this.placed.set(note.id, { note, key, boxes: boxes ?? (note.near ? [note.near] : []), exact: !!boxes })
+      this.placed.set(note.id, { note, key, boxes: boxes ?? (note.near ? [note.near] : []), exact: !!boxes, pin: false })
+    }
+    let i = 0
+    for (const note of this.notes) {
+      const p = this.placed.get(note.id)
+      if (p?.pin) p.boxes = [{ page: 1, x: PIN_AT + i++ * (PIN + PIN_GAP), y: PIN_AT, w: PIN, h: PIN }]
     }
     this.draw()
   }
@@ -183,18 +200,18 @@ export class PdfNotes {
     this.button.classList.toggle('on', this.on)
     this.button.setAttribute('aria-pressed', String(this.on))
     this.button.title = (this.on ? t('Comments are shaded in the PDF: click one to read and answer it. Click here to hide them.') : t('Show the comments in the PDF'))
-      + (missing ? ` ${tn(missing, '({{n}} more isn’t in this PDF: on the preamble, say, or on text new since the last compile.)', '({{n}} more aren’t in this PDF: on the preamble, say, or on text new since the last compile.)')}` : '')
+      + (missing ? ` ${tn(missing, '({{n}} more isn’t in this PDF: its text is new since the last compile, or not in this document.)', '({{n}} more aren’t in this PDF: their text is new since the last compile, or not in this document.)')}` : '')
     this.host.pages().forEach((p, i) => {
       let layer = p.wrap.querySelector<HTMLElement>(':scope > .pdf-notes')
       if (!layer) { layer = h('div', { class: 'pdf-notes' }); p.wrap.firstElementChild?.after(layer) } // over the drawn page, under its text
       const height = p.points * p.ratio
       layer.replaceChildren(...(this.on ? shown : []).flatMap((n) => {
-        const { boxes, exact } = this.placed.get(n.id)!
+        const { boxes, exact, pin } = this.placed.get(n.id)!
         return boxes.filter((b) => b.page === i + 1).map((b) => {
           // (on the page: SyncTeX's box for a displayed equation's line can run past its edge)
           const x0 = Math.max(0, b.x - PAD), x1 = Math.min(p.points, b.x + b.w + PAD), y0 = Math.max(0, b.y - PAD), y1 = Math.min(height, b.y + b.h + PAD)
           return h('div', {
-            class: `pdf-note ${n.kind}${exact ? '' : ' line'}${n.id === this.hot || n.id === this.card?.id ? ' hot' : ''}`, 'data-id': n.id,
+            class: `pdf-note ${n.kind}${exact ? '' : ' line'}${pin ? ' pin' : ''}${n.id === this.hot || n.id === this.card?.id ? ' hot' : ''}`, 'data-id': n.id,
             style: `left:${(x0 / p.points) * 100}%;top:${(y0 / height) * 100}%;width:${((x1 - x0) / p.points) * 100}%;height:${((y1 - y0) / height) * 100}%`,
           })
         })
@@ -282,6 +299,7 @@ export class PdfNotes {
         n.kind === 'comment' ? h('div', { class: 'rtext' }, n.text)
           : h('div', { class: 'rtext' }, ...tNodes('Replace {{old}} with {{new}}', { old: h('del', {}, n.quote.slice(0, 300)), new: h('ins', {}, n.text.slice(0, 300) || '∅') })),
         exact ? null : h('p', { class: 'muted small' }, t('Its exact words aren’t in this PDF (maths or a table, say), so the line it’s on is shaded.')),
+        n.whole ? h('p', { class: 'muted small' }, t('On the preamble:'), ' ', h('code', {}, n.quote.length > 120 ? `${n.quote.slice(0, 120)}…` : n.quote)) : null,
         ...n.replies.map((rp) => h('div', { class: 'rreply' }, author(String(rp.by).slice(0, 64), rp.signed), ` ${rp.text}`, h('span', { class: 'muted small' }, ` · ${when(rp.at)}`)))))
       buttons.replaceChildren(...some(
         h('button', { onclick: () => this.actions?.source(id), title: n.kind === 'suggestion' ? t('Accept or reject it in the editor') : t('Show it in the editor') }, t('Show in source')),

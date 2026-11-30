@@ -151,11 +151,11 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
       if (!texts.has(it.file)) texts.set(it.file, yt.toString())
       const src = texts.get(it.file)!
       const note = { id: it.id, kind: it.kind, by: it.by, signed: it.signed, at: it.at, text: it.text, quote: it.quote, replies: it.replies }
-      // the preamble (\usepackage and the like) makes no text: nothing to shade, however near SyncTeX's first line is
+      // the preamble (\usepackage and the like) mostly makes no text, and SyncTeX's nearest line would be the document's first
       const begin = src.indexOf('\\begin{document}')
-      if (begin >= 0 && rg.to <= begin) return [{ ...note, source: '', near: null }] // (counted as not in the PDF)
+      if (begin >= 0 && rg.to <= begin) return [{ ...note, source: src.slice(rg.from, rg.to), near: null, whole: true }] // (pdfnotes.ts: its words on the first page, else a marker)
       const line = src.slice(0, rg.from).split('\n').length
-      return [{ ...note, source: src.slice(rg.from, rg.to), near: st?.toPdf(it.file, line) ?? null }]
+      return [{ ...note, source: src.slice(rg.from, rg.to), near: st?.toPdf(it.file, line) ?? null, whole: false }]
     })
   }
   let notesTimer: ReturnType<typeof setTimeout> | undefined

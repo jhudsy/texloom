@@ -37,7 +37,8 @@ def pdf_objects(data: bytes) -> bytes:
 def main() -> None:
     with webcheck.Session() as s:
         page = s.project(FILES)
-        notes = page.locator(".pane.output .pdf-note")
+        notes = page.locator(".pane.output .pdf-note:not(.pin)")
+        pins = page.locator(".pane.output .pdf-note.pin")
         button = page.locator(".pane.output .pdfnotes-btn")
         compile_as(page, TEXT)
         page.wait_for_selector(".pane.output canvas", timeout=20000)
@@ -62,7 +63,7 @@ def main() -> None:
         share = box["width"] / words["width"] if box and words else 0
         s.check("over its words, not the whole line", 0.4 < share < 0.75, f"{share:.2f} of the page's width")
 
-        # a comment on the preamble: nothing of it is in the PDF, so it isn't shaded anywhere (not on the first line of text)
+        # a comment on the preamble whose words aren't in the PDF: a marker in the first page's top-left margin, not on its first line
         i = FILES["main.tex"].index("\\usepackage{url}")
         select(page, "main.tex", i, i + len("\\usepackage{url}"))
         page.keyboard.press(f"{MOD}+Alt+m")
@@ -71,9 +72,11 @@ def main() -> None:
         page.keyboard.press(f"{MOD}+Enter")
         page.locator("button.tab", has_text="PDF").click()
         page.wait_for_timeout(1000)
-        s.check("a comment on the preamble isn't shaded", notes.count() == 1, f"{notes.count()} shaded")
-        s.check("the button counts what's shaded, and says one more isn't in this PDF",
-                button.inner_text().strip().endswith("1") and "1 more" in (button.get_attribute("title") or ""), f"{button.inner_text()!r} {button.get_attribute('title')!r}")
+        pin, first = pins.first.bounding_box() if pins.count() else None, page.locator(".pane.output .page").first.bounding_box()
+        s.check("a comment on the preamble is a marker in the first page's top-left margin, not shading its text",
+                notes.count() == 1 and pins.count() == 1 and pin is not None and pin["x"] - first["x"] < 0.1 * first["width"] and pin["y"] - first["y"] < 0.1 * first["height"],
+                f"{notes.count()} shaded, {pins.count()} markers at {pin} on {first}")
+        s.check("the button counts both", button.inner_text().strip().endswith("2"), button.inner_text())
         box = notes.first.bounding_box()
 
         page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
@@ -102,10 +105,11 @@ def main() -> None:
         s.check("downloading with the comments: a PDF", data.startswith(b"%PDF-"), str(data[:8]))
         s.check("with a highlight on the page, the comment and its reply as its note",
                 b"/Highlight" in objs and hexed in objs.upper(), f"highlight={b'/Highlight' in objs} text={hexed in objs.upper()}")
+        s.check("and the preamble's comment as a sticky note", re.search(rb"/Subtype\s*/Text\b", objs) is not None)
         s.check("named so as not to replace the plain one", "(comments)" in dl.value.suggested_filename, dl.value.suggested_filename)
 
         button.click()
-        s.check("the button hides them", notes.count() == 0 and button.get_attribute("aria-pressed") == "false")
+        s.check("the button hides them, markers too", notes.count() == 0 and pins.count() == 0 and button.get_attribute("aria-pressed") == "false")
         button.click()
         notes.first.wait_for(timeout=5000)
         b = notes.first.bounding_box()

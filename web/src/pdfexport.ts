@@ -1,6 +1,7 @@
 // The PDF with the project's open comments in it as the PDF's own comments: a highlight over the
 // text, with the comment and its replies as its note, which Acrobat, Preview, Zotero, browsers' PDF
-// viewers and the like show. For sending to someone who doesn't use TeXLoom. Where each comment is
+// viewers and the like show (a comment on the preamble whose words aren't in the PDF: a sticky note in the
+// first page's top-left margin). For sending to someone who doesn't use TeXLoom. Where each comment is
 // comes from the PDF view (pdfnotes.ts), so it is what the shading shows. pdf-lib is loaded only
 // when this is asked for (output.ts imports this module then).
 import { PDFDocument, PDFHexString, PDFString } from 'pdf-lib'
@@ -21,6 +22,17 @@ export async function pdfWithComments(pdf: Uint8Array, placed: Placed[]): Promis
   const doc = await PDFDocument.load(pdf, { updateMetadata: false })
   const pages = doc.getPages(), ctx = doc.context
   for (const p of placed) {
+    const about = { T: PDFHexString.fromText(p.note.by), Contents: PDFHexString.fromText(noteText(p)), M: PDFString.fromDate(new Date(p.note.at)) }
+    if (p.pin) { // on the preamble, its words not in the PDF: a note in the first page's top-left margin, as the view shows it
+      const page = pages[0], b = p.boxes[0]
+      if (!page || !b) continue
+      const crop = page.getCropBox(), x = num(crop.x + b.x), top = num(crop.y + crop.height - b.y)
+      page.node.addAnnot(ctx.register(ctx.obj({
+        Type: 'Annot', Subtype: 'Text', Name: 'Comment', Open: false, F: 4, Rect: [x, num(top - b.h), num(x + b.w), top], C: COLOURS[p.note.kind],
+        ...about, NM: PDFHexString.fromText(`texloom-${p.note.id}`),
+      })))
+      continue
+    }
     // one highlight on each page the comment's text is on (a paragraph can run over a page break)
     for (const n of [...new Set(p.boxes.map((b) => b.page))]) {
       const page = pages[n - 1]
@@ -41,8 +53,7 @@ export async function pdfWithComments(pdf: Uint8Array, placed: Placed[]): Promis
       page.node.addAnnot(ctx.register(ctx.obj({
         Type: 'Annot', Subtype: 'Highlight', F: 4, Rect: rect, C: colour,
         QuadPoints: boxes.flatMap((b) => [b.x0, b.top, b.x1, b.top, b.x0, b.bottom, b.x1, b.bottom]),
-        T: PDFHexString.fromText(p.note.by), Contents: PDFHexString.fromText(noteText(p)),
-        M: PDFString.fromDate(new Date(p.note.at)), NM: PDFHexString.fromText(`texloom-${p.note.id}-${n}`),
+        ...about, NM: PDFHexString.fromText(`texloom-${p.note.id}-${n}`),
         AP: { N: look },
       })))
     }
