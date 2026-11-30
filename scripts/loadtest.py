@@ -562,6 +562,16 @@ def serve(a, **kw):
     return Remote(a) if a.server else Server(a.port, **kw)
 
 
+def here_cpu() -> tuple[int, int, int] | None:
+    """This machine's CPU so far, in ticks (Linux only): busy, stolen (a shared host serving its other guests), and all."""
+    try:
+        cpu = [int(x) for x in Path("/proc/stat").read_text().split("\n", 1)[0].split()[1:9]]
+    except (OSError, ValueError):
+        return None
+    steal = cpu[7] if len(cpu) > 7 else 0
+    return cpu[0] + cpu[1] + cpu[2] + cpu[5] + cpu[6], steal, sum(cpu)
+
+
 class Watch(threading.Thread):
     """Samples the server's CPU over the measured window (all relays', and the busiest one's), its peak memory, and
     what the bus did meanwhile."""
@@ -572,6 +582,7 @@ class Watch(threading.Thread):
         self.peak, self.cpu, self.cpu_max, self.start_mb = 0.0, float("nan"), float("nan"), float("nan")
         self.cpu_each: list[float] = []  # each relay's (or, with --server and --ssh, each machine's) CPU %
         self.bus_cpu = self.bus_mbps = float("nan")
+        self.here = self.here_steal = float("nan")  # the load's own machine: % of all its CPUs busy, and stolen
         self.done = threading.Event()
 
     def run(self):
@@ -587,7 +598,7 @@ class Watch(threading.Thread):
             rss = sum(m for _, m in each)
             self.peak = max(self.peak, rss)
             if at_start is None and now >= self.frm:
-                at_start = ([c for c, _ in each], now, self.server.bus.stats() if self.server.bus else None)
+                at_start = ([c for c, _ in each], now, self.server.bus.stats() if self.server.bus else None, here_cpu())
                 self.start_mb = rss
             if at_start and now >= self.to and self.cpu != self.cpu:
                 secs = now - at_start[1]
@@ -597,6 +608,9 @@ class Watch(threading.Thread):
                     cpu, out = self.server.bus.stats()
                     self.bus_cpu = (cpu - at_start[2][0]) / secs * 100
                     self.bus_mbps = (out - at_start[2][1]) / secs / MiB
+                if at_start[3] and (h := here_cpu()) and h[2] > at_start[3][2]:
+                    all_ = h[2] - at_start[3][2]
+                    self.here, self.here_steal = (h[0] - at_start[3][0]) / all_ * 100, (h[1] - at_start[3][1]) / all_ * 100
             time.sleep(getattr(self.server, "sample_every", 0.2))
 
 
@@ -680,6 +694,7 @@ def step(server: Server, a, label: str, clients: list[dict], warm=3.0, dur=8.0, 
         "p2p_p95": percentile(pick("p2p"), 0.95), "p2p_mbps": total("p2p_bytes") / dur / MiB, "start_mb": watch.start_mb, "peak_mb": watch.peak, "after_mb": after_mb,
         "errors": total("errors"), "dropped": total("dropped"), "refused": total("refused"),
         "client_busy": max(o["busy"] for o in out[:-1]) if len(out) > 1 else 0,
+        "load_cpu": watch.here, "load_steal": watch.here_steal,
         "joins_p95": percentile(pick("joins"), 0.95), "joins_max": max(pick("joins"), default=float("nan")),
         "transfer_s": max(o["transfer"] for o in out),
         "retried": total("retried"), "why": {k: v for o in out for k, v in o["why"].items()},
@@ -698,7 +713,7 @@ def failed(r: dict) -> bool:
 COLUMNS = [("step", "step", "{}"), ("connections", "conns", "{}"), ("edits_out", "edits/s", "{}"), ("deliveries_per_s", "deliv/s", "{}"), ("delivered_pct", "deliv%", "{}"),
            ("edit_p50", "p50ms", "{:.1f}"), ("edit_p95", "p95ms", "{:.1f}"), ("edit_p99", "p99ms", "{:.1f}"), ("ack_p95", "ack95", "{:.1f}"),
            ("quiet_p95", "quiet95", "{:.1f}"), ("quiet_max", "quietmax", "{:.0f}"), ("cpu_pct", "cpu%", "{:.0f}"), ("cpu_max", "cpu1%", "{:.0f}"), ("bus_cpu", "buscpu%", "{:.0f}"), ("bus_mbps", "busMB/s", "{:.1f}"), ("start_mb", "MBstart", "{:.0f}"), ("peak_mb", "MBpeak", "{:.0f}"), ("after_mb", "MBafter", "{:.0f}"),
-           ("retried", "retried", "{}"), ("errors", "err", "{}"), ("dropped", "drop", "{}"), ("refused", "refused", "{}"), ("client_busy", "client", "{:.2f}")]
+           ("retried", "retried", "{}"), ("errors", "err", "{}"), ("dropped", "drop", "{}"), ("refused", "refused", "{}"), ("client_busy", "client", "{:.2f}"), ("load_cpu", "loadcpu%", "{:.0f}"), ("load_steal", "steal%", "{:.0f}")]
 
 
 def show(r: dict, a, extra: str = "") -> dict:
@@ -709,8 +724,8 @@ def show(r: dict, a, extra: str = "") -> dict:
     if len(r.get("cpu_each") or []) > 1:
         cells.append("cpu_each=" + "/".join(map(str, r["cpu_each"])))
     note = " !! TOO SLOW" if failed(r) else ""
-    if r["client_busy"] > 0.8:
-        note += " ?? simulated clients overloaded: not a valid reading"
+    if r["client_busy"] > 0.8 or r.get("load_cpu", 0) > 80 or r.get("load_steal", 0) > 10:
+        note += " ?? simulated clients overloaded (or their machine's CPU taken by its host): not a valid reading"
     print("  " + " ".join(cells) + (" " + extra if extra else "") + note, flush=True)
     if r["why"]:
         print("    connection failures:", r["why"], flush=True)
@@ -1099,6 +1114,9 @@ def catchup(a):
         size = len(rooms) * (a.catchup_snapshot * KiB + a.catchup_tail * 300) / MiB
         print(f"  stored {len(rooms)} projects, each a {a.catchup_snapshot} KiB snapshot and {a.catchup_tail} changes after it "
               f"(about {size:.0f} MiB in all), in {took:.0f}s", flush=True)
+        if a.server and a.settle:  # (the database writing out what was just stored, and vacuuming it, would be measured too)
+            print(f"  letting the server settle for {a.settle:g}s", flush=True)
+            time.sleep(a.settle)
         ids = [r["project"] for r in rooms]
         rates = [float(x) for x in a.catchups.split(",")]
         for rate in rates:
@@ -1141,6 +1159,7 @@ def main():
     p.add_argument("--relays", type=int, default=3, help="spread, spread-room, p2p: how many relays (compared with one)")
     p.add_argument("--measure", type=float, default=8.0, help="rooms: seconds each step is measured (longer: to break something meanwhile)")
     p.add_argument("--rooms", help="rooms: these numbers of projects, comma-separated (each with 3 people, 2 typing at 2 edits/s)")
+    p.add_argument("--settle", type=float, default=60, help="catchup, with --server: seconds to wait after storing the projects")
     p.add_argument("--catchups", default="5,10,20,40,80,160,320", help="catchup: catch-ups begun a second, comma-separated steps "
                    "(while 50 projects' people type, 100 edits/s)")
     p.add_argument("--catchup-projects", type=int, default=200, help="catchup: projects stored first, each caught up at random")
