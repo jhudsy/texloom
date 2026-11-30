@@ -50,8 +50,8 @@ deployed it.
 Its security review was also AI-performed: an independent AI audit, followed by fixes
 that were verified by testing. That is not the same as a professional audit.
 
-Treat this as an early prototype: keep your own copies of important work, and read the
-[security model](#security-model) before relying on it.
+As with any tool, keep your own copies of important work, and read the
+[security model](#security-model) before relying on it for sensitive material.
 
 ## Using TeXLoom in the browser
 
@@ -910,7 +910,7 @@ translation are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Status
 
-Early prototype. What's planned or considered next, with links to the issues, is in [ROADMAP.md](ROADMAP.md).
+In everyday use and actively maintained. What's planned or considered next, with links to the issues, is in [ROADMAP.md](ROADMAP.md).
 
 ## License
 
