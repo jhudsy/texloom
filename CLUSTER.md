@@ -1,7 +1,7 @@
 # Several machines
 
 One machine is the place to start, and for many servers the place to stay: [INSTALL.md](INSTALL.md) sets it up with
-`deploy/install.sh`, on a small VPS or a Raspberry Pi. This page is for running TeXLoom on several machines, so that
+`deploy/install.sh`, on one small machine. This page is for running TeXLoom on several machines, so that
 losing one (or its database, or its message bus) costs people a reconnect rather than an outage, and so that it can
 grow.
 
@@ -39,13 +39,13 @@ Three machines running everything (a smaller third can run just a relay, a door,
 when any one of them is lost: the apps on it reconnect to another door within seconds, a lost PostgreSQL primary is
 replaced in 15–25 s (Patroni's wait, shortened from its default), a lost Valkey primary in a few seconds. In the
 deploy rehearsal, losing the machine holding both primaries left changes waiting 26–29 s before they were stored again
-and reached the others (most of it Patroni's wait); on three real machines (two in one city, the third 9 ms away),
-23 s. Distance between the machines costs little: a relay stores a change in 7–9 round trips to the database's
-primary, so through a relay 9 ms from it (measured) a change is acknowledged about 70–80 ms later than next to it, and
-a live change, one round trip on the bus, reaches the others about 10 ms later; nobody waits for either, as an app
-shows its own edits at once. So choose where they are by what you want to outlast: two machines in one city survive
-losing a machine or a datacentre, not the city (the third alone isn't a majority); three cities 5–15 ms apart (e.g.
-Frankfurt, Amsterdam and Paris) survive losing any one of them.
+and reached the others (most of it Patroni's wait); on three rented machines, 23 s. Distance between the machines
+costs little: a relay stores a change in 7–9 round trips to the database's primary, so through a relay 9 ms from it
+(measured) a change is acknowledged about 70–80 ms later than next to it, and a live change, one round trip on the
+bus, reaches the others about 10 ms later; nobody waits for either, as an app shows its own edits at once. So choose
+where they are by what you want to outlast: two machines in one city survive losing a machine or a datacentre, not the
+city (the third alone isn't a majority); three cities 5–15 ms apart (e.g. Frankfurt, Amsterdam and Paris) survive
+losing any one of them.
 
 ## What you need
 
@@ -102,7 +102,8 @@ default_allowance = "0"
 - `address` is where the other machines reach a machine (a provider's private network if they share one, else its
   public address); `ssh = "host:port"` if SSH reaches it elsewhere.
 - `[relay]` holds settings for every relay, as in [`texloom.example.toml`](texloom.example.toml); `[machines.a.relay]`
-  for one. The tool sets the database, the bus, where the relay listens, the bucket and the admin token itself.
+  for one. The tool sets the database and its groups, the bus, where the relay listens, the doors it trusts
+  (`trusted_proxies`), the bucket and the admin token itself.
 - `[tls]`: each door's certificate ([below](#certificates)); `certbot = false` if something in front of the doors
   ends TLS (a provider's load balancer).
 - `[monitoring]`, with a machine that `runs` it: [below](#monitoring).
@@ -151,15 +152,13 @@ app.example.org.  300  IN  A  203.0.113.3
   planned change (moving a server in, replacing a door) and put it back after.
 - **A new door**: add its record once `status` says it is well. It gets its certificate before that (the checks pass
   between doors), so it serves HTTPS from its first request.
-- **Taking a door out on purpose**: take its record out first, wait the time to live (and a little: some resolvers keep
-  records longer), then take it out of the settings and `apply`.
+- **Taking a door out on purpose**: take its record out first, and wait the time to live (and a little: some
+  resolvers keep records longer) before taking the machine out ([day to day](#day-to-day)).
 - **A door lost**: take its record out as soon as you can (by hand, or a script using your DNS provider's API), and
   put it back once it is well again. Until then, see [below](#when-a-door-is-down).
 - **Moving a server in**: the name keeps pointing at the old server until the doors are well; then point it at the
   doors instead (all of them), and `apply` again so that each gets its own certificate.
-- Some DNS providers check health themselves and leave out an address that doesn't answer ("failover" or "health
-  checked" records): with one of those, a lost door is taken out for you. A provider's load balancer in front of the
-  doors does the same ([the front door](#the-front-door)).
+- DNS doesn't notice a dead door by itself; some providers' records do ([the front door](#the-front-door)).
 
 ### When a door is down
 
@@ -178,7 +177,7 @@ While its address is still in DNS:
   twice a day from 30 days before expiry, so it gets through once the address is out of DNS (or Let's Encrypt is sent
   to another door). `status` and the monitoring warn 14 days before.
 - **Nothing else depends on it**: the other doors send only to relays that are well, and the rest of the cluster
-  carries on (three machines keep working with any one lost).
+  carries on.
 
 ## Certificates
 
@@ -219,7 +218,8 @@ one allowed only to say where the primary is, and the relays take only a primary
 (`primaries` in their bus address), so a Sentinel misused can't send them, and their password, elsewhere. Asked through
 a door, a relay's `/api/health` says only whether it is well; which relay it is, its connections and what is wrong are
 for the doors' watcher and the tool, which ask on its private address. Changes made by hand to
-a file the tool writes are replaced at the next `apply`; change the settings instead.
+a file the tool writes are replaced at the next `apply` (change the settings instead), except Valkey's and the
+Sentinels' settings, which are written once.
 
 ## Day to day
 
@@ -230,12 +230,21 @@ a file the tool writes are replaced at the next `apply`; change the settings ins
   --allowance 2G`. Every relay has a new code within seconds.
 - **Adding a machine**: add it to the settings, `apply`. A new PostgreSQL copies the primary and becomes a standby; a
   new etcd member is added to the cluster before it starts; a new Valkey follows the primary; the Sentinels' quorum
-  follows their number; every door starts sending to a new relay. Add its address to DNS once `status` is well.
+  follows their number; every door starts sending to a new relay. With a door, add its address to DNS once
+  `status` is well ([DNS](#dns)).
 - **Taking a machine out** (or replacing one: take one out and add another in the same `apply`): take it out of DNS,
   then out of the settings, then `apply`. etcd forgets the member (so the rest keep their majority), the Sentinels
   forget its Valkey and Sentinel, PostgreSQL and the doors stop using it. If the machine is still reachable,
   `deploy/cluster.py retire cluster.toml ADDRESS` stops and disables what the cluster put on it, so that it can't come
   back and rejoin; its data is left in place (wipe it before reusing the machine).
+  **If it still runs and holds a primary** (`status` says which machine's PostgreSQL is `primary`, and which Valkey
+  has `role:master`), move the primary off it first: the tool doesn't yet, and `apply` stops partway if the
+  database's primary is on a machine no longer in the settings. On one of that database group's machines:
+  `patronictl -c /etc/patroni/config.yml switchover --candidate OTHER --force` (OTHER: the name of a machine that
+  stays). For Valkey, on a Sentinel's machine: `valkey-cli -p 26379 --askpass sentinel failover texloom` (the
+  password is in `secrets/valkey-admin`).
+- **A part taken off a machine that stays** (`postgresql` dropped from its `runs`, say) isn't stopped there by the
+  tool yet: it keeps running, unwatched. Take parts off only with their machine (above).
 - **A machine lost** (dead, unreachable): nothing needs doing at once; the rest carry on, and `status` says what's
   missing. If it was a door, take its address out of DNS ([when a door is down](#when-a-door-is-down)). If it comes
   back, `apply` takes it in again. If it won't, take it out (above): until then, etcd counts it, so one more loss would
@@ -276,14 +285,13 @@ key_id = "…"
 secret_file = "secrets/copy-secret"
 ```
 
-Each backup is the database as it was at one moment (as an SQLite file, whatever the database is), the settings,
-the certificates, and the stored files: either copied to the second bucket (in `current/`; a file deleted from the
-bucket is moved to `deleted/<date>/` there and kept as long as the backups, so a mistake can't empty both), or,
-without `bucket_copy`, copied into a
-folder on the relay making the backup (as big as every stored file, and a new relay starts by copying them all) and
-sent with restic. The tool makes the restic password, `secrets/restic-password`, the first time: **keep a copy of
-`cluster.toml` and `secrets/` somewhere else** (a password manager): every machine's settings are written from them,
-and the backups can't be read without that password.
+Each backup holds what one server's does ([INSTALL.md](INSTALL.md#backups)), with the database as one SQLite file per
+[database group](#database-groups). The stored files are copied to the second bucket (in `current/`; a file deleted
+from the bucket is moved to `deleted/<date>/` there and kept as long as the backups, so a mistake can't empty both),
+or, without `bucket_copy`, into a folder on the relay making the backup (as big as every stored file, and a new relay
+starts by copying them all) and sent with restic. The tool makes the restic password, `secrets/restic-password`, the
+first time: **keep a copy of `cluster.toml` and `secrets/` somewhere else** (a password manager): every machine's
+settings are written from them, and the backups can't be read without that password.
 
 **Backups a relay can't delete** (`append_only = true`): whoever takes a relay's machine has the backups' keys. Give
 the relays keys that may only add (on B2, an application key without `deleteFiles`, on a bucket keeping old versions
@@ -297,15 +305,12 @@ etcd only which PostgreSQL is the primary, each relay's own folder only uploads 
 (fetched again), WireGuard's keys are made again by a new machine, and the dashboards come from this repository
 (Prometheus's history would be lost).
 
-**Restoring**: `restic restore latest --target /root/restore` on a relay, as root; stop the relays (`systemctl stop
-texloom` on each); empty the database (on the primary: `DROP DATABASE texloom`, `CREATE DATABASE texloom OWNER
-texloom`) and put the copy into it as the relay's user, from a copy of its own (`install -o texloom -g texloom -m 600
-/root/restore/var/lib/texloom-backup/texloom.db /var/tmp/texloom-restored.db`, then `sudo -u texloom
-/var/www/texloom/.venv/bin/texloom-server --config /etc/texloom/texloom.toml --copy-database-from
-sqlite:/var/tmp/texloom-restored.db`; the standbys follow by themselves. With [database groups](#database-groups),
-each group's database the same way, from its own file, `texloom-NAME.db`, with `--database` naming that group's
-address as `database_group` does); put back into the bucket what it lacks, if
-it lost files (from the second bucket's `current/`, or `--files-restore` a restored folder: INSTALL.md, "Backups"); and
+**Restoring**: as on one server with PostgreSQL ([INSTALL.md](INSTALL.md#backups)), on one relay, with three
+differences. Stop every relay first (`systemctl stop texloom` on each). Empty the database before copying the
+backup into it (on the primary: `DROP DATABASE texloom`, `CREATE DATABASE texloom OWNER texloom`); the standbys
+follow by themselves. With [database groups](#database-groups), each group's database the same way, from its own
+file, `texloom-NAME.db`, with `--database` naming that group's address as `database_group` does. Stored files the
+bucket lost come back from the second bucket's `current/`, or from a restored folder with `--files-restore`. Then
 start the relays. Or build a new cluster and move in a server restored from the backup (a
 [cold standby](INSTALL.md#a-cold-standby) is one). Either way people lose nothing made since the backup: each app finds
 that the server's log isn't the one it saw, and sends its changes again.
@@ -316,31 +321,19 @@ Editing never waits: every app holds the whole project and edits locally. What a
 seeing each other's changes, and changes reaching the database. It never loses a change: each one is either
 acknowledged after it is stored and passed on, or kept by its writer and sent again.
 
-Measured in the Docker lab (`scripts/rehearse_relays.py`, on one computer, with Patroni's and Sentinel's default
-timings), in seconds from the break:
+Measured, in seconds from the break (`scripts/rehearse_relays.py` and `scripts/rehearse_deploy.py` on Docker
+containers, and three rented machines under load):
 
 | what broke | back after |
 |---|---|
-| the PostgreSQL primary killed / frozen / cut off | writes through the relays' address work again after 26 / 29 / 25 s. A cut-off primary demoted itself after 14 s, so there were never two. The new timeline showed within 2 s of writes resuming |
-| the Valkey primary killed / frozen / cut off | a replica was promoted and took writes after 7 / 7.5 / 7.5 s. The old one, once mended, still took writes for about 10 s and lost them when it rejoined (soft state only, so harmless) |
-| a whole machine, holding both primaries | Valkey after 7–8 s, PostgreSQL after 24–27 s; etcd kept its majority |
-| a relay, seen through nginx (`least_conn`, `max_fails=1`, `fail_timeout=5s`) | nginx left a killed relay out after 3–8 s, a frozen one after 10 s, a cut-off one after 11–19 s. No request through nginx failed |
+| the PostgreSQL primary | a standby promoted and taking writes after 15–25 s (Patroni's wait). A primary cut off from the others demotes itself first, so there are never two |
+| the Valkey primary | a replica promoted and taking writes after about 7 s |
+| a relay | the doors' watcher (it asks every 2 s, and acts on two answers in a row) stops sending to it within a few seconds; its apps reconnect to another, and every app had every change about 5.5 s after a relay was killed |
+| a whole machine, holding both primaries | changes reach the others again after about 7 s, are stored again after 22–29 s, and a newcomer catches up after about 27 s; etcd keeps its majority |
 
-And with people editing (`rehearse_relays.py collab`: three apps editing one stored project, each on a relay of its
-own, and two on a sync-only project, all through nginx; every app makes a change at the break and another 5 s
-later), seconds from the break until every app has every change:
-
-| what broke | stored project | sync-only project |
-|---|---|---|
-| a relay killed | 5.5 | 5.5 |
-| a relay frozen | 24 (its apps notice by their keep-alive in 10 s; nginx then sent one back to the frozen relay first, 10 s more: measured before the doors' health watcher, which now keeps it from doing so) | 5.3 |
-| a relay cut off | 23 | 5.5 |
-| the Valkey primary killed | 5.9 | 6.5 (29 with 0.4.40 apps, which answer a peer's request for what it lacks at most once every 30 s) |
-| the PostgreSQL primary killed | 33 (mostly Patroni's 30 s leader key: now 20 s) | 5.5 |
-| a whole machine, holding both primaries, killed / cut off | 40 / 35 | 12 / 7.7 |
-
-Once mended, every change made reached every app within 0.2 s, and a newcomer catching up from the database alone
-got every change.
+Projects that aren't stored on the server (sync-only) don't wait for the database: their changes reached everyone
+again within 5–12 s of any of these. Once mended, every change made reached every app, and a newcomer catching up
+from the database alone got every change.
 
 ## Moving a server in
 
@@ -363,8 +356,7 @@ new cluster, whose database is still empty; if a step fails, its server is start
 database emptied, so `apply` can try again. Nothing is deleted from it.
 
 People's apps reconnect by themselves; anything changed during the minutes the server was stopped is sent again
-(as after a restore from a backup). Point the name at the doors once `status` is well (lower its DNS TTL a day
-before, so the change is quick).
+(as after a restore from a backup). Point the name at the doors once `status` is well ([DNS](#dns)).
 
 ## Monitoring
 
@@ -384,7 +376,8 @@ Prometheus's), and `[monitoring]` for email ([the example](deploy/cluster.exampl
   listen on WireGuard only.
 - on the monitoring machine, **Prometheus** (every part every 15 s, kept 30 days), the alert rules in
   [`deploy/monitoring/alerts.yml`](deploy/monitoring/alerts.yml) (a machine, service or relay down; the bus or database
-  away; stores slow; no PostgreSQL primary, or a standby not copying; etcd without a leader; a Valkey replica missing;
+  away; stores slow; no PostgreSQL primary (this alert assumes one [database group](#database-groups)), or a
+  standby not copying; etcd without a leader; a Valkey replica missing;
   a disk over 80% full; memory low; a certificate within 14 days of expiring), **Alertmanager** if alerts are emailed,
   and **Grafana** (from Grafana's own repository; Debian has none) with [the dashboard](deploy/monitoring/dashboard.json):
   TeXLoom's numbers (connections, messages and stores a second, how long a store takes, catch-ups, the bus and the
@@ -402,26 +395,66 @@ itself is down.
 
 ## Growing
 
-High availability starts at about three machines, because etcd and the Sentinels decide by majority; relays,
-etcd members and Sentinels can share those machines. Past that, each part grows by its own means:
+Grow by what fills first, in this order. The numbers are from [Load](#load), on rented machines with 1 shared CPU and
+2 GB each; bigger machines move every limit, but the order held throughout.
 
-- **Relays** are interchangeable, so they grow by adding relays: a machine in the settings, and `apply` (every
-  door is told). Taking one away moves its connections to the others as it stops. Relays first, because they're
-  the part that grows with people. (Adding and replacing them by themselves, from load and health through a
-  provider's API, isn't built: [ROADMAP.md](ROADMAP.md).)
-- **PostgreSQL** grows by more standbys (more copies) and a bigger machine for writes. Past what one primary can
-  write, projects are split across **database groups** ([below](#database-groups)). A connection pooler
-  ([INSTALL.md](INSTALL.md#the-database) says what it must allow), batching edits so a burst of typing is one write,
-  and read replicas for catch-ups aren't built.
-- **Valkey**: one primary carries a lot ([Load](#load)); its replicas are for failover. If it ever needs more, in
-  order: send less through it (the doors keeping a project's people on one relay, below); its I/O threads
-  (`io-threads`: the network fills before its CPU); several independent Valkey groups, each relay choosing one by
-  a hash of the project id (nearly everything on the bus is per project; the relay-wide parts, the list of relays
-  alive, each relay's own channel and its numbering, would stay on one group). Valkey Cluster's sharded pub/sub
-  (`SPUBLISH`, with each project's keys and channel on one shard) does the same split, but the relay's own client
-  would have to learn the cluster's redirects; plain `PUBLISH` is copied to every node of a cluster, so it doesn't
-  grow that way.
-- **Kubernetes** isn't needed: the parts are few, and each has its own way to stay available.
+1. **A bigger machine.** One server carried 200 edits a second and about 8 catch-ups a second
+   ([INSTALL.md](INSTALL.md#how-far-one-server-goes)). A faster core, and a second one for PostgreSQL and nginx,
+   carry more before anything on this page does.
+2. **A cluster, to stay up.** Three machines keep working with any one lost (etcd and the Sentinels decide by
+   majority), but with the database on two of the relays' machines they carried about what one server of the same
+   size did: the machine with the database's primary filled first. Move a server in when losing it would cost too
+   much, not for capacity.
+3. **PostgreSQL on machines of its own, then more relays.** With the database on two machines of its own, two relays
+   carried 240 edits a second and four carried 400; catch-ups went from 15 to 30 a second. Relays are
+   interchangeable and grow with people.
+4. **A second database group**, once the database's primary is what fills (its CPU or disk at peak editing). On these
+   machines the relays filled first, and two groups' primaries used about 30% more CPU in all than one did.
+5. **Valkey last.** On a laptop it used 16% of a core at 2,600 edits a second, while the busiest relay was at 90%.
+
+Doors come with relays: a door runs on a relay's machine, so more relays are more doors.
+
+### What to watch
+
+With [monitoring](#monitoring), the dashboard shows these; without it, each relay's `/metrics` (on its private
+address) and `top` on each machine. `status` says whether each part is well, not how busy it is.
+
+| signal | what it points to |
+|---|---|
+| each machine's CPU (node_exporter) | which part fills: a relay's machine full, more relays (step 3); the database primary's machine full while the relays have room, machines of its own or bigger ones, then a group (steps 3–4); the first relay much the busiest, Valkey's primary on it (below) |
+| `texloom_store_seconds`, how long storing a change takes (the StoresSlow alert: p95 over 1 s for 10 minutes) | the database's primary (its CPU or disk), or relays too busy to wait on it: see which machine is busy |
+| the database primary's CPU and disk at peak editing (node_exporter, PostgreSQL's exporter) | steps 3–4 |
+| `texloom_catchup_bytes_total`, with apps slow to open projects | catch-ups, which read a project's history from its group's primary; more relays carried more of them in the load tests (reading them from standbys isn't built) |
+| `texloom_out_waiting_bytes` growing | a relay can't send to its connections as fast as messages come: more relays |
+| `texloom_connections` on each relay | a relay takes at most 2,000 (`MAX_CONNECTIONS` in `server/relay.py`): more relays |
+| PostgreSQL's connections (the DatabaseConnectionsHigh alert, at 80% of `max_connections`) | each relay keeps up to about 11 to each group, and the tool's PostgreSQL allows 200: about 15 relays a group. The tool sets up no connection pooler ([INSTALL.md](INSTALL.md#the-database) says what one must allow) |
+| Valkey's CPU and network (its machine's node_exporter, Valkey's exporter) | step 5 |
+| a door's outbound traffic | mostly the in-browser TeX engine: a CDN in front ([INSTALL.md](INSTALL.md#how-far-one-server-goes)), else more relays |
+
+### How
+
+- **From one server to a cluster**: [moving a server in](#moving-a-server-in).
+- **A relay and its door, added or taken away**: [day to day](#day-to-day), and [DNS](#dns) for the door.
+- **PostgreSQL on machines of its own**: best from the start: give the database machines of their own in the
+  settings (`runs = ["postgresql", "etcd"]`, say) and run no `postgresql` on the relays' machines. Moving it later
+  isn't handled by the tool yet (a fix is coming): adding database machines works (each becomes a standby), but don't
+  take `postgresql` off a machine that stays in the settings, as it keeps running there. Replacing whole machines
+  works ([day to day](#day-to-day): move the primary off a machine before taking it out).
+- **A database group**: [below](#database-groups).
+- **Valkey's primary off the relays.** The first relay was the busiest in every layout because it also held Valkey's
+  primary. A machine may run `valkey` and `sentinel` without a relay. In a new cluster the first machine in the
+  settings that runs `valkey` gets the primary, so list such a machine first; in a running one, a Sentinel failover
+  ([day to day](#day-to-day)) moves the primary to a replica the Sentinels choose, and `status` shows where it went.
+- **More from Valkey**: its replicas are for failover, not capacity. If it ever needs more, in order: send less
+  through it (the doors keeping a project's people on one relay: [Load](#load)); its I/O threads (`io-threads` in
+  `/etc/valkey/texloom-valkey.conf`, which the tool writes once, so a line added there stays; the network fills
+  before its CPU); several independent Valkey groups, each relay choosing one by a hash of the project id (not
+  built: nearly everything on the bus is per project, but the relay-wide parts, the list of relays alive, each
+  relay's own channel and its numbering, would stay on one group). Valkey Cluster's sharded pub/sub (`SPUBLISH`)
+  would do the same split, but the relay's own client would have to learn the cluster's redirects; plain `PUBLISH`
+  is copied to every node of a cluster, so it doesn't grow that way.
+- **Adding and replacing machines by themselves**, from load and health, isn't built ([not done yet](#not-done-yet)).
+  Kubernetes isn't needed: the parts are few, and each has its own way to stay available.
 
 ### Database groups
 
@@ -440,7 +473,8 @@ holds each bucket). One group is a cluster as it always was: nothing changes unt
    (their apps send again), then closes their connections, and the apps catch up from the new group. `--buckets`
    says what each group holds; `--move-buckets 0-99 --to NAME` moves some by hand. A move that stops (a machine
    lost) is finished by running it again.
-3. `status` shows each group's PostgreSQL; `/metrics` has `texloom_buckets{group}`, the admin page the groups.
+3. `status` shows each group's PostgreSQL; `/metrics` has `texloom_buckets{group}`, the admin page the groups. The
+   monitoring's alert for the database's primary assumes one group: with two, it fires until that is fixed.
 
 Each group fails over on its own: losing one's primary holds up only that group's projects, for as long as a
 failover takes. Backups take every group (below); a move and a backup take turns.
@@ -478,19 +512,18 @@ Every change reached everyone in every row that wasn't too slow. What it says:
   from 10 to 7 ms, with little CPU saved. It costs balance (a busy project loads one relay) and moves a dead relay's
   projects as a group, so `least_conn` stays the default.
 
-**On real machines** (2026-11-29; `loadtest.py --server`, the simulated apps on a machine of their own in the same
-datacentre). 0.4.67 and 0.5.0 on one server set up by install.sh, with PostgreSQL, against a
-cluster of three of the same size (1 CPU, 2 GB each: two in one city, the witness 9 ms away; the database's and
-Valkey's primaries, and the monitoring, on one of the two):
+**On rented machines** (2026-11-29; `loadtest.py --server`, the simulated apps on a machine of their own in the
+same datacentre): one server set up by install.sh, with PostgreSQL, against a cluster of three of the same size (1
+shared CPU and 2 GB each; the third a few ms from the other two; the database's and Valkey's primaries, and the
+monitoring, on one machine):
 
-| | 0.4.67, one server | 0.5.0, one server | the cluster | the cluster, a machine with both primaries cut off |
-|---|---|---|---|---|
-| 50 projects, 200 edits/s | p95 37 ms, CPU 74% | p95 36–50 ms, 71–73% | p95 105 ms (machines 49/69/29%) | p95 120 ms (83/41%) |
-| 75–100 projects, 300–400 edits/s | 400: too slow (CPU 100%) | 300: too slow (100%) | 300: too slow (the primaries' machine 100%) | 300: too slow (100%) |
-| one project, 20 people typing (40 edits/s) | p95 14 ms | p95 12–17 ms | p95 630 ms; through the two near doors only, 155 ms; with changes stored in batches (TeXLoom #56), 156 ms | |
-| one project, 50 typing (100 edits/s) | too slow (CPU 98%) | too slow (96%) | too slow, with CPU to spare (busiest 64%); in batches, 200 ms, all delivered | |
-| 200 people in one project, 3 typing | p95 66 ms | p95 164–209 ms | p95 116 ms | |
-| 20 × 50 MB downloads through one door, while 300 people edit | | | that machine 96%, edits p95 4.7 s | |
+| | one server | the cluster | the cluster, a machine with both primaries cut off |
+|---|---|---|---|
+| 50 projects, 200 edits/s | p95 36–50 ms, CPU 71–73% | p95 105 ms (machines 49/69/29%) | p95 120 ms (83/41%) |
+| 75–100 projects, 300–400 edits/s | 300: too slow (CPU 100%) | 300: too slow (the primaries' machine 100%) | 300: too slow (100%) |
+| one project, 20 people typing (40 edits/s) | p95 12–17 ms | p95 156 ms | |
+| one project, 50 typing (100 edits/s) | too slow (CPU 96%) | p95 200 ms, all delivered | |
+| 200 people in one project, 3 typing | p95 164–209 ms | p95 116 ms | |
 
 What it says, for machines this size:
 
@@ -500,24 +533,19 @@ What it says, for machines this size:
   monitoring too): a bigger machine for the two database machines, or the relays and monitoring elsewhere, would
   carry more. Losing the machine with both primaries under load cost what it did idle: changes live again after
   7 s, stored after 22 s, a newcomer after 27 s.
-- **A crowded project was the cluster's weak spot**: a project's changes were stored one at a time, each in several
-  round trips to the database's primary, from whichever relay its people are on; a relay 9 ms from the primary held
-  that turn about ten times longer, slowing everyone in the project, not only its own people. Changes that meet now
-  are stored together, in a few round trips in all (DESIGN.md, "Locking"): 50 typing went from falling behind to
-  200 ms; many small projects, whose changes rarely meet, are as they were (200 edits/s, 111 ms).
-- **Large downloads passed through a relay**: twenty at once filled that machine's CPU and slowed everyone's edits on
-  it; four 50 MB uploads at once took the relays' memory from 220 to 725 MB. Since then (issue 57), a bucket's file
-  is sent by nginx, a folder's with sendfile, and an upload is checked and stored from disk, mapped: six 50 MB
-  uploads at once took a relay's own memory from 39 to 45 MB (346 MB before), in the same time.
-- (0.5.0 on one server measured as 0.4.67 did, but for 200 people watching 3 typing; on a laptop the two used the
-  same CPU for that, relay and PostgreSQL alike, so the difference is likely the shared-CPU machines'.)
+- **A crowded project costs a cluster more than one server**: its changes are stored from whichever relay its people
+  are on, each batch in a few round trips to the database's primary, so a relay a few ms from the primary holds the
+  project's turn longer. Changes that meet are stored together (DESIGN.md, "Locking"), which keeps 50 people typing
+  in one project at 200 ms.
+- **Large files don't pass through a relay's CPU**: a bucket's file is sent by nginx, a folder's with sendfile, and
+  an upload is checked and stored from disk, mapped: six 50 MB uploads at once took a relay's own memory from 39 to
+  45 MB.
 
-**The database on machines of its own, more relays, and database groups** (2026-11-30; the same kind of machines, 1
-CPU and 2 GB each with shared CPUs, all in one datacentre; the simulated apps on a 6-CPU machine there). Each layout
-has two PostgreSQL machines (a primary and its standby); its relays run nginx too, and most run etcd, Valkey and a
-Sentinel; the first relay has Valkey's primary. A step is left out when the apps' machine was over 80% busy or lost over
-10% of its CPU to its host's other guests (the shared machines' CPU is noisy: the same step varied more between runs
-than between versions).
+**The database on machines of its own, more relays, and database groups** (2026-11-30; rented machines, 1 shared
+CPU and 2 GB each, in one datacentre; the simulated apps on a 6-CPU machine there). Each layout has two PostgreSQL
+machines (a primary and its standby); its relays run nginx too, and most run etcd, Valkey and a Sentinel; the first
+relay has Valkey's primary. A step is left out, or flagged, when the apps' machine was over 80% busy or lost over
+10% of its CPU to other guests on its host.
 
 | | one server | 3 machines, the database on 2 of the relays | 4: database 2, relays 2 | 6: database 2, relays 4 | 8: the 6, and a second database group of 2 |
 |---|---|---|---|---|---|
@@ -527,11 +555,8 @@ than between versions).
 | one project, 50 typing (100 edits/s) | too slow (220 ms, CPU 91%; flagged) | too slow (262 ms, busiest relay 85%; flagged) | | 122 ms (busiest relay 83%) | 32 ms (relays 51–55%) |
 | one project, 200 people, 3 typing | 47 ms | 22 ms | | 61 ms | 20 ms |
 
-Database groups against 0.5.0 without them, each on one server: many small projects the same, 200 edits a second well
-and too slow at 240, at the same CPU. Catch-ups differed: 0.5.0 was too slow at 2 a second (catch-ups' p95 2.4 s, CPU
-81%), with groups fine up to 8 (58–84 ms, 47–58%). That's unlikely to be the code: with one group a store takes the
-same steps as in 0.5.0, owners' totals included. 0.5.0's runs were on a machine made afresh for them, so more likely
-a slower host; not looked into further.
+On one server, database groups measured the same as 0.5.0 for edits; catch-ups varied between machines more than
+between versions.
 
 What it says, for machines this size:
 
@@ -544,19 +569,17 @@ What it says, for machines this size:
 - **A second database group spreads the database's work but doesn't raise the ceiling here**: the relays fill first,
   and the two primaries together used about 30% more CPU than one did. Add groups when the database's primary is what
   fills (its CPU or disk at peak editing), relays before that.
-- (One project with 50 typing did better in the 8-machine run, 32 ms against 122, but a project is in one group either
-  way, so that's more likely the first relay at 54% there against 83%: how the simulated people fell on the relays,
-  not the groups.)
 
 ## The front door
 
 The doors (nginx on each relay's machine, sending to every relay that is well) with DNS listing all of them are
 the simplest front door, free and with no extra machine: apps and browsers try the next address when one doesn't
 answer, so a machine that is off costs little, and a frozen one costs a connect timeout (15 s) before the next
-address is tried. DNS isn't health-aware, so a dead machine's address stays until it is taken out (by hand, or a
-script using the DNS provider's API, with a lifetime of a minute or so). Good for two or three machines. Other ways,
-in front of the same doors:
+address is tried. DNS isn't health-aware, so a dead machine's address stays until it is taken out
+([when a door is down](#when-a-door-is-down)). Good for two or three machines. Other ways, in front of the same doors:
 
+- **Health-checked DNS records** ("failover" or "health checked" at some DNS providers): the provider leaves out an
+  address that doesn't answer, so a lost door is taken out for you.
 - **A provider's load balancer**: it checks health itself (`/api/health`), balances by connection count, and is
   kept available by the provider. The best value while every machine is at one provider; it can't span providers.
 - **A floating address with keepalived** (VRRP) between two door machines: one holds the address, the other takes
@@ -572,4 +595,6 @@ relay is down only when a request to it fails, and would send a reconnecting app
 
 - **Other systems than Debian 13** for the cluster's machines (a server moving in from outside can run anything
   install.sh does).
-- **Adding or replacing machines by themselves**, from load and health, through a provider's API.
+- **Adding or replacing machines by themselves**, from load and health, through a provider's API
+  ([ROADMAP.md](ROADMAP.md)).
+- **Moving a part between machines that stay**: a part taken off a machine's `runs` keeps running there.

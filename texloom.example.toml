@@ -68,12 +68,12 @@ texlive_max = "3G"                        # the most disk the cache may use (def
 # no_project_lists = false            # storing people's encrypted project lists
 # no_arxiv = false                    # importing arXiv sources through the server
 
-# --- stored files in an S3-compatible bucket (Garage, RustFS, Cloudflare R2, Backblaze B2, AWS S3)
+# --- stored files in an S3-compatible bucket (Garage or RustFS on your own machines, or a hosted store)
 # instead of the folder data/files. To switch, see INSTALL.md → Stored files. Keep this last: in
 # TOML, every line after "[s3]" belongs to it.
 # files = "s3://my-bucket"            # or "s3://my-bucket/some/prefix"
 # [s3]
 # endpoint = "https://s3.example.org"
-# region = "auto"                     # Garage: "garage" unless set otherwise; Cloudflare R2: "auto"
+# region = "auto"                     # the default; Garage: "garage" unless set otherwise
 # key_id = "…"
 # secret = "…"

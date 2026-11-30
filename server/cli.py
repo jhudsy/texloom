@@ -107,7 +107,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--files", default="", metavar="DIR or s3://BUCKET[/PREFIX]",
                    help="where stored files' content goes (default: DIR/files of --data)")
     p.add_argument("--s3-endpoint", default="", metavar="URL", help="for --files s3://…: the store's address")
-    p.add_argument("--s3-region", default="auto", help="for --files s3://…: the store's region (Garage: garage; R2: auto)")
+    p.add_argument("--s3-region", default="auto", help="for --files s3://…: the store's region (default auto; Garage: garage)")
     p.add_argument("--s3-key-id", default="", help="for --files s3://…: the access key id")
     p.add_argument("--s3-secret", default="", help="for --files s3://…: the secret key (put it in the settings file)")
     p.add_argument("--static", type=Path, default=Path("web/dist"))

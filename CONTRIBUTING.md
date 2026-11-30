@@ -30,7 +30,8 @@ install postgresql@17`, `apt install postgresql`; nothing is installed as a serv
 | `server/endpoints.py` | the relay's HTTP endpoints: stored files, `/api/info`, project lists, code checks; response headers |
 | `server/wire.py` | what clients send: ids, base64, signatures, app versions |
 | `server/cli.py` | the server's command line (`texloom-server`): options, creation codes, backups |
-| `server/store.py` | what the relay stores: edit logs, projects, which files are stored |
+| `server/store.py` | what the relay stores: edit logs, projects, which files are stored; each project's bucket (one of 4096) and the database group holding it |
+| `server/moves.py` | moving buckets of projects between database groups while they're in use (`--move-buckets`, `--spread-buckets`, `--buckets`) |
 | `server/db.py` | the database under the store: SQLite or PostgreSQL, behind the same few calls; copying from one to the other |
 | `server/files.py` | where stored files' content goes: a folder or an S3-compatible bucket |
 | `server/lists.py`, `server/texlive.py` | encrypted project lists; TeX Live files on demand for the in-browser engine |
@@ -70,8 +71,8 @@ install postgresql@17`, `apt install postgresql`; nothing is installed as a serv
 | `web/src/sharing.ts`, `crypto.ts` | links, personal links, revocation, moving to new keys |
 | `web/src/foldersync.ts` | folder sync from the browser (File System Access API) |
 | `web/sw-template.js` | service worker (offline app) |
-| `deploy/` | install script (SQLite or PostgreSQL, nginx, certbot, systemd, settings file), the deploy tool for several machines (`cluster.py`, its example settings, and the doors' health watcher `door-watch.py`; [CLUSTER.md](CLUSTER.md)), a Caddy config, `rebuild-standby.py`, the Docker rehearsals' images (`rehearsal/`), a Grafana dashboard and alert rules (`monitoring/`) |
-| `models/` | a TLA+ model of several relays (`models/relays`, whose README says what it checks) |
+| `deploy/` | install script (SQLite or PostgreSQL, nginx, certbot, systemd, settings file), the hourly backup (`texloom-backup`), the deploy tool for several machines (`cluster.py` and its parts in `fleet/`, its example settings, the doors' nginx files in `door/` and their health watcher `door-watch.py`; [CLUSTER.md](CLUSTER.md)), a Caddy config, `rebuild-standby.py`, the Docker rehearsals' images (`rehearsal/`), a Grafana dashboard and alert rules (`monitoring/`) |
+| `models/` | TLA+ models: several relays (`models/relays`) and moving buckets between database groups (`models/moves`); each README says what it checks |
 
 ## Checks
 
@@ -139,12 +140,15 @@ uv run python scripts/check_rebuild_standby.py                  # deploy/rebuild
 uv run --extra server python scripts/check_groundwork.py        # what several servers on one database need: the usage ledger, the lock, notifications, upkeep once (needs PostgreSQL)
 uv run --extra server python scripts/check_relays.py           # several relays on one database and a bus, apps on each (needs PostgreSQL)
 uv run --extra server python scripts/check_relays_failover.py  # several relays through a real database failover: a lost change sent again (needs PostgreSQL)
+uv run --extra server python scripts/check_groups.py           # projects across database groups: each in its bucket's group, allowances across them (needs PostgreSQL)
+uv run --extra server python scripts/check_moves.py            # moving buckets between groups while they're written to; a move that stopped, run again (needs PostgreSQL)
+uv run --extra server python scripts/check_downloads.py        # stored files sent by sendfile from a folder, and by nginx from a bucket (that part needs nginx and Garage), not through the relay's Python
 uv run --extra server python scripts/check_bus.py --valkey      # the bus's contract, in-process and a real Valkey (needs Docker for --valkey)
-uv run --extra server python scripts/check_resync.py           # the apps' resync and recheck answers
 uv run --extra server python scripts/check_db_away.py          # the database away, slow or stalled: changes passed on live, apps asked to wait or try again
-uv run python scripts/check_model.py                            # the relays' design in TLA+ (needs Java): relays dying, bus breaks, a database failover; some cases must fail
+uv run python scripts/check_model.py                            # the TLA+ models (needs Java): relays dying, bus breaks, a database failover; moving buckets between groups; some cases must fail
 uv run --extra server python scripts/rehearse_relays.py        # by hand, needs Docker: several relays with real parts (Patroni, Valkey and Sentinels, an S3 store, nginx), each broken in turn
 uv run --extra server python scripts/rehearse_deploy.py        # by hand, needs Docker: install.sh and deploy/cluster.py on new Debian machines; a server moved in, machines lost, replaced, retired
+uv run --extra server python scripts/rehearse_hosts.py         # by hand: the same on Debian machines of your own, timing each recovery (CLUSTER.md)
 ```
 
 Folders and comments, end to end:
@@ -202,6 +206,7 @@ uv run --extra server --with playwright python scripts/check_web_review.py  # th
 uv run --extra server --with playwright python scripts/check_web_pdf.py     # a compiled PDF is downloaded only while the PDF is on screen (or popped out), and only the newest
 uv run --extra server --with playwright python scripts/check_web_update.py  # a new version of the app is offered (Reload) to a tab that is already open
 uv run --extra server --with playwright python scripts/check_keepalive.py   # a server that stops answering without closing anything is noticed (web app and desktop helper), and connected to again
+uv run --extra server --with playwright python scripts/check_resync.py      # "resync" and "recheck" from a relay: the web app and the desktop helper catch up again, and send a lost change again
 uv run --extra server --with playwright python scripts/check_web_listsync.py  # the project list: a project opened while the list syncs keeps the time it was opened
 uv run --extra server --with playwright python scripts/check_web_listways.py  # the project list's passwords, replacing and deleting it, across the desktop app and the web app
 uv run --extra server --with playwright python scripts/check_web_dropbox.py # keeping a project in step with a Dropbox folder (stand-in: scripts/fakedropbox.py)
@@ -225,18 +230,15 @@ another opens over it. On a Mac, `--native` also checks the menu-bar icon's righ
 Dock, which rely on undocumented AppKit and Qt behaviour; CI runs it on macOS when the app changes
 and weekly (`desktop-app.yml`), and before each release build.
 
-`scripts/check_quiet.py` refuses errors swallowed without a trace (DESIGN.md → Errors deliberately
-ignored).
-
 What CI runs (`.github/workflows/`):
 
 | workflow | when | what |
 |---|---|---|
 | `checks.yml` | every push to main and every pull request | the quick checks, as four parallel jobs: desktop, server, web, properties |
-| `sync-only.yml` | the desktop's sync or the server changes; nightly; on demand | sync-only projects end to end, on Linux, macOS and a real Windows (a few minutes). A server-only pull request runs on Ubuntu alone |
+| `sync-only.yml` | the desktop's sync or the server changes; nightly; on demand | sync-only projects end to end, on Linux, macOS and a real Windows (a few minutes), and a folder shared through a file-sync service. A server-only pull request runs on Ubuntu alone |
 | `web-app.yml` | the web app or the server changes; nightly; on demand | the web app in a real browser |
 | `desktop-app.yml` | the desktop app changes; weekly | the app's windows, and on macOS the menu-bar and Dock fixes |
-| `model.yml` | the model changes; weekly | the relays' model (TLA+) |
+| `model.yml` | a model changes; weekly | the TLA+ models: several relays, and moving buckets between database groups |
 | `workflows.yml` | a workflow file changes | every workflow file parses |
 | `app.yml`, `vscode-extension.yml` | a release tag | the downloadable app builds; the VS Code extension's publication |
 | `conncheck.yml` | by hand | connect to a server the way the app does, on three systems |
@@ -260,9 +262,9 @@ builds (`app.yml`), which make the GitHub release. Last, it writes a stub for th
 the website's changelog (`../texloom-web/changelog.html`, or `--web`): the entry in the list, the
 "Latest" badge moved to it, and the desktop app's commits since the last release as a comment.
 The wording is yours; commit and publish the website separately. The app's Help menu opens the
-website's help page (`../texloom-web/help.html`, [texloom.org/help.html](https://texloom.org/help.html)): a change to
-something it describes updates it in the same go, and each release is a moment to check it for anything out of date. `--no-push` stops short of
-pushing. `scripts/check_version.py`, in CI, checks the three version strings agree.
+website's help page (`../texloom-web/help.html`, [texloom.org/help.html](https://texloom.org/help.html)): a
+change to something it describes updates it in the same go, and each release is a moment to check it for
+anything out of date.
 
 ## Translations
 

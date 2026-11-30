@@ -61,10 +61,6 @@ the first certificate registers with Let's Encrypt, accepting its subscriber agr
 the `texloom` user reaches over the local socket, no password), `SKIP_BUILD=1` (the web app as last built, rather
 than built again).
 
-A server whose certificate certbot's nginx plugin got (install.sh's way before) is moved to this way on its next
-update: certbot's lines come out of the site (anything else you added stays), and the same certificate is used and
-renewed. The site is backed up first, and put back if nginx refuses the change.
-
 Then [set up backups](#backups): the script installs the hourly job, which waits until you say where they go.
 
 ## Other ways to give it HTTPS
@@ -73,7 +69,7 @@ Then [set up backups](#backups): the script installs the hourly job, which waits
 |---|---|---|
 | **nginx + Let's Encrypt** (the install script) | an Ubuntu/Debian server with a domain name | as above |
 | **Caddy** ([deploy/Caddyfile](deploy/Caddyfile)) | a domain name pointing at the server, ports 80/443 open | Caddy gets and renews the certificate itself |
-| **Cloudflare Tunnel** | a free Cloudflare account | HTTPS with no open ports, e.g. for a Raspberry Pi at home: `cloudflared tunnel --url http://localhost:8787` |
+| **A tunnel service** | an account with one, and its client on the server | HTTPS with no open ports, e.g. for a machine at home: the client passes requests on to `http://localhost:8787` |
 | **Tailscale Funnel** | Tailscale on the server | `tailscale funnel 8787`, also with no open ports |
 
 People only ever make outgoing HTTPS connections to the server, so their firewalls need no changes.
@@ -162,8 +158,10 @@ min_free = "2G"
 | `database` | `texloom.db` in `data` | an SQLite file or a PostgreSQL database ([The database](#the-database)) |
 | `data` | `data` | this server's own folder: uploads are spooled here, `min_free` is kept free here, and stored files go in `data/files` unless `files` says otherwise |
 | `files`, `[s3]` | `data/files` | where stored files go ([Stored files](#stored-files)) |
+| `database_group` | none | other PostgreSQL databases that projects are split across, past what one primary can write: a list of `"NAME=URL"` ([CLUSTER.md](CLUSTER.md#database-groups) sets them) |
 | `bus` | none (in-process) | for several relays sharing a database: the Redis-compatible server (Valkey) through which they pass messages to each other ([CLUSTER.md](CLUSTER.md) sets it). Leave it unset for one server: one with no bus refuses to start on a PostgreSQL database another such server uses |
 | `host`, `port` | `127.0.0.1`, `8787` | where it listens |
+| `trusted_proxies` | none | front doors besides this computer whose `X-Real-IP` header names the client, for the limits per address: a list of addresses only they can send from ([CLUSTER.md](CLUSTER.md) sets them) |
 | `static`, `tex_assets` | `web/dist`, `tex-assets` | the built web app, and the in-browser TeX files |
 | `default_allowance` | unlimited (`0` in the install script's settings) | what a project created without a creation code may store ([Creation codes](#creation-codes)) |
 | `codes_file` | none | (servers before the database kept codes) codes from files, this server's only; a list. `TEXLOOM_CODES_FILES` adds files to it |
@@ -204,7 +202,8 @@ the environment. On the command line they'd show in `ps`.
   The server uses up to 10 connections for its queries (PostgreSQL allows 100 by default), plus one that
   listens for what other servers tell it, one holding a lock while it runs with no `bus` (so that no second
   server uses the database meanwhile) and, for a moment each hour, one for its upkeep. So connections
-  follow the number of servers, not of people: about eight servers fill PostgreSQL's default. A connection
+  follow the number of servers, not of people: about eight servers fill PostgreSQL's default (a cluster's
+  allows 200: [CLUSTER.md](CLUSTER.md#growing)). A connection
   pooler (PgBouncer, or a hosted one) lets more share them, but the listening connection and the advisory
   locks must bypass it, and the pool needs the pooler's settings for prepared statements (not tried here).
 
@@ -251,13 +250,13 @@ wherever `files` says:
   ```toml
   [s3]
   endpoint = "https://s3.example.org"
-  region = "auto"     # what the store calls its region: "garage" for Garage by default, "auto" for Cloudflare R2
+  region = "auto"     # what the store calls its region (the default, auto; Garage's is "garage" unless set otherwise)
   key_id = "…"
   secret = "…"
   ```
 
 Any S3-compatible store works: [Garage](https://garagehq.deuxfleurs.fr/) or RustFS on your own
-machines, or Cloudflare R2, Backblaze B2 or AWS S3. It only ever sees encrypted data. The server
+machines, or a hosted S3-compatible store. It only ever sees encrypted data. The server
 checks it can reach the store when it starts, and stops with the reason if not. A bucket adds
 redundancy only if the store has it: one Garage on the same machine is no safer than the folder;
 Garage on three machines, or a hosted store, is.
@@ -541,36 +540,63 @@ your DNS.
 
 ## How far one server goes
 
-Nobody has taken a deployment to its limits, so the order below is reasoned, not measured.
-`scripts/loadtest.py` measures one relay on the machine it runs on (latency, CPU, memory per scenario): run it on
-a machine like yours before relying on a number. On a laptop, one relay carried about 800 edits a second (three
-people a project, two of them typing) before the slowest 5% took over 200 ms to arrive.
+Measured with `scripts/loadtest.py` (simulated apps speaking the real protocol, on a machine of their own) against
+a server set up by install.sh with PostgreSQL, on a rented machine with 1 shared CPU and 2 GB. An edit is too slow
+when the slowest 5% take over 200 ms to arrive.
 
-| # | The limit | What you would notice | What to do |
-|---|---|---|---|
-| 1 | **Bandwidth for the in-browser TeX engine.** The web editor compiles in the browser, so a first-time visitor downloads the engine from the server (`busytex.wasm` is 32 MB; the full TeX Live bundles are 93, 201 and 342 MB, but with TeX Live files on demand a document pulls only the package files it needs) and the browser keeps them afterwards. This is most of the bytes the server sends, and none of it needs the relay's CPU. | the host's outbound traffic, or its provider's allowance; a slow first compile for new visitors | serve `/core` and `/texlive` from a CDN or a caching proxy in front (static files that change only with a release). Cheaper than more servers, so first |
-| 2 | **The relay's memory.** The systemd unit caps it (`MemoryMax=1G`), and `memory` (512M by default) is what big work at once may use: catch-ups, large messages, uploads, arXiv imports. | big operations are refused or slow; the process is killed at the cap | raise `memory` and `MemoryMax` together (the cap stays about 500 MB above it), or a bigger machine |
-| 3 | **One relay's CPU, and its connections.** It is one Python process, so one core, and the work grows with connections times edits a second. It takes at most 2,000 connections at once (`MAX_CONNECTIONS` in `server/relay.py`). | the process near 100% of one core; edits arriving late | a faster core helps more than more cores; then several relays ([CLUSTER.md](CLUSTER.md)) |
-| 4 | **Database connections**, with PostgreSQL ([The database](#the-database)) | `SELECT count(*) FROM pg_stat_activity` near `max_connections`; connection errors | a connection pooler |
-| 5 | **Writes to the one database.** One small write per batch of edits for each active project, and reads when someone connects and catches up. | the database's CPU or disk; queries waiting | a faster disk, or PostgreSQL on a machine of its own (batching edits, and catch-ups read from a replica, would be next: neither is built) |
-| 6 | **Storage.** The database holds each project's edit log, replaced by a snapshot as it grows (over 12 MB the snapshot is stored as an upload; above 50 MB snapshots stop and the log grows: [#18](https://github.com/jhudsy/texloom/issues/18)). Stored files are most of it. | the disk, or the bucket's bill | `evict_idle_days` (writers upload an evicted project again), `project_max_bytes` (200M by default), and creation codes' allowances |
-| 7 | **Availability**, not capacity: the relay, the database, the disk, the network in front. | people can't connect | backups and a [cold standby](#a-cold-standby); a [standby switched by hand](#a-standby-switched-by-hand); several relays ([CLUSTER.md](CLUSTER.md)) |
+- **Many small projects** (3 people each, 2 typing): 200 edits a second; at 240 the CPU was full and edits fell
+  behind.
+- **Catch-ups** (apps opening projects with long histories, each a 256 KiB snapshot and 200 changes) while 100
+  edits a second go on: about 8 a second.
+- **A crowded project**: 200 people with 3 typing, well (p95 47 ms); 50 typing at once, too slow.
 
-A project's size on the admin page is mostly its stored files, counted as they are stored. Its edit log is small
-by comparison and is compacted, so a project of tens of megabytes is ordinary; the Snapshot column (the
-compressed editing history alone) is what the 12 MB and 50 MB thresholds are about.
+Shared CPUs vary from run to run: run `loadtest.py --server` against a machine like yours before relying on a
+number.
 
-**What to watch**: `/api/health`, for an uptime check (200 while the relay takes new connections, 503 while its
-database is unavailable, which `/api/info` doesn't show; through nginx just whether it is well); the admin page
-(stored bytes, who is connected now, each project's size), the relay's CPU
-(`top`) and memory (`systemctl show texloom -p MemoryCurrent`), database connections, the disk and the host's
-outbound traffic. For history and graphs, the relay also serves `/metrics` in Prometheus's format (connections,
-messages, stores and how long they take, catch-up bytes, app versions; no project ids or codes). nginx doesn't
-pass it on: it is reached on the relay's own address (`http://127.0.0.1:8787/metrics` on one machine).
-Prometheus and its `node_exporter` (the machine's CPU, memory, disk and network) can run beside the server from
-Debian's packages (`apt install prometheus prometheus-node-exporter`), scraping both. It is optional, and none
-of it is installed by default. [`deploy/monitoring/`](deploy/monitoring/) holds a Grafana dashboard and alert rules
-([CLUSTER.md](CLUSTER.md)).
+**A bigger machine** is the first step. The relay is one Python process, so it uses one core, and the work grows
+with connections times edits a second: a faster core carries more (on a laptop's core one relay carried about 800
+edits a second). On one CPU the relay, PostgreSQL and nginx take turns; a second core gives them room. More cores
+than that the relay can't use. It takes at most 2,000 connections at once (`MAX_CONNECTIONS` in
+`server/relay.py`).
+
+Other limits, and what to do about them:
+
+- **Memory.** The systemd unit caps the relay (`MemoryMax=1G`), and `memory` (512M by default) is what big work at
+  once may use: catch-ups, large messages, arXiv imports. Past it, big work waits its turn; at the cap the process is
+  killed. Raise `memory` and `MemoryMax` together (the cap stays about 500 MB above it).
+- **Bandwidth for the in-browser TeX engine.** A first-time visitor downloads the engine (`busytex.wasm` is 32 MB,
+  and with TeX Live files on demand a document pulls only the package files it needs), and the browser keeps it.
+  This is most of the bytes the server sends, and none of it needs the relay's CPU. If the host's outbound traffic
+  is the limit, serve `/core` and `/texlive` from a CDN or a caching proxy in front (static files that change only
+  with a release).
+- **Storage.** The database holds each project's edit log, replaced by a snapshot as it grows (over 12 MB the
+  snapshot is stored as an upload; above 50 MB snapshots stop and the log grows:
+  [#18](https://github.com/jhudsy/texloom/issues/18)); stored files are most of it. A project's size on the admin
+  page is mostly its stored files; the Snapshot column (the compressed editing history alone) is what the 12 MB
+  and 50 MB thresholds are about. `evict_idle_days` (writers upload an evicted project again),
+  `project_max_bytes` (200M by default) and creation codes' allowances keep it in bounds.
+
+**What to watch**:
+
+- `/api/health`, for an uptime check: 200 while the relay takes new connections, 503 while its database is
+  unavailable (which `/api/info` doesn't show); through nginx, just whether it is well.
+- **CPU** (`top`): the `texloom-server` process near 100% of a core means the relay is the limit; PostgreSQL's
+  processes busy means the database is.
+- **Memory**: `systemctl show texloom -p MemoryCurrent` against `MemoryMax`.
+- The admin page (stored bytes, who is connected now, each project's size), the disk, and the host's outbound
+  traffic.
+- `/metrics`, in Prometheus's format, for history and graphs (no project ids or codes). `texloom_store_seconds`
+  is how long storing a change takes (rising: the database, or the CPU it shares); `texloom_out_waiting_bytes`
+  is what waits to go out to connections (growing: the relay can't keep up); `texloom_connections`,
+  `texloom_catchup_bytes_total`, and `texloom_memory_busy_bytes` against `texloom_memory_limit_bytes`. nginx
+  doesn't pass it on: it is reached on the relay's own address (`http://127.0.0.1:8787/metrics`). Prometheus and
+  its `node_exporter` (the machine's CPU, memory, disk and network) can run beside the server from Debian's
+  packages (`apt install prometheus prometheus-node-exporter`), scraping both; none of it is installed by default.
+  [`deploy/monitoring/`](deploy/monitoring/) holds a Grafana dashboard and alert rules.
+
+Beyond one machine, to stay up when one is lost or to carry more than the biggest machine does:
+[CLUSTER.md, "Growing"](CLUSTER.md#growing). For availability alone, backups and a
+[cold standby](#a-cold-standby), or a [standby switched by hand](#a-standby-switched-by-hand), may be enough.
 
 ## Updating
 
@@ -582,7 +608,8 @@ A settings file that still says `failover` (two servers sharing a lease in the b
 [several relays](CLUSTER.md)) gets a warning in the log and is otherwise unaffected.
 
 **From 0.4 to 0.5**: install.sh changes the nginx site (the relays reached by name, through
-`/etc/nginx/conf.d/texloom-relays.conf`; HTTPS through `/etc/texloom/door/`, certbot's own lines taken out; the TeX
+`/etc/nginx/conf.d/texloom-relays.conf`; HTTPS through `/etc/texloom/door/`, certbot's own lines taken out of the
+site and its certificate kept, the site backed up first and put back if nginx refuses the change; the TeX
 engine's large files sent compressed, about 350 MB more on disk; a WebSocket given up after 10 s of silence, and
 after 3 s to connect), and the database gains three tables (`codes`, `reserved`, `backups`); nothing is removed.
 **Going back** to 0.4 (its install.sh, from its tag) works on the same database, with one more step: put the

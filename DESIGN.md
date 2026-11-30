@@ -7,7 +7,7 @@ No accounts: a project is shared by sending a link.
 ## Goals
 
 - Live collaborative editing in the browser; keep working offline; merge on reconnect.
-- Server is a dumb, low-power relay + encrypted store (Raspberry Pi / cheap VPS).
+- Server is a dumb, low-power relay + encrypted store (a small computer at home, or a cheap VPS).
 - Compilation happens on users' machines: in the browser (WebAssembly TeX Live) or
   via a local native TeX install (fallback for shell-escape, huge documents, etc.).
 - Agents are first-class: point Claude Code (or anything) at a plain folder, or use an
@@ -18,7 +18,7 @@ What makes the server easy to keep running, and to grow: everyone keeps a full c
 meet and a backup, not the only copy (if it's down nobody loses anything, and edits made meanwhile sync when it
 returns), so availability is about convenience, not about losing data; it sees only encrypted data, so a second
 server needs no more trust than the first; projects are independent (each one's changes are one ordered stream),
-so a project can live on any server and a database could be split by project; and compiling is the user's
+so a project can live on any server and projects can be split across databases; and compiling is the user's
 machine's job, so the server hands out engine files, which is disk and bandwidth, not CPU. Deliberately not
 goals: several regions (TeXLoom is local-first, so latency matters little), a distributed database, and a compile
 service.
@@ -252,9 +252,8 @@ minute. File uploads and downloads and new project lists follow the same rule.
 mint, so storage is governed by allowances given by creation codes: a code, its allowance (`0`, a size or
 `unlimited`), an optional last day and a label, kept in the database (the `codes` table: every server sharing it
 has the same, told of a change by a notification and looking again every few seconds), changed with the server's
-command line. Projects created without a code get `default_allowance`. (Servers from before the database kept codes
-read them from files, `<code|default> <0|size|unlimited> [until=YYYY-MM-DD] [label]`, which count on that server
-only; a line without an allowance is skipped, with a warning in the log.)
+command line. Projects created without a code get `default_allowance`. A server may also name codes files
+(`codes_file`), whose codes count on that server only ([INSTALL.md](INSTALL.md#creation-codes)).
 - **Owner:** the first stored write to a project registers it to the creation code sent
   in `hello` or `X-Create-Code`, or to `default`.
 - **Allowance:** an owner's allowance is the sum over all its projects.
@@ -296,48 +295,50 @@ only; a line without an allowance is skipped, with a warning in the log.)
   after, so a recorded file always has its content; a stop in between leaves at worst an
   unrecorded copy, which the same upload later overwrites. An upload counts against the
   allowances from the moment it's accepted (`Store.pending`), so uploads at once can't
-  together pass a limit. Folder reads and writes, and checking an upload's signature, run on
-  worker threads, so a large file doesn't hold up live editing.
+  together pass a limit. Folder writes and checking an upload's signature run on worker threads, so a
+  large file doesn't hold up live editing. An upload is read into a temporary file in the relay's own folder and
+  checked and stored from there, mapped from disk, so uploads at once don't fill the relay's memory. A download
+  doesn't pass through Python where it can be helped: from a folder it goes out with sendfile, and from a bucket
+  nginx fetches it, given a signed address good for a minute (`X-Accel-Redirect`; `deploy/door/files.conf`).
 - **The database:** an SQLite file or PostgreSQL (`server/db.py`), behind the same few calls:
   execute, fetch, and transactions. Both run the same SQL, written for both, and
   `scripts/check_store.py` holds them to the same answers. PostgreSQL goes through asyncpg; SQLite
   runs its calls one at a time on a thread of its own; either way the relay never waits on it.
-  SQLite allows one server process per file (a second is refused), PostgreSQL several. A project's
+  SQLite allows one server process per file, PostgreSQL several when they share a bus
+  ([One machine to many](#one-machine-to-many)). A project's
   edits are numbered in the database: `head` is incremented and read back (`UPDATE … RETURNING`)
   in the same transaction as the log row, so numbers stay right however many servers write.
-- **Locking:** a project's check-then-write steps (is this a replay? may it be stored? store it; a
-  snapshot's range check and the snapshot; mode changes, deletion, an upload's quota check and
-  reservation) run in one transaction holding the project (`Store.locked`): with PostgreSQL a lock for
-  the length of the transaction (`pg_advisory_xact_lock`), so servers sharing the database take turns;
-  SQLite has one writer anyway. An owner's allowance is checked in the same transaction, holding the
-  owner too (always after the project, never before, so two can't wait for each other). Within one
-  server, the tasks for a project first queue in memory (`locked` holds that too), so they don't each
-  hold a database connection while they wait. Different projects go on at once. A task's open
-  transaction is known to it (`Database.tx`, a context variable): a method that needs one opens it,
-  or joins its caller's, so nothing runs outside its caller's transaction by mistake. A stored change
-  costs seven round trips to the database (nine for an owner with a limit): what it depends on is
-  read in one (`Store.before_storing`: a replay?, the owner, the head, the timeline, a deletion or
-  revocation another relay made that this one hasn't heard of yet), the owner's totals in another.
-  Changes to a project arriving at a relay while one of its stores is under way wait, and are then stored together
+- **Locking:** a project's check-then-write steps (is this a replay? may it be stored? store it; a snapshot's range
+  check and the snapshot; mode changes, deletion, an upload's quota check and reservation) run in one transaction
+  holding the project (`Store.locked`): with PostgreSQL a lock for the length of the transaction
+  (`pg_advisory_xact_lock`), so servers sharing the database take turns; SQLite has one writer anyway. An owner's
+  allowance is checked in the same transaction, holding the owner too (always after the project, never before, so
+  two can't wait for each other); with several database groups, an edit is checked against a total seconds old
+  instead ([Owners' totals](#projects-across-several-databases)). Within one server, the tasks for a project first
+  queue in memory (`locked` holds that too), so they don't each hold a database connection while they wait.
+  Different projects go on at once. A task's open transaction is known to it (`Database.tx`, a context variable): a
+  method that needs one opens it, or joins its caller's, so nothing runs outside its caller's transaction by
+  mistake. With one database group a stored change costs seven round trips to the database (nine for an owner with a
+  limit): what it depends on is read in one (`Store.before_storing`: a replay?, the owner, the head, the timeline, a
+  deletion or revocation another relay made that this one hasn't heard of yet), the owner's totals in another. With
+  several, holding the project's bucket adds one (`Store._unfenced`), and the owner isn't held for an edit. Changes
+  to a project arriving at a relay while one of its stores is under way wait, and are then stored together
   (`relay.STORE_BATCH`, at most 50): one transaction, so one lock and one commit for all of them, and on PostgreSQL
   a few round trips in all rather than a few each (`Store.before_storing_many` and `append_many`, from arrays:
   `db.py`'s `rows_of`; `Policy.may_store_many`, from one read of the totals), each change answered as it would be
   alone. Nothing waits for a batch to fill: a change arriving when none is being stored goes at once. A project's
   first write (which registers it), or a deletion or revocation found meanwhile, is stored a change at a time; and
   if a batch fails for another reason than the database being away, each of its changes is tried alone. A crowded
-  project gained most (one project, 100 people typing, one relay on PostgreSQL: p95 42 to 17 ms; three relays on
-  real machines, 50 typing: from falling behind to 200 ms); the usual two or three people on a project see no
-  difference, as their changes rarely meet.
+  project gains most ([CLUSTER.md](CLUSTER.md#load) has the measurements); the usual two or three people on a
+  project see no difference, as their changes rarely meet.
 - **Kept in memory, for speed:** each project's usage (read at the start from the `usage` table, a ledger
   kept in step with every change and recounted daily against the stored data: `Store.reconcile`), owners and
   each owner's total, last-seen times, the deletion and storage mode of the 20,000 projects used most
   recently (the rest are read when needed), and the revocations of the 10,000 most recently used. These are
-  what's shown (the admin page, "used"); the limits that must hold are checked against the database. Servers
-  sharing a PostgreSQL tell each other when a project changes (LISTEN/NOTIFY, `Store._told`) and the others
-  read it again, and idle eviction, purges and the recount run on one server at a time, under an advisory lock
-  (`upkeep` in `server/app.py`). What a relay keeps in memory, and where each piece goes with several relays,
-  is under [Several relays](#where-each-piece-of-state-goes); new state follows the
-  [rules for server state](#rules-for-server-state), and `scripts/check_server_state.py` lists it all.
+  what's shown (the admin page, "used"); the limits that must hold are checked against the database. How
+  servers sharing a database keep these copies in step, and what runs on one server at a time, is under
+  [Several relays](#where-each-piece-of-state-goes), with everything else a relay keeps in memory; new state
+  follows the [rules for server state](#rules-for-server-state), and `scripts/check_server_state.py` lists it all.
 - **Erasing:** when a project is evicted, purged, made relay-only or deleted for everyone, or a
   file is deleted, its stored files stop counting and can no longer be fetched at once: their
   rows move to the table `trash`, and their content is erased in the background
@@ -346,23 +347,21 @@ only; a line without an allowance is skipped, with a warning in the log.)
   decided earlier can't remove what that upload wrote. Deleted and relay-only projects' files
   left by a stop are dropped at the next start; an evicted project's leftovers stay and count
   again, as its writers may have uploaded since.
-- **Memory:** big work shares one budget, 512 MiB unless set (`memory`, `Budget`): catch-up replies (about 4×
-  their stored size, or a page's), large frames being handled (4× their size), uploads being
-  checked and stored, and arXiv imports (24 MiB each, two at a time: the download and the zip go
-  through temporary files). One address (an IPv6 /64) may hold at most two catch-ups' worth of it,
-  and a reader taking a large reply slower than 64 KiB/s is cut off. Work that doesn't fit waits its turn, except a large
-  frame, which is answered "server busy" (the client tries again). With frames still arriving
-  (128 MiB), replies waiting to go out (128 MiB) and the arXiv cache (32 MiB), this keeps the
-  service under its `MemoryMax` (1G in `deploy/install.sh`). WebSocket frames are read whole
-  before they can be checked, so they are capped at 16 MiB. Files go over HTTP (≤ 50 MiB, a few uploads read at a time), or peer to peer
-  (≤ 50 MiB) in relay-only projects. Clients keep their own frames small: pending updates
-  are merged into `up`s of at most 6 MiB, and a `p2p` payload over 4 MiB (a whole project
-  for a peer catching up, a file) goes as encrypted `part`s of 4 MiB that the receiver puts
-  together again (at most 32 parts, 4 messages at a time), paced to stay under the rate limit.
-  Receivers hold at most 128 MiB of unfinished pieces (oldest dropped first), two messages per
-  sender, and drop any that has gone quiet for 60 s: pieces come from anyone with a link, even
-  a read-only one, so they mustn't be able to exhaust a phone's memory. The server never
-  stores or puts together pieces.
+- **Memory:** big work shares one budget, 512 MiB unless set (`memory`, `Budget`): catch-up replies (about 4× their
+  stored size, or a page's), large frames being handled (4× their size) and arXiv imports (24 MiB each, two at a
+  time: the download and the zip go through temporary files). Uploads aren't in it: they are checked and stored from
+  disk (Where files are, above). One address (an IPv6 /64) may hold at most two catch-ups' worth of it, and a reader
+  taking a large reply slower than 64 KiB/s is cut off. Work that doesn't fit waits its turn, except a large frame,
+  which is answered "server busy" (the client tries again). With frames still arriving (128 MiB), replies waiting to
+  go out (128 MiB) and the arXiv cache (32 MiB), this keeps the service under its `MemoryMax` (1G in
+  `deploy/install.sh`). WebSocket frames are read whole before they can be checked, so they are capped at 16 MiB.
+  Files go over HTTP (≤ 50 MiB), or peer to peer (≤ 50 MiB) in relay-only projects. Clients keep their own frames
+  small: pending updates are merged into `up`s of at most 6 MiB, and a `p2p` payload over 4 MiB (a whole project for
+  a peer catching up, a file) goes as encrypted `part`s of 4 MiB that the receiver puts together again (at most 32
+  parts, 4 messages at a time), paced to stay under the rate limit. Receivers hold at most 128 MiB of unfinished
+  pieces (oldest dropped first), two messages per sender, and drop any that has gone quiet for 60 s: pieces come
+  from anyone with a link, even a read-only one, so they mustn't be able to exhaust a phone's memory. The server
+  never stores or puts together pieces.
 - **Big changes as uploads:** a change over 6 MiB (a full copy of a project with a lot of
   text) or a snapshot over 12 MiB goes up as an encrypted upload, like a file (≤ 50 MiB,
   kind `output`), and the log entry is a small reference to it (`\x00texloom-ref\x00` +
@@ -511,7 +510,7 @@ Each tier sits behind a small interface: a written contract, and a check that an
 
 | tier | the contract, in short | one machine (the default) | several machines |
 |---|---|---|---|
-| database (`server/db.py`) | transactions; a per-project lock for the length of a transaction; numbering per project; durable once acknowledged | SQLite | PostgreSQL, kept available by Patroni |
+| database (`server/db.py`) | transactions; a per-project lock for the length of a transaction; numbering per project; durable once acknowledged | SQLite | PostgreSQL, kept available by Patroni; past what one can write, several groups ([below](#projects-across-several-databases)) |
 | bus and soft state (`server/bus.py`) | publish/subscribe by channel, at most once, in order per publisher, with every loss shown as a broken connection; keys with an expiry; atomic counters; hashes | in-process (`MemoryBus`) | Valkey or Redis, with Sentinels (`RespBus`, the relay's own client, so that every break is seen) |
 | files (`server/files.py`) | put, get, delete and exists, by key; a key's content never changes | a folder | an S3-compatible bucket |
 
@@ -519,15 +518,16 @@ The relay always publishes through the bus, keeps soft state there and writes ex
 transactions. On one machine the bus never drops anything, so the code that fills gaps never runs, but it is
 there.
 
-Each tier is one setting, an address, and **the address's scheme picks the implementation**: `database`
-(`sqlite:` or `postgresql:`; a PostgreSQL address may list several hosts, and with
-`target_session_attrs=primary` the driver finds the writable one, after a promotion too), `bus` (unset or
-`memory:` for in-process; `redis://`, `rediss://` or `redis+sentinel://`) and `files` (a folder or `s3://`). None
-set is one machine. Every relay has the same settings: nothing identifies a relay, whose number comes from the
-bus at start-up. A relay refuses a combination that can't work: SQLite allows one server per file, and a server
-with no bus holds an advisory lock on a PostgreSQL database for as long as it runs (`ALONE_LOCK` in
-`server/db.py`, taken in `server/app.py`), so a second one, which would split each project's people into rooms
-that never hear each other, refuses to start and says why.
+Each tier is one setting, an address, and **the address's scheme picks the implementation**: `database` (`sqlite:`
+or `postgresql:`; a PostgreSQL address may list several hosts, and with `target_session_attrs=primary` the driver
+finds the writable one, after a promotion too), `bus` (unset or `memory:` for in-process; `redis://`, `rediss://` or
+`redis+sentinel://`) and `files` (a folder or `s3://`). None set is one machine. Database groups beyond the first
+are each a further setting, `database_group` (`NAME=URL`, a PostgreSQL address); `database` is then also the shared
+database. Every relay has the same settings: nothing identifies a relay, whose number comes from the bus at
+start-up. A relay refuses a combination that can't work: SQLite allows one server per file, and a server with no bus
+holds an advisory lock on a PostgreSQL database for as long as it runs (`ALONE_LOCK` in `server/db.py`, taken in
+`server/app.py`), so a second one, which would split each project's people into rooms that never hear each other,
+refuses to start and says why.
 
 ### Where each piece of state goes
 
@@ -537,13 +537,14 @@ relays.
 | state | goes to | how |
 |---|---|---|
 | "is this change already stored?", and the append | database | in one transaction holding the project (`Store.locked`, above) |
-| an owner's storage total and its limit | database | added up in the same transaction, holding the owner: its projects' `usage` rows, its project lists, and uploads under way (`reserved`; they stop counting after 15 minutes, so a relay that dies mid-upload counts too much for a while, never too little). Only owners with a limit are added up or held |
+| an owner's storage total and its limit | database | with one database group, added up in the same transaction, holding the owner: its projects' `usage` rows, its project lists, and uploads under way (`reserved`; they stop counting after 15 minutes, so a relay that dies mid-upload counts too much for a while, never too little). Only owners with a limit are added up or held. With several groups, an edit is checked against a total seconds old ([Owners' totals](#projects-across-several-databases)) |
 | the server's total (`max_bytes`) | each relay, read again from the database every minute | several relays together can pass it by what they accept in that minute: it guards the machine against filling, and an exact one would put every write on one row |
 | usage per project, storage modes, revocations, registrations, creation codes | database | relays keep copies; a change is announced through PostgreSQL's LISTEN/NOTIFY (`Store._told`; codes on `texloom_codes`, and read again every 5 s), and a relay whose listening connection broke reads them again |
 | connection ids (`you`, `from`, `to`) | nowhere shared | the relay's number (from a counter on the bus) × 2³², plus a count of its own: still an integer below 2⁵³, so JavaScript and old apps take it as it is |
 | who is connected to a project, and on which relay | bus, soft | a hash per project (`c:<project>`), connection id → relay. It gives `peers`, the limit of 256 connections per project, and whether a project is open anywhere (for idle eviction) |
 | which relays are alive | bus, soft | each says so every 3 s; one not heard from for 10 s is gone, and the others tell their own apps its connections have left |
 | a project's pace, limits per address, the memory budget, caches of public files | each relay | a project spread over k relays may get up to k times the pace (k is at most its connections), and limits per address add up across relays; sharing them would cost a round trip per message |
+| which database group holds each bucket of projects | shared database | relays keep a copy, told of a change on `texloom_map` and reading it again every 30 s |
 | upkeep (eviction, purges, the ledger's recount) | one relay at a time | a PostgreSQL advisory lock (`MAINTENANCE_LOCK`) |
 
 Everything exact is in the database. Anything on the bus may be lost (a Valkey failover can drop recent
@@ -592,10 +593,12 @@ sent to it would wait for the statement's limit (20 s). Each database connection
 `TCP_USER_TIMEOUT`, `GONE_AFTER` in `server/db.py`) to fail within 6 s once its host stops acknowledging what
 it was sent, so a change in flight to a lost primary is retried on the new one as soon as Patroni has promoted
 it; a database that is slow but there acknowledges at once, so a long statement isn't cut short. Reconnecting, a
-relay tries every host at once (`connect_any`), and none takes writes until the standby is promoted: a try then waits
-for the host that is gone, for at most `CONNECT_TIMEOUT` (4 s). In the deploy rehearsal, changes were stored again
-26–29 s after the machine with both primaries was lost: Patroni's promotion (17–22 s), the relays well again within
-a few seconds, and the apps' next try (at most 4 s apart while a relay answers "not now").
+relay tries every host listed in its `database` address at once (`db.connect_any`): asyncpg alone tries them in turn
+within one timeout, so a host whose machine is gone, its packets going nowhere, kept every relay off the database for
+minutes in the deploy rehearsal. None takes writes until the standby is promoted: a try then waits for the host that
+is gone, for at most `CONNECT_TIMEOUT` (4 s). The bus's Sentinels are asked at once for the same reason. What a lost
+machine costs, measured, is in [CLUSTER.md](CLUSTER.md#what-a-failure-costs): mostly Patroni's promotion, then the
+apps' next try (at most 4 s apart while a relay answers "not now").
 
 **The bus or the database away.** While the bus is away, stored projects keep syncing through the database
 (the head check every second); presence, sync-only projects and peer-to-peer messages pause. While the database
@@ -627,11 +630,9 @@ closed instead, and they reconnect and catch up.
 One PostgreSQL primary with standbys, kept available by Patroni (with etcd) or a hosted service. It is the
 database that must be fenced, not the relays: an old primary cut off from its standbys would go on taking writes
 from relays that still reach it, so Patroni demotes it (in the lab a cut-off primary demoted itself within 14 s,
-before a standby was promoted). Relays find the primary from the hosts listed in their `database` address, asking
-every one at once (`db.connect_any`): asyncpg alone tries them in turn within one timeout, so a host whose machine is
-gone, its packets going nowhere, kept every relay off the database for minutes in the deploy rehearsal. The bus's
-Sentinels are asked at once for the same reason. Past
-what one primary can write, projects are split across databases by project id (below). A distributed SQL database isn't planned: CockroachDB, for one, lacks the session advisory locks and
+before a standby was promoted). Relays find the primary from the hosts listed in their `database` address (A lost
+database machine, above). Past what one primary can write, projects are split across databases by project id
+(below). A distributed SQL database isn't planned: CockroachDB, for one, lacks the session advisory locks and
 LISTEN/NOTIFY the server uses (they are in `server/db.py`'s PostgreSQL class, so another class could replace
 them).
 
@@ -646,14 +647,14 @@ database** says which group holds each bucket; every relay keeps a copy, told wh
 server is a map with every bucket in one group, which is also the shared database: nothing changes until a second
 group is added.
 
-**Adding a group.** It starts with no buckets, and buckets are moved onto it, from the busiest groups first (by
-measured load, not by count), until each has its share. Only moved buckets' projects change place; nothing is
-rehashed. No one project can overload a group, since a project's writes are bounded by the people typing in it, so
-with many projects per bucket the load evens out by numbers, and a project is never split (its log has one order).
+**Adding a group.** It starts with no buckets, and buckets are moved onto it from the groups holding most, those
+that store least first (quickest to move), until every group holds as many. Only moved buckets' projects change
+place; nothing is rehashed. No one project can overload a group, since a project's writes are bounded by the people
+typing in it, so with many projects per bucket the load evens out by numbers, and a project is never split (its log
+has one order).
 
 **Moving a bucket, in use.**
-1. Its rows are copied to the new group while its projects go on being used, and copied again for what changed
-   meanwhile, until little is left.
+1. Its rows are copied to the new group while its projects go on being used.
 2. Holding the bucket alone in the old group, the move copies what changed and commits it in the new group with
    the bucket's next **generation**; the old group then gives the bucket up. Every transaction that writes a
    project holds its bucket shared (an advisory lock) and, in the same statement, checks that its group holds the
@@ -680,9 +681,11 @@ on (codes and the map are kept in memory); only uploads and list changes wait.
 
 **Owners' totals.** An owner's projects can be in several groups, and a transaction can't span two databases
 without two-phase commit. So with several groups a change is checked against a total that may be seconds old: each
-group keeps its usage ledger in the transaction that stores the change, as now, and relays add up each owner's
-across groups, kept in step by notifications and read again every few seconds. An owner can pass their allowance by
-at most what they write in that time: for text, kilobytes. Uploads, the one way to add a lot at once, stay exact:
+group keeps its usage ledger in the transaction that stores the change, as now, and a relay adds up each owner's
+across groups, reading them all again when its figure is over 5 s old (`OWNER_TOTAL_AGE`) and adding what it stores
+meanwhile. An owner can pass their allowance by at most what they write in that time through other relays: for
+text, kilobytes. Reserving each change in the shared database first would make it exact, but would put that database
+on every edit's path, which is what splitting avoids. Uploads, the one way to add a lot at once, stay exact:
 reserved in the shared database, holding the owner, before they're stored. The daily recount corrects drift. With
 one group the check stays exact, as now.
 
@@ -693,9 +696,8 @@ shared primary serves far more people than any group, and one owner (a large ins
 one row however it is split. What keeps the option open is a rule: nothing shared is read across owners on a hot
 path.
 
-**Read copies.** Separate from splitting, and only for reads: if a primary's load turns out to be catch-ups (which
-read a project's whole history) rather than changes, a standby can serve them, reading up to a head the primary
-gives so that no acknowledged change is missed. Measured first; each group could have them.
+**Read copies.** Separate from splitting, and only for reads: standbys serving catch-ups, if a primary's load
+turns out to be those. Not built ([issue 59](https://github.com/jhudsy/texloom/issues/59)).
 
 ### Rules for server state
 
@@ -718,7 +720,8 @@ So that several relays stay possible however the server changes, new code keeps 
   database holds the rest. A relay's own folder is for spooling uploads and caches.
 - **Edits are numbered by the database,** never in a relay's memory.
 - **SQL works on both databases** (`scripts/check_store.py`); what only PostgreSQL can do for several relays
-  (LISTEN/NOTIFY, advisory locks, the timeline) stays in its class in `server/db.py`.
+  (LISTEN/NOTIFY, advisory locks, the timeline) stays in its class in `server/db.py`, or in code that runs only with
+  database groups, which are PostgreSQL alone (`Store._unfenced`, `server/moves.py`).
 
 ## Folder sync (the helper)
 
@@ -778,9 +781,9 @@ related-work section"`. Edits appear live in collaborators' browsers.
 - Ignores build products (`*.aux`, `*.log`, `*.synctex.gz`, the main PDF, …) and
   `.texloom/`, `.git/`.
   Also the temporary file `replace_file` writes before it renames (`.<name>.<random>.texloom-tmp`):
-  a crash or a power cut between the two leaves it behind. Never the project's (before 0.4.63 the
-  start-up scan shared them), and deleted at the start when untouched for an hour, in the folder and
-  in the replica's state and blobs folders (`sweep_temp`, `remove_stale_temp`).
+  a crash or a power cut between the two leaves it behind. Never the project's, and deleted at the start when
+  untouched for an hour, in the folder and in the replica's state and blobs folders (`sweep_temp`,
+  `remove_stale_temp`).
 - Blobs referenced by remote updates are fetched in the background. In relay mode
   they arrive from a peer over the same connection, so fetching inline would deadlock.
 
@@ -1107,7 +1110,8 @@ speaks JSON-RPC 2.0 over stdio. It publishes y-protocols awareness frames (encry
 everything else) with its name and a cursor built from pycrdt sticky indices (UTF-16
 offsets, matching Yjs), so it shows up like a person. Comments and suggestions it makes
 use the same `review` entries as the web app; their anchors are encoded relative
-positions, which pycrdt produces in the Yjs wire format.
+positions, which pycrdt produces in the Yjs wire format. `texloom lsp` (`texloom/lsp.py`) is a language server over
+stdio, keeping its own replica the same way, that shows a synced folder's Review comments in a text editor.
 
 ## The desktop app
 
@@ -1578,8 +1582,8 @@ has passed. Removing it is a judgement: has the conversion been out long enough,
 to a project that is still in the old form? Prefer turning the old reading code into a harmless
 fallback (a default value, a field ignored) over removing it, so such a project still opens.
 The server could help with this judgement by noting the newest app version that has written to
-each stored project. It knows that version from the hello, without seeing anything inside. That
-isn't built yet.
+each stored project, which it knows from the hello; that is planned
+([ROADMAP.md](ROADMAP.md), [issue 27](https://github.com/jhudsy/texloom/issues/27)).
 
 ## Known limitations / open questions
 
@@ -1612,21 +1616,20 @@ isn't built yet.
   and forgotten (`GONE_KEEP` changes later), nor for apps from before 0.4.52, which don't send it.
 - Browser storage can be evicted: request persistent storage; the server copy and
   the helpers' copies are the backup.
-- With several relays, limits per address (connections, rates) and a project's pace are counted per relay, so
-  together they allow up to that many times more; the doors' nginx limits per address still hold. Counters on
-  the bus could share them if it matters. The admin page shows one relay's view; the summary across relays is
-  the dashboards' (the relay's `/metrics`).
+- With several relays, limits per address and a project's pace are counted per relay
+  ([Where each piece of state goes](#where-each-piece-of-state-goes)); the doors' nginx limits per address still
+  hold, and counters on the bus could share them if it matters. The admin page shows one relay's view; the summary
+  across relays is the dashboards' (the relay's `/metrics`).
 - With several relays, a relay's number comes from a counter on the bus, and a Valkey failover can lose its
   last additions: after a break every relay puts the counter back past its own number, but a relay starting in
   the seconds before that can be given a number in use (rare, and harmless but for its connections sharing ids
   with another relay's).
-- Not measured yet with several relays: whether Valkey keeps its contract under heavy load (a subscriber that
-  falls behind is disconnected, `client-output-buffer-limit pubsub`: a loss shown as a broken connection, so
-  handled, but the limit must be well above what a busy relay takes in), and how many projects one relay can
-  subscribe to before rooms coming and going costs more than it should.
-- With projects split across databases (issue 58), an owner's total for edits is seconds old, so an owner can pass
-  their allowance by what they write in those seconds (kilobytes of text). Reserving each change in the shared
-  database first would make it exact but put that database on every edit's path, which is what splitting avoids.
-  Uploads stay exact ("Projects across several databases").
+- With several relays, Valkey under load is measured ([CLUSTER.md](CLUSTER.md#load): the relays fill first).
+  Not measured yet: how close a busy relay comes to Valkey's limit for a subscriber that falls behind
+  (`client-output-buffer-limit pubsub`; past it the relay is disconnected, a loss shown as a broken connection and
+  so handled), and how many projects one relay can subscribe to before rooms coming and going costs more than it
+  should.
+- With projects split across database groups, an owner's edits are checked against a total seconds old, so they
+  can pass their allowance by kilobytes of text ([Owners' totals](#projects-across-several-databases)).
 
 [texlyre-busytex]: https://github.com/TeXlyre/texlyre-busytex

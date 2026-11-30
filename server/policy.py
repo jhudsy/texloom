@@ -35,10 +35,11 @@ KiB, MiB, GiB = 1 << 10, 1 << 20, 1 << 30
 UNLIMITED = math.inf
 CODES_EVERY = 5.0  # seconds between looks at the codes (the database's, and any files), as well as when told (Policy.keep_codes)
 # Memory for big work at once, shared (see Budget): catch-up replies, large frames being handled,
-# uploads being checked and stored, arXiv imports. Work that doesn't fit waits its turn (a large
-# frame is answered "server busy" instead). With HELD_MAX, OUT_MAX, the arXiv cache and the
-# process itself (about 120 MB), the default stays under the service's MemoryMax
-# (deploy/install.sh: 1G); `--memory` (setting `memory`) changes it, and MemoryMax with it.
+# arXiv imports (uploads aren't in it: they are checked and stored from disk, endpoints.py). Work
+# that doesn't fit waits its turn (a large frame is answered "server busy" instead). With HELD_MAX,
+# OUT_MAX, the arXiv cache and the process itself (about 120 MB), the default stays under the
+# service's MemoryMax (deploy/install.sh: 1G); `--memory` (setting `memory`) changes it, and
+# MemoryMax with it.
 MEMORY = 512 * MiB
 PURGE_PAUSE = 0.01  # seconds between deleted projects: lets live editing through
 

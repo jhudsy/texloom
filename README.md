@@ -173,10 +173,10 @@ opens here and syncs with its own server, straight from this page, and the start
 that server's name. Only encrypted data goes there, as here; the keys stay in your browser. The
 desktop app lists its folders with their own servers too, and below them, under **On your list,
 not here**, the projects on your list that aren't on this computer, each with its server, to join
-(**View** can hide them). When you know more
-than one server, **Create project** (and **Make a copy**, and the desktop app's **New project from a
-folder…**) asks which to keep the new project on, starting with the one you used last; **Another
-server…** takes any address. To move another server's project to new keys, open it on that server.
+(the ⇅ menu beside the search box can hide them). When you know more than one server, **Create
+project** (and **Make a copy**, and the desktop app's **New project from a folder…**) asks which to
+keep the new project on, starting with the one you used last; **Another server…** takes any address.
+To move another server's project to new keys, open it on that server.
 
 Your **creation code** travels with the list too: the latest one entered in any browser or in the
 app is filled in when you make a project elsewhere, such as **New project from a folder…** in the
@@ -293,6 +293,10 @@ download, rename, delete), and so does the PDF (go to source, download, compile)
   Enter to go there. The printer button opens your browser's print dialog, with pages drawn at 200 dpi. For
   a print that keeps the PDF's own text, download it and print that.
 - **Downloads:** the download button above the PDF, and **Source** (a `.zip`) in the header.
+- **Engine:** chosen in ⚙ Settings → Project. If none is chosen, a document using ctex, xeCJK or fontspec
+  compiles with XeLaTeX in the browser, so Chinese works without changing anything. The in-browser TeX
+  engine is downloaded once per browser and shared by all projects (about 125 MB up front; larger package
+  sets load only if a document needs them), and can be removed under ⚙ Settings → Compiling.
 
 **Preview.** Choosing a Markdown file, image or PDF in the file list shows it in the PDF panel, in
 place of the compiled document; **Compiled PDF** switches back, as does choosing a `.tex` file or
@@ -335,9 +339,8 @@ math in `$…$` or `$$…$$`. Raw HTML appears as plain text, and images from ot
   GitHub "Download ZIP"; any zipped folder) or an arXiv paper's LaTeX source. **From a folder
   on this computer…** hands over to the [TeXLoom app](#working-on-a-project-as-a-folder), which asks
   for the folder, uploads it and keeps it in sync, with this server and your creation code
-  filled in. **New → Import…** in
-  the file list does the same for an existing project. From git: clone it and run
-  `texloom new` in the folder.
+  filled in. **New → Import…** in the file list does the same for an existing project. From git:
+  see [Using TeXLoom with git](#using-texloom-with-git).
 - **arXiv / journal** (next to **Source**; under ⋯ in small windows) downloads a `.zip` for arXiv or a
   journal: only the files the main document uses (followed through `\input`, `\include`,
   `\includegraphics`, `\usepackage`, … and `\graphicspath`), with the compiled bibliography
@@ -397,8 +400,7 @@ How a folder copy (browser or app) takes in an edit made on disk:
 - Lines changed on both sides take the folder's version; the other version stays in History.
 - An older version reappearing in the file (an editor saving or reloading a stale copy) is not an
   edit: the project's text is written back.
-- Sync a folder with one TeXLoom at a time: the browser stops if it finds the app or `texloom run`
-  keeping the same folder.
+- The browser stops syncing a folder if it finds the app or `texloom run` keeping the same folder.
 
 **With the TeXLoom app** (macOS, Windows, Linux): download it from the
 [releases page](https://github.com/jhudsy/texloom/releases/latest), or install it with
@@ -410,7 +412,7 @@ click). It can compile with your own TeX when files change, for you and for brow
 installation** (⚙ Settings → Compiling), and keep the folder's git repository in step. [The app's help
 page](https://texloom.org/help.html), also under its **Help** menu, walks through it, including opening the
 downloads the first time (they aren't signed with paid certificates yet). The app is the same helper as below,
-with a window: it and `texloom start` share the folder list, and only one of them syncs a given folder at a time.
+with a window: it and `texloom start` share the folder list.
 
 **With the `texloom` helper** (any OS, works without a browser, can compile): install it
 once with [uv](https://docs.astral.sh/uv/) (or pipx):
@@ -435,8 +437,8 @@ each with its own settings (compile, git, …: `texloom settings <dir>`), log li
 with the folder's name, and folders added or left while it runs picked up within seconds.
 `texloom autostart on` starts it at login (a launchd agent on macOS, a systemd user
 service on Linux, a hidden script in the Startup folder on Windows) and writes a log
-(`texloom autostart status` says where). A folder is only ever synced by one texloom at a
-time: a second `texloom run` on it says so and stops.
+(`texloom autostart status` says where). A folder is only ever synced by one TeXLoom (the app,
+`start` or `run`) at a time: a second `texloom run` on it says so and stops.
 
 While `run` is going, edits to the files are merged character by character with what
 collaborators type in their browsers. With `--compile`:
@@ -570,9 +572,9 @@ with other people and computers there, some of them running TeXLoom on it too:
   the project (the folder has an id, `.texloom/folder-id`, which the service copies), and take
   turns: the window says **Standing by** on the others. If the one keeping it in step stops,
   another takes over in about a minute.
-- **On another computer**, once the service has brought the folder: in the app, **Add folder**
-  (or `texloom add <folder>`). It takes the project link from the first computer's records in the
-  folder, and waits until it has the project from the server before it does anything.
+- **On another computer**, once the service has brought the folder: in the app, **Add a TeXLoom folder
+  from this computer…** (or `texloom add <folder>`). It takes the project link from the first computer's
+  records in the folder, and waits until it has the project from the server before it does anything.
 - **Each computer keeps its own records** in `.texloom/computers/<its id>/` (older folders are moved there the first time). The service copies everyone's, but each computer only
   uses its own. Like the folder's files, they include the project's edit link: anyone the service
   folder is shared with can open the project.
@@ -588,8 +590,8 @@ with other people and computers there, some of them running TeXLoom on it too:
 
 ### Using TeXLoom with git
 
-A synced folder can also be a git repository: run `git init` in it (or clone your repo
-and run `texloom new` in it). The working files sync with collaborators as usual. With
+A synced folder can also be a git repository: run `git init` in it, or start from a clone
+(how: below). The working files sync with collaborators as usual. With
 server storage (the default) they needn't be online at the same time: changes wait on
 the server until they next open the project. There are three ways to use it:
 
@@ -627,7 +629,7 @@ sees the rewritten files as your edits and shares them. (History can undo it.) S
 
 Like Overleaf's GitHub sync, but continuous, and with any host (GitHub, GitLab, Bitbucket, your own): run the
 helper with `--git` on a folder that is also a git clone, or a folder inside one, on any computer that stays on
-(a desktop, a server, a Raspberry Pi).
+(a desktop, a server, a small computer at home).
 
 ```bash
 texloom run ~/papers/demo --git
@@ -726,7 +728,7 @@ A synced folder keeps `.texloom/comments.md`, an overview of the open comments w
   - **Helix:** a `[language-server.texloom]` with `command = "texloom", args = ["lsp"]`, added to the `latex`
     language's `language-servers`.
   - **Zed, Sublime Text** (LSP package) **and Kate** have a "custom server" setting that takes the same command.
-- **Show comments in your editor…** (the app's File menu, beside Use an AI agent on your computer) shows the right
+- **Show comments in your editor…** (the app's Project menu, beside Use an AI agent on your computer) shows the right
   command and snippet for each editor. The app's Settings has a switch for each of the two servers (MCP for AI
   tools, and this one); when one is off, the command refuses to start on that computer.
 - **Replying and starting a comment** need an editor that can ask for text, as the VS Code extension does (the
@@ -857,15 +859,6 @@ has answered or is waiting for you to apply or reject a change (the browser tab'
 API keys and provider settings are stored only in your browser. They are not part of
 the project and never pass through the TeXLoom server: requests go straight from your
 browser to the provider.
-
-## Settings
-
-A project's **⚙ Settings** are described under [Using TeXLoom in the browser](#using-texloom-in-the-browser):
-the project's main file, engine and bibliography tool are shared with everyone who has an edit link, and
-the rest (compiling, sync, your name and creation code) apply to you. If no engine is chosen, a document
-using ctex, xeCJK or fontspec compiles with XeLaTeX in the browser, so Chinese works without changing
-anything. The in-browser TeX engine is cached once per browser and shared by all projects (about 125 MB up
-front; larger package sets load only if a document needs them), and can be removed under Compiling.
 
 ## Security model
 
