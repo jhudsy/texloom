@@ -238,6 +238,17 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
     for (const fn of onProblems) fn()
   }
 
+  /** pdfLaTeX's graphicx loads epstopdf, which warns whenever TeX may not run programs: always in the
+   *  browser, and with "Never" for your own TeX. That's noise unless the project has .eps images, which
+   *  then aren't converted to PDF: the warning says so plainly then, and is left out otherwise (the raw
+   *  log keeps it). */
+  function epsNote(found: Problem[]): Problem[] {
+    const eps = allFiles(r).filter((f) => /\.eps$/i.test(f))
+    return found.flatMap((p) => !p.message.startsWith('epstopdf: Shell escape feature is not enabled') ? [p]
+      : eps.length ? [{ ...p, message: t('The .eps images ({{files}}) can’t be converted to PDF here, as compiling here runs no other programs. Convert them to PDF and upload those (\\includegraphics finds them without the extension), or compile with your own TeX in the TeXLoom app, with Running programs set to TeX Live’s safe list.', { files: eps.slice(0, 5).join(', ') + (eps.length > 5 ? ', …' : '') }) }]
+      : [])
+  }
+
   let pdfName: string | null = null // the file name for downloading a PDF that isn't the main document's
   let showingOther: string | null = null // the document shown, when it isn't the main one (compiled here only)
   function show(pdf: Uint8Array | null, log: string, text: string, ok: boolean, stx?: Uint8Array | null) {
@@ -253,7 +264,7 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
     logPre.textContent = log
     lastLog = log
     info.textContent = pdfError ?? text
-    problems = parseLog(log, allFiles(r))
+    problems = epsNote(parseLog(log, allFiles(r)))
     const unexplained = !ok && !problems.some((p) => p.severity === 'error')
     if (unexplained) problems.unshift({ severity: 'error', file: null, line: null, message: t('The compile failed without a LaTeX error message: the raw log shows what happened.') })
     renderProblems()

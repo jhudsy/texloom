@@ -70,6 +70,7 @@ const fr: Catalog = {
   "With its {{n}} comments, for any PDF reader": { one: "Avec son commentaire, pour tout lecteur PDF", other: "Avec ses {{n}} commentaires, pour tout lecteur PDF" },
   "(comments)": "(commentaires)",
   "Couldn’t add the comments to the PDF: {{error}}": "Impossible d’ajouter les commentaires au PDF : {{error}}",
+  "The .eps images ({{files}}) can’t be converted to PDF here, as compiling here runs no other programs. Convert them to PDF and upload those (\\includegraphics finds them without the extension), or compile with your own TeX in the TeXLoom app, with Running programs set to TeX Live’s safe list.": "Les images .eps ({{files}}) ne peuvent pas être converties en PDF ici, car la compilation ici ne lance aucun autre programme. Convertissez-les en PDF et téléversez celles-ci (\\includegraphics les trouve sans l’extension), ou compilez avec votre propre TeX dans l’application TeXLoom, avec « Lancer des programmes » réglé sur la liste sûre de TeX Live.",
 }
 
 export default fr

@@ -70,6 +70,7 @@ const zh: Catalog = {
   "With its {{n}} comments, for any PDF reader": { other: "附带 {{n}} 条评论，任何 PDF 阅读器都可查看" },
   "(comments)": "（评论）",
   "Couldn’t add the comments to the PDF: {{error}}": "无法将评论加入 PDF：{{error}}",
+  "The .eps images ({{files}}) can’t be converted to PDF here, as compiling here runs no other programs. Convert them to PDF and upload those (\\includegraphics finds them without the extension), or compile with your own TeX in the TeXLoom app, with Running programs set to TeX Live’s safe list.": "这些 .eps 图片（{{files}}）无法在此转换为 PDF，因为在此编译时不会运行其他程序。请将它们转换为 PDF 并上传（\\includegraphics 不写扩展名也能找到），或在 TeXLoom 应用中用你自己的 TeX 编译，并将“运行程序”设为 TeX Live 的安全列表。",
 }
 
 export default zh
