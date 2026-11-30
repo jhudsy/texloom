@@ -538,6 +538,38 @@ A standby copies mistakes as well as data (a project deleted, a table dropped), 
 on one machine with throwaway databases, which shows the steps and what the apps do, but not your network or
 your DNS.
 
+## Monitoring
+
+Optional, and off unless asked for: install.sh once with `MONITORING=1`, or `MONITORING=grafana` for Grafana's
+dashboard too.
+
+```bash
+MONITORING=1 deploy/install.sh root@server.example.org texloom.example.org
+```
+
+It installs Prometheus and node_exporter from the system's packages (and PostgreSQL's exporter, with a PostgreSQL on
+the same machine). Every 15 s Prometheus reads the relay's `/metrics`, the machine's CPU, memory, disk and network,
+and PostgreSQL's numbers, keeps them 30 days (in at most 2 GB of disk), and checks the same alert rules as a cluster
+([`deploy/monitoring/alerts.yml`](deploy/monitoring/alerts.yml)): the relay down or unwell, the database unavailable,
+stores slow, a service stopped or failed, the disk over 80% full, memory low. Each part listens on the server itself
+only. Every later run of install.sh keeps it up to date; `/etc/texloom/monitoring.toml`, written the first time, says
+how long to keep the numbers, whether Grafana runs, and where alerts go: change it there, then run install.sh again.
+
+- **Looking at it**: through an SSH tunnel, `ssh -L 9090:127.0.0.1:9090 root@server.example.org`, then
+  http://localhost:9090. Prometheus's own page has the alerts (**Alerts**) and draws any number over time
+  (**Query**), e.g. `texloom_connections`, `sum(rate(texloom_stores_total[5m]))` (changes stored a second),
+  `histogram_quantile(0.95, sum by (le) (rate(texloom_store_seconds_bucket[5m])))` (how long the slowest 5% take to
+  store), `1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes` (memory used).
+- **Grafana** (`grafana = true`): TeXLoom's dashboard, a cluster's without the panels only a cluster fills. Through
+  `ssh -L 3000:127.0.0.1:3000 …`, http://localhost:3000, user `admin`, the password in `/etc/texloom/grafana-admin`.
+  It needs about 250 MB of memory, where Prometheus and the exporters start at about 60 MB (Prometheus's grows with
+  what it watches, to perhaps 100-150 MB), hence off unless asked for.
+- **Alerts by email**: `email_to`, `smtp` (`host:port`) and, if the mail server wants them, `smtp_user` and
+  `smtp_password_file` (a file only root reads). Alertmanager is then installed and sends each alert, and a word when
+  it ends.
+- On a cluster's machine install.sh leaves this alone: the cluster's own [monitoring](CLUSTER.md#monitoring) watches
+  it.
+
 ## How far one server goes
 
 Measured with `scripts/loadtest.py` (simulated apps speaking the real protocol, on a machine of their own) against
@@ -589,10 +621,8 @@ Other limits, and what to do about them:
   is how long storing a change takes (rising: the database, or the CPU it shares); `texloom_out_waiting_bytes`
   is what waits to go out to connections (growing: the relay can't keep up); `texloom_connections`,
   `texloom_catchup_bytes_total`, and `texloom_memory_busy_bytes` against `texloom_memory_limit_bytes`. nginx
-  doesn't pass it on: it is reached on the relay's own address (`http://127.0.0.1:8787/metrics`). Prometheus and
-  its `node_exporter` (the machine's CPU, memory, disk and network) can run beside the server from Debian's
-  packages (`apt install prometheus prometheus-node-exporter`), scraping both; none of it is installed by default.
-  [`deploy/monitoring/`](deploy/monitoring/) holds a Grafana dashboard and alert rules.
+  doesn't pass it on: it is reached on the relay's own address (`http://127.0.0.1:8787/metrics`). For these over
+  time, and alerts by email: [monitoring](#monitoring).
 
 Beyond one machine, to stay up when one is lost or to carry more than the biggest machine does:
 [CLUSTER.md, "Growing"](CLUSTER.md#growing). For availability alone, backups and a

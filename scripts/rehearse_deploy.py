@@ -34,6 +34,9 @@ with the strict firewall. In order:
 - `rotate` changes every secret while apps keep editing: the old ones work nowhere afterwards, and the relays, the
   standby, the monitoring and the backups carry on with the new.
 
+--groups instead rehearses a cluster whose projects are in two database groups; --monitoring, one server set up by
+install.sh with its monitoring (MONITORING=grafana).
+
 Needs Docker (privileged containers: systemd, WireGuard), about 10 GB free, the web app's dependencies
 (web/node_modules: install.sh builds it) and the TeX engine's files (tex-assets). Everything it makes is removed
 afterwards (--keep leaves it running), but the machines' image: it holds what the tools install, downloaded once and
@@ -245,9 +248,9 @@ secret_file = "secrets/s3-secret"
                            capture_output=True, text=True, timeout=timeout)
         return p.returncode, p.stdout + p.stderr, time.monotonic() - t0
 
-    def prometheus(self, query: str) -> list:
-        """What Prometheus (on b) answers to a query: its result's series."""
-        out = self.on("b", f"curl -s --max-time 5 http://127.0.0.1:9090/api/v1/query --data-urlencode query={shlex.quote(query)}")
+    def prometheus(self, query: str, on: str = "b") -> list:
+        """What Prometheus (on b, the cluster's monitoring machine) answers to a query: its result's series."""
+        out = self.on(on, f"curl -s --max-time 5 http://127.0.0.1:9090/api/v1/query --data-urlencode query={shlex.quote(query)}")
         try:
             return json.loads(out.stdout)["data"]["result"]
         except (ValueError, KeyError):
@@ -802,11 +805,88 @@ async def rehearse_groups(lab: Lab) -> None:
           r.stdout[-600:] + r.stderr[-600:])
 
 
+def install_one(lab: Lab, **env: str) -> subprocess.CompletedProcess:
+    """install.sh on old, as for one server, with these settings in its environment."""
+    env = {**os.environ, "SKIP_CERT": "1", "SSH_OPTS": " ".join([*lab.ssh[1:], "-p", str(SSH_PORT + NUMBER["old"])]), **env}
+    return subprocess.run([str(ROOT / "deploy" / "install.sh"), "root@127.0.0.1", NAME], env=env, capture_output=True,
+                          text=True, timeout=3600)
+
+
+def targets_up(lab: Lab) -> tuple[bool, list]:
+    """Whether everything old's Prometheus scrapes answers (waiting a little: each shows once it has been scraped)."""
+    seen: list = []
+    for _ in range(40):
+        try:
+            seen = [(x["labels"]["job"], x["health"]) for x in json.loads(lab.on(
+                "old", "curl -s --max-time 5 http://127.0.0.1:9090/api/v1/targets").stdout)["data"]["activeTargets"]]
+        except (ValueError, KeyError):
+            seen = []
+        if seen and all(h == "up" for _, h in seen):
+            return True, seen
+        time.sleep(3)
+    return False, seen
+
+
+async def rehearse_monitoring(lab: Lab) -> None:
+    """--monitoring: one server, set up by install.sh with its monitoring (MONITORING=grafana, PostgreSQL)."""
+    print("one server with monitoring (install.sh MONITORING=grafana, with PostgreSQL):")
+    t0 = time.monotonic()
+    p = install_one(lab, DATABASE="postgresql", MONITORING="grafana")
+    check(f"install.sh sets up the server with Prometheus and Grafana ({(time.monotonic() - t0) / 60:.1f} min)",
+          p.returncode == 0 and "monitoring: Prometheus" in p.stdout and "Grafana" in p.stdout, (p.stdout + p.stderr)[-2500:])
+    if p.returncode != 0:
+        return
+    lab.on("old", "sed -i 's#^default_allowance = .*#default_allowance = \"unlimited\"#' /etc/texloom/texloom.toml; "
+                  "systemctl restart texloom; for i in $(seq 30); do curl -sf http://127.0.0.1:8787/api/health >/dev/null && break; "
+                  "sleep 1; done")  # (the apps here have no creation code)
+    keys = Keys.generate()
+    check("apps agree through it (something for the numbers to count)", await apps_agree(lab, keys, ["old"], "watched"))
+    ok, seen = targets_up(lab)
+    check(f"Prometheus scrapes the machine, the relay and PostgreSQL, all up ({', '.join(j for j, _ in seen)})",
+          ok and {j for j, _ in seen} == {"node", "relay", "postgresql"}, seen)
+    listening = lab.on("old", "ss -ltnH | awk '{print $4}'").stdout.split()
+    ours = [a for a in listening if a.rsplit(":", 1)[-1] in ("9090", "9093", "9100", "9187", "3000")]
+    check(f"each listens on the machine itself only ({' '.join(sorted(ours))})",
+          ours and all(a.startswith(("127.0.0.1:", "[::1]:")) for a in ours), listening)
+    rules = lab.on("old", "curl -s http://127.0.0.1:9090/api/v1/rules").stdout
+    check("with the alert rules", "StoresSlow" in rules and "DiskFilling" in rules, rules[:300])
+    d = json.loads(lab.on("old", "cat /var/lib/texloom-dashboards/texloom.json").stdout or "{}")
+    exprs = [(q["title"], t["expr"]) for q in d.get("panels", []) for t in q.get("targets", [])]
+    bad = []
+    for title, e in exprs:
+        r = lab.on("old", f"curl -s --max-time 5 http://127.0.0.1:9090/api/v1/query --data-urlencode query={shlex.quote(e)}").stdout
+        if '"status":"success"' not in r:
+            bad.append((title, e, r[:200]))
+    check(f"the dashboard ({len(d.get('panels', []))} panels, none only a cluster fills): each of its {len(exprs)} queries "
+          "works", d and not bad and not any(x in e for _, e in exprs for x in ("patroni_", "etcd_", "redis_")), bad)
+    grafana = lab.on("old", "curl -s -u admin:$(cat /etc/texloom/grafana-admin) "
+                            "'http://127.0.0.1:3000/api/search?query=TeXLoom'").stdout
+    check("Grafana has it, its admin's password in /etc/texloom/grafana-admin", '"uid":"texloom"' in grafana, grafana[:300])
+    print("  (waiting 4 minutes: an alert fires only once it has held for its time)")
+    time.sleep(240)
+    firing = [x["metric"].get("alertname") for x in lab.prometheus('ALERTS{alertstate="firing"}', on="old")]
+    check("no alert fires on a well server (a one-shot job between runs isn't a service down)", not firing, firing)
+    memory = lab.on("old", "for u in prometheus prometheus-node-exporter prometheus-postgres-exporter grafana-server; do "
+                           "echo $u $(( $(systemctl show -p MemoryCurrent --value $u) / 1048576 )); done").stdout
+    say("memory (MB): " + "; ".join(memory.split("\n")))
+    p = install_one(lab, DATABASE="postgresql")
+    ok, seen = targets_up(lab)
+    check("install.sh again, without MONITORING: the monitoring kept and brought up to date", p.returncode == 0
+          and "monitoring: Prometheus" in p.stdout and ok, (p.stdout + p.stderr)[-1500:])
+    lab.on("old", "sed -i 's/^grafana = true/grafana = false/' /etc/texloom/monitoring.toml")
+    p = install_one(lab, DATABASE="postgresql")
+    state = lab.on("old", "systemctl is-active grafana-server prometheus").stdout.split()
+    check("Grafana turned off in monitoring.toml: install.sh stops it, Prometheus carries on",
+          p.returncode == 0 and state == ["inactive", "active"], (state, (p.stdout + p.stderr)[-800:]))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--outside", action="store_true", help="old moves in from outside the cluster (and stays outside)")
     ap.add_argument("--groups", action="store_true", help="instead: a cluster whose projects are in two database groups "
                     "(issue 58): set up, buckets spread while in use, a group's primary lost, backups")
+    ap.add_argument("--monitoring", action="store_true", help="instead: one server set up by install.sh with its "
+                    "monitoring (Prometheus, Grafana), its alerts quiet, its dashboard's queries working")
     ap.add_argument("--keep", action="store_true", help="leave the machines running afterwards (to look at them)")
     ap.add_argument("--fresh", action="store_true", help="download everything as a new machine would (not from the lab's "
                     "image, which holds what the tools install, downloaded but not installed)")
@@ -824,7 +904,8 @@ def main() -> int:
         lab = Lab(Path(t))
         try:
             lab.start(a.fresh)
-            asyncio.run(rehearse_groups(lab) if a.groups else rehearse(lab, a.outside))
+            asyncio.run(rehearse_groups(lab) if a.groups else rehearse_monitoring(lab) if a.monitoring
+                        else rehearse(lab, a.outside))
         finally:
             if a.keep:
                 shutil.rmtree(kept, ignore_errors=True)

@@ -71,7 +71,7 @@ install postgresql@17`, `apt install postgresql`; nothing is installed as a serv
 | `web/src/sharing.ts`, `crypto.ts` | links, personal links, revocation, moving to new keys |
 | `web/src/foldersync.ts` | folder sync from the browser (File System Access API) |
 | `web/sw-template.js` | service worker (offline app) |
-| `deploy/` | install script (SQLite or PostgreSQL, nginx, certbot, systemd, settings file), the hourly backup (`texloom-backup`), the deploy tool for several machines (`cluster.py` and its parts in `fleet/`, its example settings, the doors' nginx files in `door/` and their health watcher `door-watch.py`; [CLUSTER.md](CLUSTER.md)), a Caddy config, `rebuild-standby.py`, the Docker rehearsals' images (`rehearsal/`), a Grafana dashboard and alert rules (`monitoring/`) |
+| `deploy/` | install script (SQLite or PostgreSQL, nginx, certbot, systemd, settings file), the hourly backup (`texloom-backup`), the deploy tool for several machines (`cluster.py` and its parts in `fleet/`, its example settings, the doors' nginx files in `door/` and their health watcher `door-watch.py`; [CLUSTER.md](CLUSTER.md)), a Caddy config, `rebuild-standby.py`, the Docker rehearsals' images (`rehearsal/`), a Grafana dashboard and alert rules (`monitoring/`, for a cluster and for one server: `fleet/alone.py`, which install.sh runs with `MONITORING`) |
 | `models/` | TLA+ models: several relays (`models/relays`) and moving buckets between database groups (`models/moves`); each README says what it checks |
 
 ## Checks
@@ -147,7 +147,7 @@ uv run --extra server python scripts/check_bus.py --valkey      # the bus's cont
 uv run --extra server python scripts/check_db_away.py          # the database away, slow or stalled: changes passed on live, apps asked to wait or try again
 uv run python scripts/check_model.py                            # the TLA+ models (needs Java): relays dying, bus breaks, a database failover; moving buckets between groups; some cases must fail
 uv run --extra server python scripts/rehearse_relays.py        # by hand, needs Docker: several relays with real parts (Patroni, Valkey and Sentinels, an S3 store, nginx), each broken in turn
-uv run --extra server python scripts/rehearse_deploy.py        # by hand, needs Docker: install.sh and deploy/cluster.py on new Debian machines; a server moved in, machines lost, replaced, retired
+uv run --extra server python scripts/rehearse_deploy.py        # by hand, needs Docker: install.sh and deploy/cluster.py on new Debian machines; a server moved in, machines lost, replaced, retired, parts moved between them (--groups: two database groups; --monitoring: one server's monitoring)
 uv run --extra server python scripts/rehearse_hosts.py         # by hand: the same on Debian machines of your own, timing each recovery (CLUSTER.md)
 ```
 

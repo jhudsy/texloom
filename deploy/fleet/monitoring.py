@@ -79,10 +79,17 @@ def step_exporters(c: Cluster, r: Remote) -> None:
           + "".join(f"systemctl enable -q {u}\nsystemctl restart {u}\n" for u in units) + timer)
 
 
+# PostgreSQL's exporter names its count of transactions without the `_total` a counter's name ends in, and Prometheus
+# then notes "might not be a counter" on each rate of it (a warning sign on the dashboard): it is renamed as it's read
+PG_RENAMED = ("    metric_relabel_configs:\n      - source_labels: [__name__]\n        regex: pg_stat_database_xact_commit\n"
+              "        target_label: __name__\n        replacement: pg_stat_database_xact_commit_total\n")
+
+
 def prometheus_conf(c: Cluster) -> File:
     def job(name: str, port: int, machines: list[Machine], path: str = "/metrics") -> str:
         targets = "".join(f"      - targets: ['{m.wg}:{port}']\n        labels: {{machine: {m.name}}}\n" for m in machines)
-        return f"  - job_name: {name}\n    metrics_path: {path}\n    static_configs:\n{targets}" if machines else ""
+        return (f"  - job_name: {name}\n    metrics_path: {path}\n    static_configs:\n{targets}"
+                + (PG_RENAMED if name == "postgresql" else "")) if machines else ""
     email = bool(c.monitoring.get("email_to"))
     return File("/etc/prometheus/prometheus.yml", "# Written by deploy/cluster.py: what Prometheus watches. Changes here are replaced.\n"
                 "global:\n  scrape_interval: 15s\n  evaluation_interval: 15s\n"
@@ -153,6 +160,32 @@ GRAFANA_UNUSED = ("cloudwatch", "tempo", "loki", "elasticsearch", "influxdb", "j
                   "grafana-pyroscope-app")
 
 
+def grafana_script() -> str:
+    """Grafana installed from its own repository (its key checked), and the add-ons an earlier install had left removed."""
+    return GRAFANA_REPO + "".join(f"rm -rf /var/lib/grafana/plugins/{p}\n" for p in GRAFANA_UNUSED)
+
+
+def grafana_files(password: str, dashboard: str) -> list[File]:
+    """Grafana's settings (on the machine itself only; nothing sent anywhere; its own alerting off: Prometheus's rules
+    and Alertmanager do that), Prometheus as its data source, and TeXLoom's dashboard."""
+    return [File("/etc/systemd/system/grafana-server.service.d/texloom.conf", "# Written by TeXLoom's deploy tools\n"
+                 "[Service]\nEnvironmentFile=/etc/texloom/grafana.env\n"),
+            File("/etc/texloom/grafana.env", "# Written by TeXLoom's deploy tools: Grafana, on this machine only\n"
+                 "GF_SERVER_HTTP_ADDR=127.0.0.1\nGF_USERS_ALLOW_SIGN_UP=false\nGF_ANALYTICS_REPORTING_ENABLED=false\n"
+                 "GF_ANALYTICS_CHECK_FOR_UPDATES=false\nGF_PLUGINS_PLUGIN_ADMIN_ENABLED=false\n"
+                 f"GF_SECURITY_ADMIN_PASSWORD={password}\n"
+                 "GF_SECURITY_DISABLE_GRAVATAR=true\nGF_NEWS_NEWS_FEED_ENABLED=false\n"
+                 "GF_UNIFIED_ALERTING_ENABLED=false\n"
+                 f"GF_PLUGINS_DISABLE_PLUGINS={','.join(GRAFANA_UNUSED)}\n", "640", "root:grafana"),
+            File("/etc/grafana/provisioning/datasources/texloom.yaml", "# Written by TeXLoom's deploy tools\napiVersion: 1\n"
+                 "datasources:\n  - name: Prometheus\n    uid: prometheus\n    type: prometheus\n    access: proxy\n"
+                 "    url: http://127.0.0.1:9090\n    isDefault: true\n", "640", "root:grafana"),
+            File("/etc/grafana/provisioning/dashboards/texloom.yaml", "# Written by TeXLoom's deploy tools\napiVersion: 1\n"
+                 "providers:\n  - name: texloom\n    type: file\n    options:\n      path: /var/lib/texloom-dashboards\n",
+                 "640", "root:grafana"),
+            File("/var/lib/texloom-dashboards/texloom.json", dashboard)]
+
+
 def step_monitoring(c: Cluster, r: Remote) -> None:
     """Prometheus (watching every part), its alert rules, Alertmanager (if alerts are emailed), and Grafana with the
     dashboard: listening only on the machine itself (reach them with an SSH tunnel: CLUSTER.md)."""
@@ -169,25 +202,9 @@ def step_monitoring(c: Cluster, r: Remote) -> None:
     script = ""
     if mo.get("grafana", True):
         say(f"  {r.m.name}: Grafana")
-        script = GRAFANA_REPO
-        files += [File("/etc/systemd/system/grafana-server.service.d/texloom.conf", "# Written by deploy/cluster.py\n"
-                       "[Service]\nEnvironmentFile=/etc/texloom/grafana.env\n"),
-                  File("/etc/texloom/grafana.env", "# Written by deploy/cluster.py: Grafana, on this machine only\n"
-                       "GF_SERVER_HTTP_ADDR=127.0.0.1\nGF_USERS_ALLOW_SIGN_UP=false\nGF_ANALYTICS_REPORTING_ENABLED=false\n"
-                       "GF_ANALYTICS_CHECK_FOR_UPDATES=false\nGF_PLUGINS_PLUGIN_ADMIN_ENABLED=false\n"
-                       f"GF_SECURITY_ADMIN_PASSWORD={c.secrets['grafana-admin']}\n"
-                       "GF_SECURITY_DISABLE_GRAVATAR=true\nGF_NEWS_NEWS_FEED_ENABLED=false\n"
-                       f"GF_PLUGINS_DISABLE_PLUGINS={','.join(GRAFANA_UNUSED)}\n", "640", "root:grafana"),
-                  File("/etc/grafana/provisioning/datasources/texloom.yaml", "# Written by deploy/cluster.py\napiVersion: 1\n"
-                       "datasources:\n  - name: Prometheus\n    uid: prometheus\n    type: prometheus\n    access: proxy\n"
-                       "    url: http://127.0.0.1:9090\n    isDefault: true\n", "640", "root:grafana"),
-                  File("/etc/grafana/provisioning/dashboards/texloom.yaml", "# Written by deploy/cluster.py\napiVersion: 1\n"
-                       "providers:\n  - name: texloom\n    type: file\n    options:\n      path: /var/lib/texloom-dashboards\n",
-                       "640", "root:grafana"),
-                  File("/var/lib/texloom-dashboards/texloom.json", (HERE / "monitoring" / "dashboard.json").read_text())]
+        script = grafana_script()
+        files += grafana_files(c.secrets["grafana-admin"], (HERE / "monitoring" / "dashboard.json").read_text())
         units.append("grafana-server")
-        # (those an earlier apply's Grafana installed: removed, as it doesn't)
-        script += "".join(f"rm -rf /var/lib/grafana/plugins/{p}\n" for p in GRAFANA_UNUSED)
     r.run(script + put_script(files) + "systemctl daemon-reload\n"
           + "".join(f"systemctl enable -q {u}\nsystemctl restart {u}\n" for u in units)
           + "for i in $(seq 60); do curl -sf http://127.0.0.1:9090/-/ready >/dev/null && exit 0; sleep 1; done\n"

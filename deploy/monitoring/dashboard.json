@@ -132,7 +132,7 @@
      ]
     },
     "colorMode": "background",
-    "textMode": "value_and_name"
+    "textMode": "value"
    },
    "targets": [
     {
@@ -183,7 +183,7 @@
      ]
     },
     "colorMode": "background",
-    "textMode": "value_and_name"
+    "textMode": "value"
    },
    "targets": [
     {
@@ -216,17 +216,17 @@
      "unit": "short",
      "mappings": [
       {
-       "type": "value",
        "options": {
         "0": {
-         "text": "down",
-         "color": "red"
+         "color": "red",
+         "text": "down"
         },
         "1": {
-         "text": "up",
-         "color": "green"
+         "color": "green",
+         "text": "up"
         }
-       }
+       },
+       "type": "value"
       }
      ],
      "thresholds": {
@@ -307,7 +307,7 @@
      ]
     },
     "colorMode": "background",
-    "textMode": "value_and_name"
+    "textMode": "value"
    },
    "targets": [
     {
@@ -358,7 +358,7 @@
      ]
     },
     "colorMode": "background",
-    "textMode": "value_and_name"
+    "textMode": "value"
    },
    "targets": [
     {
@@ -409,7 +409,7 @@
      ]
     },
     "colorMode": "background",
-    "textMode": "value_and_name"
+    "textMode": "name"
    },
    "targets": [
     {
@@ -418,7 +418,7 @@
       "uid": "prometheus"
      },
      "expr": "patroni_primary == 1",
-     "legendFormat": "{{machine}}",
+     "legendFormat": "{{machine}} ({{scope}})",
      "refId": "A"
     }
    ],
@@ -460,7 +460,7 @@
      ]
     },
     "colorMode": "background",
-    "textMode": "value_and_name"
+    "textMode": "name"
    },
    "targets": [
     {
@@ -507,7 +507,8 @@
      "custom": {
       "fillOpacity": 10,
       "lineWidth": 1
-     }
+     },
+     "min": 0
     },
     "overrides": []
    },
@@ -548,11 +549,12 @@
    },
    "fieldConfig": {
     "defaults": {
-     "unit": "ops",
+     "unit": "short",
      "custom": {
       "fillOpacity": 10,
       "lineWidth": 1
-     }
+     },
+     "min": 0
     },
     "overrides": []
    },
@@ -593,11 +595,12 @@
    },
    "fieldConfig": {
     "defaults": {
-     "unit": "ops",
+     "unit": "short",
      "custom": {
       "fillOpacity": 10,
       "lineWidth": 1
-     }
+     },
+     "min": 0
     },
     "overrides": []
    },
@@ -651,7 +654,8 @@
      "custom": {
       "fillOpacity": 10,
       "lineWidth": 1
-     }
+     },
+     "min": 0
     },
     "overrides": []
    },
@@ -705,7 +709,8 @@
      "custom": {
       "fillOpacity": 10,
       "lineWidth": 1
-     }
+     },
+     "min": 0
     },
     "overrides": []
    },
@@ -750,7 +755,8 @@
      "custom": {
       "fillOpacity": 10,
       "lineWidth": 1
-     }
+     },
+     "min": 0
     },
     "overrides": []
    },
@@ -770,7 +776,7 @@
       "uid": "prometheus"
      },
      "expr": "texloom_bus_away",
-     "legendFormat": "bus away {{machine}}",
+     "legendFormat": "{{machine}}: bus away",
      "refId": "A"
     },
     {
@@ -779,7 +785,7 @@
       "uid": "prometheus"
      },
      "expr": "texloom_database_unavailable",
-     "legendFormat": "database away {{machine}}",
+     "legendFormat": "{{machine}}: database away",
      "refId": "B"
     },
     {
@@ -813,7 +819,8 @@
      "custom": {
       "fillOpacity": 10,
       "lineWidth": 1
-     }
+     },
+     "min": 0
     },
     "overrides": []
    },
@@ -841,7 +848,7 @@
   },
   {
    "type": "timeseries",
-   "title": "Connections refused and cut off",
+   "title": "Connections refused and cut off, a second",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"
@@ -854,11 +861,12 @@
    },
    "fieldConfig": {
     "defaults": {
-     "unit": "ops",
+     "unit": "short",
      "custom": {
       "fillOpacity": 10,
       "lineWidth": 1
-     }
+     },
+     "min": 0
     },
     "overrides": []
    },
@@ -912,7 +920,8 @@
      "custom": {
       "fillOpacity": 10,
       "lineWidth": 1
-     }
+     },
+     "min": 0
     },
     "overrides": []
    },
@@ -932,7 +941,7 @@
       "uid": "prometheus"
      },
      "expr": "texloom_memory_held_bytes",
-     "legendFormat": "held {{machine}}",
+     "legendFormat": "{{machine}}: held",
      "refId": "A"
     },
     {
@@ -941,7 +950,7 @@
       "uid": "prometheus"
      },
      "expr": "texloom_memory_busy_bytes",
-     "legendFormat": "big work {{machine}}",
+     "legendFormat": "{{machine}}: big work",
      "refId": "B"
     },
     {
@@ -950,7 +959,7 @@
       "uid": "prometheus"
      },
      "expr": "texloom_out_waiting_bytes",
-     "legendFormat": "waiting to go out {{machine}}",
+     "legendFormat": "{{machine}}: waiting to go out",
      "refId": "C"
     }
    ],
@@ -988,7 +997,9 @@
      "custom": {
       "fillOpacity": 10,
       "lineWidth": 1
-     }
+     },
+     "min": 0,
+     "max": 1
     },
     "overrides": []
    },
@@ -1033,7 +1044,9 @@
      "custom": {
       "fillOpacity": 10,
       "lineWidth": 1
-     }
+     },
+     "min": 0,
+     "max": 1
     },
     "overrides": []
    },
@@ -1078,7 +1091,9 @@
      "custom": {
       "fillOpacity": 10,
       "lineWidth": 1
-     }
+     },
+     "min": 0,
+     "max": 1
     },
     "overrides": []
    },
@@ -1123,7 +1138,8 @@
      "custom": {
       "fillOpacity": 10,
       "lineWidth": 1
-     }
+     },
+     "min": 0
     },
     "overrides": []
    },
@@ -1168,7 +1184,8 @@
      "custom": {
       "fillOpacity": 10,
       "lineWidth": 1
-     }
+     },
+     "min": 0
     },
     "overrides": []
    },
@@ -1213,7 +1230,8 @@
      "custom": {
       "fillOpacity": 10,
       "lineWidth": 1
-     }
+     },
+     "min": 0
     },
     "overrides": []
    },
@@ -1271,7 +1289,8 @@
      "custom": {
       "fillOpacity": 10,
       "lineWidth": 1
-     }
+     },
+     "min": 0
     },
     "overrides": []
    },
@@ -1325,7 +1344,8 @@
      "custom": {
       "fillOpacity": 10,
       "lineWidth": 1
-     }
+     },
+     "min": 0
     },
     "overrides": []
    },
@@ -1344,8 +1364,8 @@
       "type": "prometheus",
       "uid": "prometheus"
      },
-     "expr": "scalar(max(patroni_xlog_location)) - patroni_xlog_replayed_location",
-     "legendFormat": "{{machine}}",
+     "expr": "clamp_min(max by (scope) (patroni_xlog_location) - on (scope) group_right () (patroni_xlog_replayed_location and on (scope, name) (patroni_replica == 1)), 0)",
+     "legendFormat": "{{machine}} ({{scope}})",
      "refId": "A"
     }
    ],
@@ -1366,11 +1386,12 @@
    },
    "fieldConfig": {
     "defaults": {
-     "unit": "ops",
+     "unit": "short",
      "custom": {
       "fillOpacity": 10,
       "lineWidth": 1
-     }
+     },
+     "min": 0
     },
     "overrides": []
    },
@@ -1389,7 +1410,7 @@
       "type": "prometheus",
       "uid": "prometheus"
      },
-     "expr": "sum by (machine) (rate(pg_stat_database_xact_commit{datname=\"texloom\"}[5m]))",
+     "expr": "sum by (machine) (rate(pg_stat_database_xact_commit_total{datname=\"texloom\"}[5m]))",
      "legendFormat": "{{machine}}",
      "refId": "A"
     }
@@ -1415,7 +1436,9 @@
      "custom": {
       "fillOpacity": 10,
       "lineWidth": 1
-     }
+     },
+     "min": 0,
+     "decimals": 0
     },
     "overrides": []
    },
@@ -1460,7 +1483,8 @@
      "custom": {
       "fillOpacity": 10,
       "lineWidth": 1
-     }
+     },
+     "min": 0
     },
     "overrides": []
    },
@@ -1501,11 +1525,12 @@
    },
    "fieldConfig": {
     "defaults": {
-     "unit": "ops",
+     "unit": "short",
      "custom": {
       "fillOpacity": 10,
       "lineWidth": 1
-     }
+     },
+     "min": 0
     },
     "overrides": []
    },

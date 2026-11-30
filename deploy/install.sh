@@ -11,7 +11,9 @@
 # left alone. It keeps no backups: see INSTALL.md. Extra ssh options can be passed in SSH_OPTS;
 # set SKIP_CERT=1 to skip certbot (CERT_EMAIL for Let's Encrypt's notices), and SKIP_BUILD=1 to use the web app as last built. DATABASE=postgresql on the first install uses PostgreSQL (with a
 # `texloom` database) instead of SQLite; afterwards, the settings file says which it is, and a
-# `database` naming another machine (a hosted PostgreSQL) installs no PostgreSQL here.
+# `database` naming another machine (a hosted PostgreSQL) installs no PostgreSQL here. MONITORING=1 (or MONITORING=grafana,
+# with Grafana's dashboard too) adds Prometheus and its alert rules, on the server itself only, and keeps them up to
+# date on every later run (INSTALL.md, "Monitoring"; /etc/texloom/monitoring.toml says what).
 set -euo pipefail
 
 TARGET=${1:?usage: deploy/install.sh user@host domain}
@@ -57,7 +59,7 @@ rsync -az --delete -e "ssh $SSH_OPTS" \
 rsync -az --delete -e "ssh $SSH_OPTS" "$WHEEL/" "$TARGET:$APP_DIR/.wheel/"
 
 echo "==> Installing on the server"
-ssh_ DOMAIN="$DOMAIN" APP_DIR="$APP_DIR" DATABASE="$DATABASE" TEXLIVE_MIRROR="$TEXLIVE_MIRROR" BUSYTEX_VERSION="$BUSYTEX_VERSION" BUSYTEX_SHA256="$BUSYTEX_SHA256" SKIP_CERT="${SKIP_CERT:-}" CERT_EMAIL="${CERT_EMAIL:-}" CERT_SERVER="${CERT_SERVER:-}" bash -s <<'REMOTE'
+ssh_ DOMAIN="$DOMAIN" APP_DIR="$APP_DIR" DATABASE="$DATABASE" TEXLIVE_MIRROR="$TEXLIVE_MIRROR" BUSYTEX_VERSION="$BUSYTEX_VERSION" BUSYTEX_SHA256="$BUSYTEX_SHA256" SKIP_CERT="${SKIP_CERT:-}" CERT_EMAIL="${CERT_EMAIL:-}" CERT_SERVER="${CERT_SERVER:-}" MONITORING="${MONITORING:-}" bash -s <<'REMOTE'
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 export PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1  # leave no caches behind
@@ -686,6 +688,16 @@ fi
 
 sleep 1
 systemctl is-active --quiet texloom && echo "    texloom service: running" || { journalctl -u texloom -n 30 --no-pager; exit 1; }
+
+# Monitoring (optional): asked for once, kept up to date afterwards, as /etc/texloom/monitoring.toml says (deploy/fleet/
+# alone.py). A cluster's machine is watched by deploy/cluster.py's own monitoring instead.
+if [ -n "$MONITORING" ] || [ -f /etc/texloom/monitoring.toml ]; then
+  if [ -f /etc/wireguard/texloom.conf ]; then
+    echo "    monitoring: not here (a cluster's machine: deploy/cluster.py's [monitoring] watches it)"
+  else
+    (cd "$APP_DIR/deploy" && DATABASE="$DATABASE" DOMAIN="$DOMAIN" MONITORING="$MONITORING" python3 -m fleet.alone)
+  fi
+fi
 
 REMOTE
 
