@@ -1158,12 +1158,13 @@
       "type": "prometheus",
       "uid": "prometheus"
      },
-     "expr": "sum by (machine) (rate(node_network_receive_bytes_total{device!~\"lo|texloom\"}[5m]))",
+     "expr": "sum by (machine) (rate(node_network_receive_bytes_total{device!~\"lo|texloom|wg.*|tailscale.*|veth.*|br-.*|docker.*|virbr.*\"}[5m]))",
      "legendFormat": "{{machine}}",
      "refId": "A"
     }
    ],
-   "id": 24
+   "id": 24,
+   "description": "The machine's own network cards: not the loopback, tunnels (WireGuard, Tailscale) or containers' virtual interfaces, whose traffic crosses a card too and would be counted twice."
   },
   {
    "type": "timeseries",
@@ -1204,12 +1205,13 @@
       "type": "prometheus",
       "uid": "prometheus"
      },
-     "expr": "sum by (machine) (rate(node_network_transmit_bytes_total{device!~\"lo|texloom\"}[5m]))",
+     "expr": "sum by (machine) (rate(node_network_transmit_bytes_total{device!~\"lo|texloom|wg.*|tailscale.*|veth.*|br-.*|docker.*|virbr.*\"}[5m]))",
      "legendFormat": "{{machine}}",
      "refId": "A"
     }
    ],
-   "id": 25
+   "id": 25,
+   "description": "The machine's own network cards: not the loopback, tunnels (WireGuard, Tailscale) or containers' virtual interfaces, whose traffic crosses a card too and would be counted twice."
   },
   {
    "type": "timeseries",
