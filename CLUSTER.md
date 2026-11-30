@@ -512,6 +512,42 @@ What it says, for machines this size:
 - (0.5.0 on one server measured as 0.4.67 did, but for 200 people watching 3 typing; on a laptop the two used the
   same CPU for that, relay and PostgreSQL alike, so the difference is likely the shared-CPU machines'.)
 
+**The database on machines of its own, more relays, and database groups** (2026-11-30; the same kind of machines, 1
+CPU and 2 GB each with shared CPUs, all in one datacentre; the simulated apps on a 6-CPU machine there). Each layout
+has two PostgreSQL machines (a primary and its standby); its relays run nginx too, and most run etcd, Valkey and a
+Sentinel; the first relay has Valkey's primary. A step is left out when the apps' machine was over 80% busy or lost over
+10% of its CPU to its host's other guests (the shared machines' CPU is noisy: the same step varied more between runs
+than between versions).
+
+| | one server | 3 machines, the database on 2 of the relays | 4: database 2, relays 2 | 6: database 2, relays 4 | 8: the 6, and a second database group of 2 |
+|---|---|---|---|---|---|
+| many small projects (3 people, 2 typing): edits a second before too slow | 200 (240 too slow: CPU 86–100%) | 240 (320: the relay with the primaries 100%) | 240, p95 22 ms (320: busiest relay 79%, database primary 73%) | 400, p95 31 ms (520: busiest relay 87%, database primary 70%) | 400, p95 26 ms (520 not measured: the apps' machine lost 26%) |
+| at 400 edits a second, the database's primaries | | | | 65% | 45% and 41% (and `main`'s standby 11%, the other's 10%) |
+| catch-ups a second, each a 256 KiB snapshot and 200 changes, while 100 edits/s go on | 8, catch-up p95 76 ms (10: 3.3 s) | 10, 81 ms (15: edits' p95 1 s) | 15, 162 ms (20: 0.8 s) | 30 (the most tried), 93 ms | 30, 176 ms |
+| one project, 50 typing (100 edits/s) | too slow (220 ms, CPU 91%; flagged) | too slow (262 ms, busiest relay 85%; flagged) | | 122 ms (busiest relay 83%) | 32 ms (relays 51–55%) |
+| one project, 200 people, 3 typing | 47 ms | 22 ms | | 61 ms | 20 ms |
+
+Database groups against 0.5.0 without them, each on one server: many small projects the same, 200 edits a second well
+and too slow at 240, at the same CPU. Catch-ups were better with groups: 0.5.0 was too slow at 2 a second (catch-ups'
+p95 2.4 s, CPU 81%), with groups fine up to 8 (58–84 ms, 47–58%). That's one run each and not looked into; one
+difference that fits is that 0.5.0 adds up an owner's projects at each store, and the test's long-history projects all
+have one owner, where owners' totals are now kept as they change.
+
+What it says, for machines this size:
+
+- **Database groups cost nothing measurable while there's one.**
+- **More relays carry more**: from two to four, many small projects went from 240 to 400 edits a second and catch-ups
+  from 15 to 30 a second. The first relay was the busiest in every layout (it holds Valkey's primary).
+- **The database on machines of its own helps a little**: from 3 machines to 4, the same 240 edits a second with edits
+  faster (p95 18 ms against 26 at 200 a second), and catch-ups from 10 to 15 a second. With two relays, the database's
+  primary and the relays fill at about the same time.
+- **A second database group spreads the database's work but doesn't raise the ceiling here**: the relays fill first,
+  and the two primaries together used about 30% more CPU than one did. Add groups when the database's primary is what
+  fills (its CPU or disk at peak editing), relays before that.
+- (One project with 50 typing did better in the 8-machine run, 32 ms against 122, but a project is in one group either
+  way, so that's more likely the first relay at 54% there against 83%: how the simulated people fell on the relays,
+  not the groups.)
+
 ## The front door
 
 The doors (nginx on each relay's machine, sending to every relay that is well) with DNS listing all of them are
