@@ -108,8 +108,12 @@ export async function setupDialog(r: Replica, link: string, byApp = false, appCo
         ['live', t('Live'), t('See collaborators’ changes as they type.')],
         ['manual', t('Manual'), t('Keep changes on this device until you press Sync.')],
       ], (v) => (d.sync = v)),
-      h('div', { class: 'row end' }, h('button', { class: 'primary', onclick: () => dlg.close() }, t('Start'))),
+      h('div', { class: 'row end' }, h('span', { class: 'muted small spacer' }, t('You can change all of these later, in Settings.')),
+        h('button', { class: 'primary', onclick: () => dlg.close() }, t('Start'))),
     )
+    // Only Start closes it: Escape used to, which looked like skipping these choices while it kept them all.
+    dlg.addEventListener('cancel', (e) => e.preventDefault())
+    nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); dlg.close() } })
     dlg.addEventListener('close', () => {
       prefs.name = nameIn.value.trim()
       d.setup = true

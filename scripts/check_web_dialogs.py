@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The arXiv / journal download's dialog (web/src/submitdialog.ts) and the keyboard shortcuts list
-(web/src/shortcuts.ts), in headless Chromium (issue 21).
+(web/src/shortcuts.ts), in headless Chromium (issue 21); and a project's first-time setup closing only with Start.
 
 What goes in the .zip is checked by `npm run check-submission`; this is the dialog around it: it lists
 what goes in and what's left out, and changes the list as its boxes are ticked; the .zip it downloads
@@ -101,6 +101,22 @@ def main() -> None:
         except Exception:  # noqa: BLE001
             pass
         s.check("and Settings → Keyboard shortcuts opens it too", short.count() == 1)
+
+        # a project's first-time setup: only Start closes it (Escape looked like skipping its choices, which it kept)
+        from texloom.crypto import Keys
+        fresh = s.page()
+        fresh.goto(Keys.generate().link(s.urls["texloom"]))
+        setup = fresh.locator("dialog[open].setup")
+        setup.wait_for(timeout=30000)
+        s.check("the first-time setup says where its choices can be changed later", "change all of these later, in Settings" in setup.inner_text())
+        fresh.keyboard.press("Escape")
+        fresh.wait_for_timeout(300)
+        s.check("Escape doesn't close it", setup.count() == 1)
+        setup.locator("input").first.fill("Ada")
+        setup.locator("input").first.press("Enter")
+        fresh.wait_for_timeout(500)
+        s.check("Enter in the name starts the project, with the name kept", setup.count() == 0 and fresh.evaluate("() => localStorage.getItem('texloom.name')") == "Ada",
+                str(fresh.evaluate("() => localStorage.getItem('texloom.name')")))
         s.done()
 
 
