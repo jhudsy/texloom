@@ -25,13 +25,13 @@ running it on several machines, in [CLUSTER.md](CLUSTER.md). A standby switched 
    available by Patroni; the deploy tool (`deploy/cluster.py`, CLUSTER.md) sets it up, rehearsed in Docker
    (`scripts/rehearse_deploy.py`) and on real machines (`scripts/rehearse_hosts.py`: a machine lost and rebooted,
    an update and every secret changed while apps edit, a server moved in, a backup restored, load tests). One server
-   runs as a cluster of one. On machines of one size the cluster carried what one server did (CLUSTER.md, "Load"): it
-   buys staying up, not capacity, so one server stays the default. Left, for when it's needed:
-   - [past what one database primary can write](https://github.com/jhudsy/texloom/issues/58) (thousands of edits a
-     second): projects split across database groups by a bucket of their id, buckets moved between groups while in
-     use, a small shared database for codes, lists and uploads (DESIGN.md, "Projects across several databases";
-     CLUSTER.md, "Database groups"). Left: a load test of two groups against one, and read copies for catch-ups if
-     measurements show reads are the load.
+   runs as a cluster of one. On machines of one size, three carried what one server did, and six (the database on two
+   of its own, four relays) twice that (CLUSTER.md, "Load"): a cluster buys staying up first, so one server stays the
+   default. Left, for when it's needed:
+   - read copies of the database for catch-ups, if measurements ever show reads are the load (on 1-CPU machines
+     the relays filled first: CLUSTER.md, "Load"). Projects split across database groups, for past what one
+     primary can write, are done ([#58](https://github.com/jhudsy/texloom/issues/58); CLUSTER.md, "Database
+     groups").
 
 ## Later
 

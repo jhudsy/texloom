@@ -528,10 +528,10 @@ than between versions).
 | one project, 200 people, 3 typing | 47 ms | 22 ms | | 61 ms | 20 ms |
 
 Database groups against 0.5.0 without them, each on one server: many small projects the same, 200 edits a second well
-and too slow at 240, at the same CPU. Catch-ups were better with groups: 0.5.0 was too slow at 2 a second (catch-ups'
-p95 2.4 s, CPU 81%), with groups fine up to 8 (58–84 ms, 47–58%). That's one run each and not looked into; one
-difference that fits is that 0.5.0 adds up an owner's projects at each store, and the test's long-history projects all
-have one owner, where owners' totals are now kept as they change.
+and too slow at 240, at the same CPU. Catch-ups differed: 0.5.0 was too slow at 2 a second (catch-ups' p95 2.4 s, CPU
+81%), with groups fine up to 8 (58–84 ms, 47–58%). That's unlikely to be the code: with one group a store takes the
+same steps as in 0.5.0, owners' totals included. 0.5.0's runs were on a machine made afresh for them, so more likely
+a slower host; not looked into further.
 
 What it says, for machines this size:
 
