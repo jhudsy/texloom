@@ -50,8 +50,7 @@ deployed it.
 Its security review was also AI-performed: an independent AI audit, followed by fixes
 that were verified by testing. That is not the same as a professional audit.
 
-As with any tool, keep your own copies of important work, and read the
-[security model](#security-model) before relying on it for sensitive material.
+Read the [security model](#security-model) before relying on it for sensitive material.
 
 ## Using TeXLoom in the browser
 
