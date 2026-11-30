@@ -3,7 +3,7 @@ import type { Catalog } from '../../i18n'
 const es: Catalog = {
   "Comments are shaded in the PDF: click one to read and answer it. Click here to hide them.": "Los comentarios están sombreados en el PDF: haz clic en uno para leerlo y responder. Haz clic aquí para ocultarlos.",
   "Show the comments in the PDF": "Mostrar los comentarios en el PDF",
-  "({{n}} more aren’t in this PDF: their text is new since the last compile, or not in this document.)": { one: "({{n}} más no está en este PDF: su texto es nuevo desde la última compilación o no está en este documento.)", other: "({{n}} más no están en este PDF: su texto es nuevo desde la última compilación o no está en este documento.)" },
+  "({{n}} more aren’t in this PDF: on the preamble, say, or on text new since the last compile.)": { one: "({{n}} más no está en este PDF: en el preámbulo, por ejemplo, o en texto nuevo desde la última compilación.)", other: "({{n}} más no están en este PDF: en el preámbulo, por ejemplo, o en texto nuevo desde la última compilación.)" },
   "Comment": "Comentario",
   "Previous comment": "Comentario anterior",
   "Next comment": "Comentario siguiente",

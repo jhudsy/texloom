@@ -101,14 +101,14 @@ function lineSpan(src: string, first: number, last: number): [number, number] {
  *  Matching words score; a word only one side has costs a little. The first and last selected
  *  words may be cut short (a selection can start or end inside a word). `near` breaks ties: the
  *  source offset to stay closest to. Null when too few words match. */
-function fit(want: string[], have: Word[], near: number): { lo: number; hi: number; matched: number } | null {
+function fit(want: string[], have: Word[], near: number, loose = true): { lo: number; hi: number; matched: number } | null {
   const n = want.length, m = have.length
   if (!n || !m) return null
   const MATCH = 2, SKIP_PDF = -1, SKIP_SRC = -0.5
   const same = (i: number, j: number) => {
     const p = want[i], s = have[j].w
     return p === s || (i === 0 && n > 1 && p.length >= 2 && s.endsWith(p)) || (i === n - 1 && n > 1 && p.length >= 2 && s.startsWith(p))
-      || (n === 1 && p.length >= 2 && s.includes(p))
+      || (loose && n === 1 && p.length >= 2 && s.includes(p))
   }
   const W = m + 1
   const score = new Float64Array((n + 1) * W), how = new Uint8Array((n + 1) * W) // 1 match, 2 skip pdf, 3 skip src
@@ -123,7 +123,8 @@ function fit(want: string[], have: Word[], near: number): { lo: number; hi: numb
     }
   }
   let endJ = 0, top = -Infinity
-  const dist = (j: number) => { const d = have[j - 1].from - near; return d >= 0 ? d : -3 * d } // (the text starts at `near`: what ends before it is further off)
+  // how far a match ending at j starts from `near` (about n words back), where the text begins: a match before it is further off
+  const dist = (j: number) => { const d = have[Math.max(0, j - n)].from - near; return d >= 0 ? d : -3 * d }
   for (let j = 1; j <= m; j++) {
     const s = score[n * W + j]
     if (s > top || (s === top && dist(j) < dist(endJ))) { top = s; endJ = j }
@@ -194,10 +195,11 @@ const NONE: TextRun = { str: '', x: 0, y: 0, w: 0, h: 0, eol: false } // (betwee
  *  them, or null if too few are found. `near`: SyncTeX's box for its line, preferred when the words
  *  are there more than once. The same matching as a selection's, the other way round: words only
  *  the source has (a label's name, a citation key) and only the PDF has (a citation number) are
- *  allowed for. */
+ *  allowed for. A word alone must be a whole word in the PDF (a comment on \usepackage{url} isn't on
+ *  "curly"), and without SyncTeX's box to look near, a word or two isn't looked for at all. */
 export function anchorInPdf(source: string, pages: { page: number; runs: TextRun[] }[], near: PdfBox | null): PdfBox[] | null {
   const want = sourceWords(source).map((w) => w.w).slice(0, 300)
-  if (!want.length) return null
+  if (!want.length || (!near && want.length < 3)) return null
   // the pages' text as one string, each character knowing its run
   let text = ''
   const owner: { page: number; run: TextRun; i: number }[] = []
@@ -217,7 +219,7 @@ export function anchorInPdf(source: string, pages: { page: number; runs: TextRun
     const k = have.findIndex((w) => { const o = owner[w.from]; return o.page > near.page || (o.page === near.page && o.run.y + o.run.h >= near.y) })
     if (k >= 0) at = have[k].from
   }
-  const f = fit(want, have, at)
+  const f = fit(want, have, at, false)
   if (!f) return null
   // a box per line: the characters' share of their run's width
   const boxes: PdfBox[] = []

@@ -50,7 +50,7 @@ const page1 = [
   run('lazy dog. A well-known over-crediting problem; contin-', 72, 112, true),
   run('uous effort. The quick brown fox again.', 72, 124, true),
 ]
-const page2 = [run('Nothing here but the quick brown fox.', 72, 100, true)]
+const page2 = [run('Nothing curly here but the quick brown fox, brave new world.', 72, 100, true)]
 const pages = [{ page: 1, runs: page1 }, { page: 2, runs: page2 }]
 const boxes = (source, near = null) => anchorInPdf(source, pages, near)
 const covered = (bs) => (bs ?? []).map((b) => `${b.page}:${b.y}:${Math.round(b.x)}-${Math.round(b.x + b.w)}`).join(' ')
@@ -58,10 +58,12 @@ const pdfCases = [
   // [the source text, SyncTeX's box, the boxes expected]
   ['\\textbf{quick} brown fox, as Knuth~\\cite{knuth} said', null, '1:100:92-262'],
   ['jumps over the \\emph{lazy} dog\\label{dog}', null, '1:100:272-342 1:112:72-112'],
-  ['continuous effort', null, '1:112:307-342 1:124:72-127'],
-  ['quick brown fox', { page: 2, x: 72, y: 95, w: 300, h: 12 }, '2:100:177-252'],
+  ['continuous effort', { page: 1, x: 72, y: 107, w: 300, h: 12 }, '1:112:307-342 1:124:72-127'],
+  ['quick brown fox', { page: 2, x: 72, y: 95, w: 300, h: 12 }, '2:100:207-282'],
   ['quick brown fox again', { page: 1, x: 72, y: 119, w: 300, h: 12 }, '1:124:157-262'],
   ['$E = mc^2$ holds', null, ''],
+  ['\\usepackage{url}', { page: 1, x: 72, y: 95, w: 300, h: 12 }, ''], // a word alone is a whole word: not "curly"
+  ['brave new', null, ''], // without SyncTeX's box, a word or two isn't looked for
 ]
 for (const [source, near, want] of pdfCases) {
   const got = covered(boxes(source, near))

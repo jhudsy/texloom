@@ -183,7 +183,7 @@ export class PdfNotes {
     this.button.classList.toggle('on', this.on)
     this.button.setAttribute('aria-pressed', String(this.on))
     this.button.title = (this.on ? t('Comments are shaded in the PDF: click one to read and answer it. Click here to hide them.') : t('Show the comments in the PDF'))
-      + (missing ? ` ${tn(missing, '({{n}} more isn’t in this PDF: its text is new since the last compile, or not in this document.)', '({{n}} more aren’t in this PDF: their text is new since the last compile, or not in this document.)')}` : '')
+      + (missing ? ` ${tn(missing, '({{n}} more isn’t in this PDF: on the preamble, say, or on text new since the last compile.)', '({{n}} more aren’t in this PDF: on the preamble, say, or on text new since the last compile.)')}` : '')
     this.host.pages().forEach((p, i) => {
       let layer = p.wrap.querySelector<HTMLElement>(':scope > .pdf-notes')
       if (!layer) { layer = h('div', { class: 'pdf-notes' }); p.wrap.firstElementChild?.after(layer) } // over the drawn page, under its text

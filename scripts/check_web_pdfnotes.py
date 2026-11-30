@@ -20,7 +20,7 @@ from check_web_pdf import compile_as
 from webcheck import MOD, select
 
 TEXT = "Hello brave new world"
-FILES = {"main.tex": f"\\documentclass{{article}}\n\\begin{{document}}\n{TEXT}.\n\\end{{document}}\n"}
+FILES = {"main.tex": f"\\documentclass{{article}}\n\\usepackage{{url}}\n\\begin{{document}}\n{TEXT}.\n\\end{{document}}\n"}
 
 
 def pdf_objects(data: bytes) -> bytes:
@@ -43,8 +43,8 @@ def main() -> None:
         page.wait_for_selector(".pane.output canvas", timeout=20000)
         s.check("with no comments there's no comments button", button.is_hidden())
 
-        i = FILES["main.tex"].index("brave new")
-        select(page, "main.tex", i, i + len("brave new"))
+        i = FILES["main.tex"].index("brave new world")  # (three words: this PDF has no SyncTeX to say where to look)
+        select(page, "main.tex", i, i + len("brave new world"))
         page.keyboard.press(f"{MOD}+Alt+m")
         page.wait_for_selector(".rdraft textarea")
         page.keyboard.type("Too dramatic?")
@@ -57,10 +57,24 @@ def main() -> None:
         s.check("a comment is shaded in the PDF", notes.count() == 1, f"{notes.count()} shaded")
         s.check("and the button says there is one, shown", button.inner_text().strip().endswith("1") and button.get_attribute("aria-pressed") == "true",
                 f"{button.inner_text()!r} pressed={button.get_attribute('aria-pressed')}")
-        # over its words: about as wide as "brave new" in "Hello brave new world." (Helvetica, 18 pt)
+        # over its words: about as wide as "brave new world" in "Hello brave new world." (Helvetica, 18 pt)
         box, words = notes.first.bounding_box(), page.locator(".pane.output .page").first.bounding_box()
         share = box["width"] / words["width"] if box and words else 0
-        s.check("over its words, not the whole line", 0.2 < share < 0.5, f"{share:.2f} of the page's width")
+        s.check("over its words, not the whole line", 0.4 < share < 0.75, f"{share:.2f} of the page's width")
+
+        # a comment on the preamble: nothing of it is in the PDF, so it isn't shaded anywhere (not on the first line of text)
+        i = FILES["main.tex"].index("\\usepackage{url}")
+        select(page, "main.tex", i, i + len("\\usepackage{url}"))
+        page.keyboard.press(f"{MOD}+Alt+m")
+        page.wait_for_selector(".rdraft textarea")
+        page.keyboard.type("Do we need this?")
+        page.keyboard.press(f"{MOD}+Enter")
+        page.locator("button.tab", has_text="PDF").click()
+        page.wait_for_timeout(1000)
+        s.check("a comment on the preamble isn't shaded", notes.count() == 1, f"{notes.count()} shaded")
+        s.check("the button counts what's shaded, and says one more isn't in this PDF",
+                button.inner_text().strip().endswith("1") and "1 more" in (button.get_attribute("title") or ""), f"{button.inner_text()!r} {button.get_attribute('title')!r}")
+        box = notes.first.bounding_box()
 
         page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
         card = page.locator(".pdf-note-card")
@@ -73,7 +87,7 @@ def main() -> None:
         card.locator("textarea").press("Enter")
         page.wait_for_timeout(500)
         replies = page.evaluate("() => [...__texloom.r.review.values()].map(m => m.get('replies').toArray().map(x => x.text))")
-        s.check("a reply written there is the comment's reply", replies == [["Fair, I'll tone it down."]], str(replies))
+        s.check("a reply written there is the comment's reply", sorted(replies) == [[], ["Fair, I'll tone it down."]], str(replies))
         s.check("and the card shows it", "Fair, I'll tone it down." in card.inner_text())
 
         # the PDF with its comments, for any PDF reader
@@ -98,8 +112,8 @@ def main() -> None:
         page.mouse.click(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2)
         card.locator("button", has_text="Resolve").click()
         page.wait_for_timeout(800)
-        s.check("resolving it there resolves the comment, and its shading goes", notes.count() == 0 and button.is_hidden()
-                and page.evaluate("() => [...__texloom.r.review.values()].every(m => m.get('resolved'))"))
+        s.check("resolving it there resolves the comment, and its shading goes", notes.count() == 0
+                and page.evaluate("() => [...__texloom.r.review.values()].filter(m => m.get('resolved')).length") == 1)
         s.done()
 
 
