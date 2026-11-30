@@ -29,6 +29,8 @@ with the strict firewall. In order:
   starts; a comes back, `apply` takes it in again;
 - c is replaced by d (c killed, the settings changed, `apply`): etcd's members and the Sentinels follow, every part
   is well; c is started again and `retire` stops what the cluster had put on it;
+- PostgreSQL and Valkey moved off a, which holds both primaries, onto d, while apps edit (`apply`): the primaries move
+  first, then a stops both and keeps the rest;
 - `rotate` changes every secret while apps keep editing: the old ones work nowhere afterwards, and the relays, the
   standby, the monitoring and the backups carry on with the new.
 
@@ -363,12 +365,15 @@ RESTIC = "set -a; . /etc/texloom/backup.env; set +a; "
 
 async def backups(lab: Lab, relays: list[str], keys: Keys, bid: str) -> None:
     """Every relay begins the hour's backup at once (as their timers do); one makes it."""
-    for m in relays:  # (another service's records, kept by `also`)
-        lab.on(m, f"install -d /var/lib/lab-records && echo {m} > /var/lib/lab-records/records.txt")
+    for m in relays:  # (another service's records, kept by `also`; and no hourly backup of the timer's meanwhile)
+        lab.on(m, f"systemctl stop texloom-backup.timer; install -d /var/lib/lab-records && echo {m} > /var/lib/lab-records/records.txt")
+    for m in relays:  # (the hour's backup not yet claimed, even if the timer made one just now: on the primary)
+        lab.on(m, PSQL_ON + "'UPDATE backups SET at = 0' >/dev/null 2>&1 || true")
+    before = len(json.loads(lab.on(relays[0], RESTIC + "restic snapshots --json 2>/dev/null").stdout or "[]"))
     started = await asyncio.gather(*(asyncio.to_thread(lab.on, m, "systemctl start texloom-backup; "
                                                        "journalctl -u texloom-backup -n 5 --no-pager") for m in relays))
     snaps = lab.on(relays[0], RESTIC + "restic snapshots --json").stdout
-    made = json.loads(snaps or "[]")
+    made = json.loads(snaps or "[]")[before:]
     check(f"every relay begins a backup at once: one makes it ({len(made)} snapshot)", len(made) == 1,
           [s.stdout[-300:] + s.stderr[-300:] for s in started])
     copied = lab.on(relays[1], "rclone --config /etc/texloom/rclone.conf lsf -R copy:bucket-copy").stdout
@@ -528,6 +533,7 @@ valkey-cli -h $a -p 26379 sentinel set texloom quorum 1 2>&1 | grep -q NOAUTH &&
     check("c, started again, is retired: nothing of the cluster's runs on it", code == 0 and "active" not in still, out + str(still))
     code, out, _ = lab.tool("status")
     check("and the cluster, without it, is well", code == 0, out[-1500:])
+    await moving_parts(lab, keys, doors, machines)
     await rotating(lab, keys, doors)
 
 
@@ -542,24 +548,80 @@ def machine_status(out: str, m: str) -> str:
     return "\n".join(lines)
 
 
+def hold_primaries(lab: Lab, m: str) -> list[str]:
+    """Machine m made to hold both primaries, PostgreSQL's and Valkey's, as an operator would move them there; which it
+    holds in the end."""
+    of_m = ""
+    for _ in range(40):
+        _, before, _ = lab.tool("status")
+        of_m = machine_status(before, m)
+        if "postgresql up primary" in of_m and "role:master" in of_m:
+            break
+        if "postgresql up primary" not in of_m:
+            lab.on(m, f"patronictl -c /etc/patroni/config.yml switchover --candidate {m} --force >/dev/null 2>&1 || true")
+        if "role:master" not in of_m:
+            admin = (lab.settings.parent / "secrets" / "valkey-admin").read_text().strip()
+            lab.on(m, f"REDISCLI_AUTH={shlex.quote(admin)} valkey-cli --no-auth-warning -h 127.0.0.1 -p 26379 "
+                      "sentinel failover texloom >/dev/null 2>&1 || true")
+        time.sleep(5)
+    return [what for what, mark in (("PostgreSQL's primary", "postgresql up primary"), ("Valkey's primary", "role:master"))
+            if mark in of_m]
+
+
+async def moving_parts(lab: Lab, keys: Keys, doors: list[str], machines: dict[str, list[str]]) -> None:
+    """PostgreSQL and Valkey taken off a, which holds both primaries and stays (a relay, a door, etcd, a Sentinel), and
+    given to d instead, while apps edit through two doors."""
+    print("PostgreSQL and Valkey moved off a (holding both primaries) onto d:")
+    held = hold_primaries(lab, "a")
+    check(f"a holds {' and '.join(held) or 'neither primary'}", len(held) == 2, held)
+    machines.update({"a": THIRD, "d": EVERYTHING})
+    lab.write_settings(machines, move_in="old")
+    code, out, _ = lab.tool("plan")
+    check("`plan` says a stops PostgreSQL and Valkey once their primaries have moved, and d starts them",
+          code == 0 and "stop postgresql here" in out and "stop valkey here" in out and "start PostgreSQL" in out, out[-1500:])
+    editing = [App(lab.tmp / f"moving-{d}", keys, lab.url(d)) for d in ("b", "d")]
+    for a in editing:
+        await a.start()
+    n = 0
+    task = asyncio.create_task(asyncio.to_thread(lab.tool, "apply"))
+    while not task.done():
+        for a in editing:
+            with contextlib.suppress(AssertionError):
+                await a.edit(f"while moving {n}")
+        n += 1
+        await asyncio.sleep(1)
+    code, out, secs = task.result()
+    for a in editing:
+        await a.stop()
+    check(f"`apply` ({secs / 60:.1f} min) moves both primaries off a first, then stops PostgreSQL and Valkey there; every "
+          "part is well", code == 0 and "its primary moves from a" in out and "Valkey: its primary moved" in out
+          and "a: stopped postgresql" in out and "a: stopped valkey" in out, out[-2500:])
+    show(out, 30)
+    left = lab.on("a", "systemctl is-active texloom-patroni texloom-valkey texloom etcd texloom-sentinel; "
+                       "ls -d /var/lib/postgresql/texloom.taken-off-* /etc/valkey/texloom-valkey.conf.taken-off-* | wc -l").stdout.split()
+    check("on a: PostgreSQL and Valkey stopped, their data and settings kept aside; its relay, etcd and Sentinel running",
+          left == ["inactive", "inactive", "active", "active", "active", "2"], left)
+    names, members = [], ""
+    for _ in range(30):  # (a stopped member is forgotten once its key in etcd expires: Patroni's ttl, 20 s)
+        members = lab.on("b", "curl -s --max-time 3 http://$(grep -m1 -o 'connect_address: .*' /etc/patroni/config.yml "
+                              "| cut -d' ' -f2)/cluster").stdout
+        try:
+            names = sorted(x["name"] for x in json.loads(members)["members"])
+        except (ValueError, KeyError):
+            names = []
+        if names == ["b", "d"]:
+            break
+        time.sleep(2)
+    check("Patroni's members are b and d alone (a can't be promoted)", names == ["b", "d"], members[:400])
+    check("apps that edited meanwhile, through two doors, and a newcomer, all agree", await apps_agree(lab, keys, doors, "moved-parts"))
+    code, out, _ = lab.tool("plan")
+    check("`plan` then has nothing left to stop", code == 0 and "stop " not in out, out[-1500:])
+
+
 async def lose_a(lab: Lab, keys: Keys, survivors: list[str]) -> None:
     """Machine a killed while two apps edit through other doors; timed from the kill: how soon a change reaches the other
     app live, how soon it is stored again, and how soon a new app can join."""
-    # the worst case, the same every run: a holds both primaries (moved there as an operator would)
-    for _ in range(40):
-        _, before, _ = lab.tool("status")
-        of_a = machine_status(before, "a")
-        if "postgresql up primary" in of_a and "role:master" in of_a:
-            break
-        if "postgresql up primary" not in of_a:
-            lab.on("a", "patronictl -c /etc/patroni/config.yml switchover --candidate a --force >/dev/null 2>&1 || true")
-        if "role:master" not in of_a:
-            admin = (lab.settings.parent / "secrets" / "valkey-admin").read_text().strip()
-            lab.on("a", f"REDISCLI_AUTH={shlex.quote(admin)} valkey-cli --no-auth-warning -h 127.0.0.1 -p 26379 "
-                        "sentinel failover texloom >/dev/null 2>&1 || true")
-        time.sleep(5)
-    held = [what for what, mark in (("PostgreSQL's primary", "postgresql up primary"), ("Valkey's primary", "role:master"))
-            if mark in of_a]
+    held = hold_primaries(lab, "a")  # (the worst case, the same every run)
     writer, reader = (App(lab.tmp / f"lose-{d}", keys, lab.url(d)) for d in survivors[:2])
     await writer.start()
     await reader.start()
@@ -617,9 +679,9 @@ async def rotating(lab: Lab, keys: Keys, doors: list[str]) -> None:
     check("apps that kept editing meanwhile, through two doors, and a newcomer, all agree", await apps_agree(lab, keys, doors, "rotated"))
     pg = "PGCONNECT_TIMEOUT=5 psql -h {h} -U texloom -d texloom -tAc 'SELECT 1' 2>&1"
     a_wg = "$(ip -4 -o addr show texloom | awk '{print $4}' | cut -d/ -f1)"
-    old_pg = lab.on("a", f"PGPASSWORD={shlex.quote(was['pg-texloom'])} " + pg.format(h=a_wg)).stdout
-    new_pg = lab.on("a", f"PGPASSWORD={shlex.quote(now['pg-texloom'])} " + pg.format(h=a_wg)).stdout
-    old_bus = lab.on("a", f"REDISCLI_AUTH={shlex.quote(was['valkey-relay'])} valkey-cli --no-auth-warning --user relay -h 127.0.0.1 ping; "
+    old_pg = lab.on("b", f"PGPASSWORD={shlex.quote(was['pg-texloom'])} " + pg.format(h=a_wg)).stdout  # (b: a has no database by now)
+    new_pg = lab.on("b", f"PGPASSWORD={shlex.quote(now['pg-texloom'])} " + pg.format(h=a_wg)).stdout
+    old_bus = lab.on("b", f"REDISCLI_AUTH={shlex.quote(was['valkey-relay'])} valkey-cli --no-auth-warning --user relay -h 127.0.0.1 ping; "
                           f"REDISCLI_AUTH={shlex.quote(was['valkey-admin'])} valkey-cli --no-auth-warning -p 26379 -h 127.0.0.1 ping; "
                           f"REDISCLI_AUTH={shlex.quote(was['valkey-relay'])} valkey-cli --no-auth-warning --user relay -p 26379 "
                           "-h 127.0.0.1 ping").stdout
@@ -628,8 +690,13 @@ async def rotating(lab: Lab, keys: Keys, doors: list[str]) -> None:
     code, out, _ = lab.tool("status")
     check("the standby still copies the primary", "lag streaming" in out, out[-1200:])
     up = []
-    for _ in range(20):  # (the machines in the settings: Prometheus remembers a retired one's last numbers for minutes)
-        up = [x for x in lab.prometheus("up") if x["metric"].get("machine") in doors]
+    for _ in range(20):  # (what it scrapes now: `up` would still show, for minutes, parts no longer scraped)
+        try:
+            targets = json.loads(lab.on("b", "curl -s --max-time 5 http://127.0.0.1:9090/api/v1/targets").stdout)
+            up = [{"metric": x["labels"], "value": [0, "1" if x["health"] == "up" else "0"]}
+                  for x in targets["data"]["activeTargets"]]
+        except (ValueError, KeyError):
+            up = []
         if up and all(x["value"][1] == "1" for x in up):
             break
         time.sleep(3)

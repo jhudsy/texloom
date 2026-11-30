@@ -38,6 +38,21 @@ PACKAGES = {  # what each part needs, on Debian 13 (the relay's own are install.
 EXPORTERS = {"base": "prometheus-node-exporter", "postgresql": "prometheus-postgres-exporter",
              "valkey": "prometheus-redis-exporter"}
 
+# Each part's systemd units, the first saying whether the part is set up on a machine; and what a part keeps that would
+# let it come back as it was (its data, or the settings it rewrites itself). A part taken off a machine that stays in
+# the cluster is stopped there, and these are moved aside (deploy/fleet/leaving.py).
+PART_UNITS = {
+    "relay": ("texloom", "texloom-backup.timer"),
+    "door": ("texloom-door-watch", "texloom-cert-metric.timer", "nginx"),
+    "postgresql": ("texloom-patroni", "prometheus-postgres-exporter"),
+    "etcd": ("etcd",),
+    "valkey": ("texloom-valkey", "prometheus-redis-exporter"),
+    "sentinel": ("texloom-sentinel",),
+    "monitoring": ("prometheus", "grafana-server", "prometheus-alertmanager"),
+}
+PART_KEPT = {"postgresql": "/var/lib/postgresql/texloom", "etcd": "/var/lib/etcd/texloom",
+             "valkey": "/etc/valkey/texloom-valkey.conf", "sentinel": "/etc/valkey/texloom-sentinel.conf"}
+
 EXPORTER_PORTS = {"prometheus-node-exporter": 9100, "prometheus-postgres-exporter": 9187, "prometheus-redis-exporter": 9121}
 
 ACME_PORT = 8788  # where a door answers the other doors' Let's Encrypt checks (not 8790: a sales service may use that)

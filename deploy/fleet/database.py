@@ -212,9 +212,12 @@ def primary_pg(c: Cluster, r: Remote, wait: float = 180) -> Machine:
             members = []
         for x in members:
             if x.get("role") == "leader" and x.get("state") == "running":
-                return next(m for m in c.pg(r.m.pg_group) if m.name == x["name"])
+                found = next((m for m in c.pg(r.m.pg_group) if m.name == x["name"]), None)
+                if found:  # (else on a machine leaving the group: a switchover is under way, leaving.move_pg_primary)
+                    return found
         time.sleep(2)
-    raise Problem("no PostgreSQL primary after waiting: journalctl -u texloom-patroni on the database machines")
+    raise Problem("no PostgreSQL primary on a machine of the settings after waiting: journalctl -u texloom-patroni on "
+                  "the database machines, patronictl list there")
 
 
 def step_database(c: Cluster, r: Remote) -> None:

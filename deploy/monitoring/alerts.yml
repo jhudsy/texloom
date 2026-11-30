@@ -45,10 +45,10 @@ groups:
         annotations:
           summary: "storing a change takes over a second for one in twenty"
       - alert: NoDatabasePrimary
-        expr: sum(patroni_primary) != 1
+        expr: sum by (scope) (patroni_primary) != 1
         for: 1m
         annotations:
-          summary: "PostgreSQL has {{ $value }} primaries (Patroni): one is expected"
+          summary: "PostgreSQL {{ $labels.scope }} has {{ $value }} primaries (Patroni): one is expected, in each database group"
       - alert: StandbyNotCopying
         expr: patroni_replica == 1 and on(instance) patroni_postgres_streaming == 0
         for: 5m

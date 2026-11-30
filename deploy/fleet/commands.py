@@ -31,6 +31,7 @@ from .database import (
     wait_etcd,
 )
 from .doors import CERT_EXPIRY, door_certificate, step_door
+from .leaving import dropped, move_pg_primary, move_valkey_primary, stop_dropped
 from .machines import Remote, changed, control_dir, on, packages, parallel, put_script
 from .monitoring import prometheus_conf, step_exporters, step_monitoring
 from .moving import bring_in, moving, moving_lines, take_out
@@ -90,6 +91,11 @@ def plan_one(c: Cluster, remotes: dict[str, Remote], m: Machine) -> list[str]:
         lines.append("install the relay from this checkout (install.sh)" + (", with nginx" if m.has("door") else ""))
     if kept and "(made at apply)" not in json.dumps([f.content for f in kept]):
         lines += [f"write or change {f.path}" for f in changed(r, kept)]
+    for p in dropped(m):
+        lines.append(f"stop {p} here (no longer in its runs)" + {
+            "postgresql": ", its primary first moved to a machine that keeps it, if it has it",
+            "valkey": ", its primary first moved to a machine that keeps it, if it has it",
+            "etcd": ", once etcd has let it go"}.get(p, ""))
     if m.name == c.move_in and (mover := moving(c, remotes)):
         lines[:0] = moving_lines(c, *mover)
     if m.has("door") and c.certbot and m.facts.get("cert") != "own":
@@ -114,19 +120,23 @@ def apply(c: Cluster, remotes: dict[str, Remote]) -> None:
         parallel(lambda r: step_etcd(c, r, "existing"), R(started))
         parallel(lambda r: wait_etcd(c, r), R(started))
         grow_etcd(c, remotes, started)
+        stop_dropped(c, remotes, {"etcd"})  # (a member etcd has let go)
     say("== PostgreSQL (Patroni)")
     parallel(lambda r: step_patroni(c, r), R(c.of("postgresql")))
     etcd_users(c, remotes[c.of("etcd")[0].name])  # (once Patroni has its user)
     for g in c.pg_groups:  # (each database group a Patroni cluster of its own, in the same etcd)
+        move_pg_primary(c, remotes, g)  # (off a machine leaving it, before anything relies on where it is)
         gp = primary_pg(c, remotes[c.pg(g)[0].name])
         say(f"  primary{'' if g == 'main' else ' of group ' + g}: {gp.name}")
         step_database(c, remotes[gp.name])
     primary = primary_pg(c, remotes[c.pg("main")[0].name])
     if c.of("valkey"):
         say("== Valkey and its Sentinels")
+        move_valkey_primary(c, remotes)  # (off a machine leaving it)
         vp = current_valkey_primary(c, remotes)
         step_valkey(c, remotes[vp.name], vp)  # (the primary first: the replicas start by copying it)
         parallel(lambda r: step_valkey(c, r, vp), R([m for m in c.of("valkey") if m is not vp]))
+        stop_dropped(c, remotes, {"valkey", "sentinel"})  # (before the Sentinels are tidied: they'd find them again)
         parallel(lambda r: step_sentinel(c, r, vp), R(c.of("sentinel")))
         tidy_sentinels(c, remotes)
     relays = sorted(c.of("relay"), key=lambda m: m.name != c.move_in)  # (a server moving in from among them: first)
@@ -140,6 +150,7 @@ def apply(c: Cluster, remotes: dict[str, Remote]) -> None:
     owner_code(c, remotes[relays[0].name])
     parallel(lambda r: step_relay(c, r, first=False), R(relays[1:]))
     parallel(lambda r: step_backup(c, r), R(relays))
+    stop_dropped(c, remotes, {"postgresql"})  # (the relays no longer list it)
     say("== front door")
     parallel(lambda r: step_door(c, r), R(c.of("door")))
     if c.certbot:
@@ -149,6 +160,7 @@ def apply(c: Cluster, remotes: dict[str, Remote]) -> None:
         say("== monitoring")
         parallel(lambda r: step_exporters(c, r), R(c.machines))
         step_monitoring(c, remotes[c.of("monitoring")[0].name])
+    stop_dropped(c, remotes)  # (the rest, once the doors no longer send to it: a relay and its door, the monitoring)
     say("== done")
 
 STATUS = r"""
@@ -178,7 +190,8 @@ def status(c: Cluster, remotes: dict[str, Remote]) -> int:
             s += (f'echo "sentinel $(u texloom-sentinel) primary $({sentinel_cli(c)} sentinel get-master-addr-by-name texloom '
                   '2>/dev/null | head -1 || echo unknown)"\n')
         if c.of("monitoring"):
-            s += 'echo "exporters $(for x in node postgres redis; do systemctl cat -q prometheus-$x-exporter >/dev/null 2>&1 && printf "%s %s " $x $(u prometheus-$x-exporter); done)"\n'
+            ours = " ".join(["node"] + (["postgres"] if m.has("postgresql") else []) + (["redis"] if m.has("valkey") else []))
+            s += f'echo "exporters $(for x in {ours}; do printf "%s %s " $x $(u prometheus-$x-exporter); done)"\n'
         if m.has("monitoring"):
             s += ('echo "monitoring prometheus $(u prometheus), targets down: $(curl -s --max-time 5 http://127.0.0.1:9090/api/v1/targets | python3 -c '
                   '\'import json,sys; t=json.load(sys.stdin)["data"]["activeTargets"]; d=[x["labels"].get("machine","?")+" "+x["labels"]["job"] for x in t if x["health"]=="down"]; print(len(d), "(DOWN: "+", ".join(d)+")" if d else "")\' 2>/dev/null || echo unreachable)'

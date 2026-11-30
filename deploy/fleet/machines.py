@@ -12,7 +12,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from .common import EXPORTERS, PACKAGES, Problem
+from .common import EXPORTERS, PACKAGES, PART_UNITS, Problem
 from .settings import Cluster, Machine
 
 
@@ -123,10 +123,11 @@ echo "sentinel_conf=$([ -f /etc/valkey/texloom-sentinel.conf ] && echo yes || ec
 echo "installed=$(dpkg-query -W -f='${Package} ${db:Status-Status}\n' 2>/dev/null | awk '$2=="installed"{print $1}' | tr '\n' ' ')"
 echo "ssh_port=$(sshd -T 2>/dev/null | awk '$1=="port"{print $2; exit}')"
 if [ -d /var/lib/postgresql ] && ls /etc/postgresql/*/* >/dev/null 2>&1; then echo "pg_clusters=$(ls -d /etc/postgresql/*/* | tr '\n' ' ')"; fi
+echo "parts=$(for p in @PARTS@; do systemctl is-enabled -q "${p#*:}" 2>/dev/null && printf '%s ' "${p%%:*}"; done)"
 # the door's certificate: its own (Let's Encrypt's), or one copied from a server moving in
 if [ -d "/etc/letsencrypt/live/$SITE_NAME" ]; then echo "cert=own"
 elif [ -f "/etc/texloom/tls/$SITE_NAME.crt" ]; then echo "cert=copied"; fi
-"""
+""".replace("@PARTS@", " ".join(f"{p}:{units[0]}" for p, units in PART_UNITS.items()))
 
 
 def facts(c: Cluster, r: Remote) -> dict:
@@ -135,6 +136,7 @@ def facts(c: Cluster, r: Remote) -> dict:
         k, _, v = line.partition("=")
         out[k] = v.strip()
     out["installed"] = set(out.get("installed", "").split())
+    out["parts"] = set(out.get("parts", "").split())  # (the parts set up here: their first unit enabled)
     if out.get("os") != "debian 13":
         raise Problem(f"{r.m.name}: runs {out.get('os') or 'an unknown system'}; the tool knows Debian 13")
     if r.m.has("postgresql") and out.get("pg_clusters"):
@@ -176,7 +178,7 @@ def connect(c: Cluster, control: Path, tolerate: bool = False) -> dict[str, Remo
         except (Problem, subprocess.TimeoutExpired) as e:
             if not tolerate:
                 raise
-            m.facts = {"unreachable": str(e).splitlines()[-1][:200], "installed": set()}
+            m.facts = {"unreachable": str(e).splitlines()[-1][:200], "installed": set(), "parts": set()}
     parallel(get, c.machines)
     give_wg_addresses(c)
     for m in c.machines:

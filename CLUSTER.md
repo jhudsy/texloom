@@ -233,18 +233,18 @@ Sentinels' settings, which are written once.
   follows their number; every door starts sending to a new relay. With a door, add its address to DNS once
   `status` is well ([DNS](#dns)).
 - **Taking a machine out** (or replacing one: take one out and add another in the same `apply`): take it out of DNS,
-  then out of the settings, then `apply`. etcd forgets the member (so the rest keep their majority), the Sentinels
-  forget its Valkey and Sentinel, PostgreSQL and the doors stop using it. If the machine is still reachable,
+  then out of the settings, then `apply`. If it still runs and holds a primary, the primary moves first, to a machine
+  that stays (PostgreSQL's by Patroni's switchover, once a machine that stays has copied it; Valkey's by a Sentinel
+  failover): no change is lost. etcd forgets the member (so the rest keep their majority), the Sentinels forget its
+  Valkey and Sentinel, PostgreSQL and the doors stop using it. If the machine is still reachable,
   `deploy/cluster.py retire cluster.toml ADDRESS` stops and disables what the cluster put on it, so that it can't come
-  back and rejoin; its data is left in place (wipe it before reusing the machine).
-  **If it still runs and holds a primary** (`status` says which machine's PostgreSQL is `primary`, and which Valkey
-  has `role:master`), move the primary off it first: the tool doesn't yet, and `apply` stops partway if the
-  database's primary is on a machine no longer in the settings. On one of that database group's machines:
-  `patronictl -c /etc/patroni/config.yml switchover --candidate OTHER --force` (OTHER: the name of a machine that
-  stays). For Valkey, on a Sentinel's machine: `valkey-cli -p 26379 --askpass sentinel failover texloom` (the
-  password is in `secrets/valkey-admin`).
-- **A part taken off a machine that stays** (`postgresql` dropped from its `runs`, say) isn't stopped there by the
-  tool yet: it keeps running, unwatched. Take parts off only with their machine (above).
+  back and rejoin (until then its PostgreSQL is a standby the relays don't use); its data is left in place (wipe it
+  before reusing the machine).
+- **A part taken off a machine that stays** (`postgresql` dropped from its `runs`, say): `apply` moves the part's
+  primary off it first, as above, then stops the part there once nothing uses it. What would let the part come back
+  as it was (PostgreSQL's or etcd's data, Valkey's or a Sentinel's settings) is kept beside, its name ending
+  `.taken-off-DATE`: given back to the machine later, the part starts again from nothing (a standby copying the
+  database again). `plan` says what will stop where.
 - **A machine lost** (dead, unreachable): nothing needs doing at once; the rest carry on, and `status` says what's
   missing. If it was a door, take its address out of DNS ([when a door is down](#when-a-door-is-down)). If it comes
   back, `apply` takes it in again. If it won't, take it out (above): until then, etcd counts it, so one more loss would
@@ -376,7 +376,7 @@ Prometheus's), and `[monitoring]` for email ([the example](deploy/cluster.exampl
   listen on WireGuard only.
 - on the monitoring machine, **Prometheus** (every part every 15 s, kept 30 days), the alert rules in
   [`deploy/monitoring/alerts.yml`](deploy/monitoring/alerts.yml) (a machine, service or relay down; the bus or database
-  away; stores slow; no PostgreSQL primary (this alert assumes one [database group](#database-groups)), or a
+  away; stores slow; a [database group](#database-groups) without one PostgreSQL primary, or a
   standby not copying; etcd without a leader; a Valkey replica missing;
   a disk over 80% full; memory low; a certificate within 14 days of expiring), **Alertmanager** if alerts are emailed,
   and **Grafana** (from Grafana's own repository; Debian has none) with [the dashboard](deploy/monitoring/dashboard.json):
@@ -435,16 +435,16 @@ address) and `top` on each machine. `status` says whether each part is well, not
 
 - **From one server to a cluster**: [moving a server in](#moving-a-server-in).
 - **A relay and its door, added or taken away**: [day to day](#day-to-day), and [DNS](#dns) for the door.
-- **PostgreSQL on machines of its own**: best from the start: give the database machines of their own in the
-  settings (`runs = ["postgresql", "etcd"]`, say) and run no `postgresql` on the relays' machines. Moving it later
-  isn't handled by the tool yet (a fix is coming): adding database machines works (each becomes a standby), but don't
-  take `postgresql` off a machine that stays in the settings, as it keeps running there. Replacing whole machines
-  works ([day to day](#day-to-day): move the primary off a machine before taking it out).
+- **PostgreSQL on machines of its own**: add the database machines to the settings (`runs = ["postgresql", "etcd"]`,
+  say) and take `postgresql` off the relays' machines, in one `apply`: the new machines copy the database, the
+  primary moves to one of them, and the relays' machines stop theirs ([day to day](#day-to-day), "a part taken off a
+  machine that stays"). The copying takes as long as the database's size needs; editing goes on meanwhile.
 - **A database group**: [below](#database-groups).
 - **Valkey's primary off the relays.** The first relay was the busiest in every layout because it also held Valkey's
   primary. A machine may run `valkey` and `sentinel` without a relay. In a new cluster the first machine in the
-  settings that runs `valkey` gets the primary, so list such a machine first; in a running one, a Sentinel failover
-  ([day to day](#day-to-day)) moves the primary to a replica the Sentinels choose, and `status` shows where it went.
+  settings that runs `valkey` gets the primary, so list such a machine first; in a running one, give `valkey` to
+  machines without a relay and take it off the relays' machines, in one `apply`: the primary moves to one of them
+  ([day to day](#day-to-day), "a part taken off a machine that stays").
 - **More from Valkey**: its replicas are for failover, not capacity. If it ever needs more, in order: send less
   through it (the doors keeping a project's people on one relay: [Load](#load)); its I/O threads (`io-threads` in
   `/etc/valkey/texloom-valkey.conf`, which the tool writes once, so a line added there stays; the network fills
@@ -473,8 +473,7 @@ holds each bucket). One group is a cluster as it always was: nothing changes unt
    (their apps send again), then closes their connections, and the apps catch up from the new group. `--buckets`
    says what each group holds; `--move-buckets 0-99 --to NAME` moves some by hand. A move that stops (a machine
    lost) is finished by running it again.
-3. `status` shows each group's PostgreSQL; `/metrics` has `texloom_buckets{group}`, the admin page the groups. The
-   monitoring's alert for the database's primary assumes one group: with two, it fires until that is fixed.
+3. `status` shows each group's PostgreSQL; `/metrics` has `texloom_buckets{group}`, the admin page the groups.
 
 Each group fails over on its own: losing one's primary holds up only that group's projects, for as long as a
 failover takes. Backups take every group (below); a move and a backup take turns.
@@ -597,4 +596,3 @@ relay is down only when a request to it fails, and would send a reconnecting app
   install.sh does).
 - **Adding or replacing machines by themselves**, from load and health, through a provider's API
   ([ROADMAP.md](ROADMAP.md)).
-- **Moving a part between machines that stay**: a part taken off a machine's `runs` keeps running there.
