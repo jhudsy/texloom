@@ -317,19 +317,23 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
     progress.hidden = !p
     if (!p) return
     const bar = progress.firstChild as HTMLElement, text = progress.lastChild as HTMLElement
-    if (p.phase === 'download') {
+    const fromCache = p.phase === 'download' && (p.total ?? 0) < 1048576 // the engine kept in this browser, read back: its packages are tens of MB
+    if (fromCache) {
+      bar.style.width = '100%'
+      text.textContent = t('Starting TeX…')
+    } else if (p.phase === 'download') {
       bar.style.width = `${p.percent ?? 0}%`
       text.textContent = t('Downloading TeX (once per browser) — {{percent}}%', { percent: Math.round(p.percent ?? 0) }) + (p.total ? ` · ${t('{{loaded}} / {{total}} MB', { loaded: MB(p.loaded), total: MB(p.total) })}` : '')
     } else if (p.phase === 'fetch') {
       // TeX asks for files one at a time as it reaches them: once it stops asking, it's compiling again
       bar.style.width = '100%'
-      text.textContent = tn(p.files ?? 0, 'Fetching TeX packages… {{file}} ({{n}} file)', 'Fetching TeX packages… {{file}} ({{n}} files)', { file: p.file ?? '' })
+      text.textContent = tn(p.files ?? 0, 'Loading TeX packages… {{file}} ({{n}} file)', 'Loading TeX packages… {{file}} ({{n}} files)', { file: p.file ?? '' }) // (from this browser's cache once fetched)
       fetchQuiet = setTimeout(() => showProgress({ phase: 'compile' }), 1500)
     } else {
       bar.style.width = '100%'
       text.textContent = label ?? t('Compiling…')
     }
-    progress.classList.toggle('busy', p.phase !== 'download')
+    progress.classList.toggle('busy', p.phase !== 'download' || fromCache)
   }
 
   /** Compile per this device's setting. `interactive` shows alerts (button, ⌘S) instead of returning them (assistant).
