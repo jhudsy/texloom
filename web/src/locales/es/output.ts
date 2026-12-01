@@ -36,6 +36,7 @@ const es: Catalog = {
   '{{secs}}s': '{{secs}} s',
   '{{name}} (browser)': '{{name}} (navegador)',
   'Compile failed: {{error}}': 'Error de compilación: {{error}}',
+  'TeX stopped unexpectedly while compiling. A damaged file can cause this, most often an image that won’t open elsewhere either: check the figures you added last. The next compile starts TeX afresh.\n\n({{error}})': 'TeX se detuvo inesperadamente al compilar. Puede deberse a un archivo dañado, casi siempre una imagen que tampoco se abre en otros programas: revisa las figuras que añadiste por última vez. La próxima compilación inicia TeX de nuevo.\n\n({{error}})',
   'Not connected, so no local helper can be reached.': 'Sin conexión, así que no se puede llegar a ningún asistente local.',
   'Compiling with {{name}}…': 'Compilando con {{name}}…',
   'That line isn’t in the PDF (yet): compile first?': 'Esa línea no está en el PDF (todavía): ¿compilar primero?',

@@ -35,6 +35,7 @@ const fr: Catalog = {
   '{{secs}}s': '{{secs}} s',
   '{{name}} (browser)': '{{name}} (navigateur)',
   'Compile failed: {{error}}': 'Échec de la compilation : {{error}}',
+  'TeX stopped unexpectedly while compiling. A damaged file can cause this, most often an image that won’t open elsewhere either: check the figures you added last. The next compile starts TeX afresh.\n\n({{error}})': 'TeX s’est arrêté de façon inattendue pendant la compilation. Un fichier endommagé peut en être la cause, le plus souvent une image qui ne s’ouvre pas non plus ailleurs : vérifiez les dernières figures ajoutées. La prochaine compilation redémarre TeX.\n\n({{error}})',
   'Not connected, so no local helper can be reached.': 'Pas de connexion : impossible de joindre l’utilitaire texloom local.',
   'Compiling with {{name}}…': 'Compilation avec {{name}}…',
   'That line isn’t in the PDF (yet): compile first?': 'Cette ligne n’est pas (encore) dans le PDF : compilez d’abord ?',

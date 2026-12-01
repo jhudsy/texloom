@@ -36,6 +36,7 @@ const zh: Catalog = {
   '{{secs}}s': '{{secs}} 秒',
   '{{name}} (browser)': '{{name}}（浏览器）',
   'Compile failed: {{error}}': '编译失败：{{error}}',
+  'TeX stopped unexpectedly while compiling. A damaged file can cause this, most often an image that won’t open elsewhere either: check the figures you added last. The next compile starts TeX afresh.\n\n({{error}})': 'TeX 在编译时意外停止。这可能是文件损坏所致，最常见的是在别处也打不开的图片：请检查最近添加的图。下次编译会重新启动 TeX。\n\n({{error}})',
   'Not connected, so no local helper can be reached.': '未连接，无法访问本地辅助程序。',
   'Compiling with {{name}}…': '正在用 {{name}} 编译…',
   'That line isn’t in the PDF (yet): compile first?': '该行（暂时）不在 PDF 中：要先编译吗？',

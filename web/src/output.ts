@@ -12,7 +12,7 @@ import type { PdfNote } from './pdfnotes'
 import { openContextMenu } from './contextmenu'
 import * as Y from 'yjs'
 import { pdfWindowLink } from './pdfwindow'
-import { compileInBrowser, defaultEngine, browserCompileAvailable, type Progress, CompileStopped, stopBrowserCompile } from './compile'
+import { compileInBrowser, defaultEngine, browserCompileAvailable, type Progress, CompileStopped, EngineFailed, stopBrowserCompile } from './compile'
 import { allFiles, fileBase, mainFile, isDocument } from './projectfiles'
 import { parseLog, type Problem } from './latexlog'
 import { SyncTex } from './synctex'
@@ -389,6 +389,7 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
         info.textContent = t('Compile stopped.')
         return { ok: false, log: 'The compile was stopped.' }
       }
+      if (e instanceof EngineFailed) return fail((t) => t('TeX stopped unexpectedly while compiling. A damaged file can cause this, most often an image that won’t open elsewhere either: check the figures you added last. The next compile starts TeX afresh.\n\n({{error}})', { error: e.message }))
       return fail((t) => t('Compile failed: {{error}}', { error: e }))
     } finally {
       showProgress(null)
