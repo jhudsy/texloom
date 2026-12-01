@@ -78,11 +78,25 @@ FETCH_NOTICE = """              var url = endpoint + (endpoint.endsWith('/') ? '
               if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) postMessage({ texlive_fetch: name });
 """
 
+# TeX runs in the main file's folder, so a main file in a folder (paper/main.tex) that names files from the top of
+# the project (\input{abstract} for abstract.tex, \bibliography{refs}), as Overleaf compiles, found nothing. kpathsea's
+# "." in every search path (TeX's, BibTeX's, the .bst's, pictures) is TEXMFDOTDIR: the main file's folder first, then
+# the project's top (texloom/paths.py project_dot_dirs does the same for latexmk). Biber finds them already (above).
+ENV = """            TEXLIVE_REMOTE_ENDPOINT: ''
+        };
+"""
+ENV_DOTDIR = """            TEXLIVE_REMOTE_ENDPOINT: '',
+            // texloom patch: project top searched (a main file in a folder finds files named from the top)
+            TEXMFDOTDIR: '.:' + this.project_dir
+        };
+"""
+
 PATCHES = [
     # (file, name, [texts it replaces], new text)
     ("busytex/busytex_biber.js", "bib files in folders v2", [ORIGINAL], V2),
     ("busytex/busytex_biber.js", "biber accents", [ARGV], ARGV_NODECODE),
     ("busytex/busytex.js", "fetch notice", [FETCH], FETCH_NOTICE),
+    ("busytex/busytex_pipeline.js", "project top searched", [ENV], ENV_DOTDIR),
 ] + [(f"busytex/texlive-{level}.js", "download size", [TOTAL], TOTAL_PACKAGE) for level in ("basic", "recommended", "extra")]
 
 

@@ -19,14 +19,13 @@ const dirOf = (p: string) => p.slice(0, Math.max(0, p.lastIndexOf('/')))
 const isDocument = (files: Map<string, string>, p: string) => /\\documentclass\b/.test(stripComments(files.get(p) ?? ''))
 
 /** `doc` and the files it reads with \input, \include or \subfile, as TeX finds them: relative to
- *  the directory `doc` is compiled in. */
+ *  the directory `doc` is compiled in, then the project's top (compile.ts). */
 function sources(files: Map<string, string>, doc: string): string[] {
   const dir = dirOf(doc), seen = new Set<string>([doc]), todo = [doc]
   while (todo.length) {
     const text = stripComments(files.get(todo.pop()!) ?? '')
     for (const m of text.matchAll(/\\(?:input|include|subfile)\s*\{([^}]{1,300})\}/g)) {
-      const p = resolve(dir, m[1].trim())
-      const hit = p && [p, p + '.tex'].find((q) => files.has(q))
+      const hit = [resolve(dir, m[1].trim()), resolve('', m[1].trim())].flatMap((p) => (p ? [p, p + '.tex'] : [])).find((q) => files.has(q))
       if (hit && !seen.has(hit)) { seen.add(hit); todo.push(hit) }
     }
   }

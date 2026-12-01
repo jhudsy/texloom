@@ -32,7 +32,7 @@ from .replica import BLOB_RE, Replica
 from .confine import LUA_REFUSED, OUTSIDE_NOTE, forget_reads, lua_refused, outside_reads, sandboxed, unsandboxed
 from .scan import SCANNED, added, allowed, binaries_on_disk, programs_of, shell_lines
 from .xr import compile_order, external_documents
-from .paths import STATE, latexmk_command, main_file, remove_stale_temp, replace_file, restricted_programs, safe_rel, tex_env, tex_names_refused
+from .paths import STATE, latexmk_command, main_file, project_dot_dirs, remove_stale_temp, replace_file, restricted_programs, safe_rel, tex_env, tex_names_refused
 from .folderrules import (
     Bases,
     conflict_copy,
@@ -220,7 +220,8 @@ async def latexmk(cmd: list[str], project: Path, out: Path, cwd: Path, confine: 
     # no sandbox: LuaLaTeX's Lua code could read files unrecorded, so it isn't run (RECORD in paths.py)
     no_lua = {"TEXLOOM_NO_LUA": "1"} if confine and unsandboxed() else {}
     proc = await asyncio.create_subprocess_exec(
-        *(sandboxed(cmd, project, out) if confine else cmd), cwd=cwd, env=tex_env(TEXMFOUTPUT=str(out), **no_lua),
+        *(sandboxed(cmd, project, out) if confine else cmd), cwd=cwd,
+        env=tex_env(TEXMFOUTPUT=str(out), **no_lua, **project_dot_dirs(project, cwd)),
         stdout=asyncio.subprocess.PIPE if capture else asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.STDOUT if capture else asyncio.subprocess.DEVNULL,
     )

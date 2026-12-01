@@ -5,6 +5,7 @@
 import type { BusyTexRunner } from 'texlyre-busytex'
 import { stripComments } from './texscan'
 import { compileOrder, externalDocuments } from './xr'
+import { usedFiles } from './submission'
 import { quiet } from './quiet'
 import { digest, hex } from './bytes'
 import { serverInfo } from './servers'
@@ -199,6 +200,8 @@ async function auxKey(files: Map<string, string | Uint8Array>, main: string, doc
 }
 
 export class CompileStopped extends Error {}
+/** TeX's engine itself failed (a WebAssembly abort, as a damaged image causes): it was ended, so the next compile starts a new one. */
+export class EngineFailed extends Error {}
 type Job = { stopped: boolean; inEngine: boolean; stop: (e: Error) => void }
 let job: Job | null = null
 
@@ -253,7 +256,8 @@ async function compiling(
     if (mine.stopped) throw new CompileStopped()
     mine.inEngine = true
     onProgress?.({ phase: 'compile' })
-    const all = [...files.values()].filter((v): v is string => typeof v === 'string').join('\n')
+    // what the document uses decides (a project can hold several, one per venue, each with its own bibliography)
+    const all = usedFiles(files, main).map((p) => files.get(p)).filter((v): v is string => typeof v === 'string').join('\n')
     let biber = false, bibtex = false
     const bib = opts.bib ?? 'auto'
     if (bib === 'auto') {
@@ -299,6 +303,13 @@ async function compiling(
       if (f) bbl = typeof f.content === 'string' ? f.content : new TextDecoder().decode(f.content)
     }
     return { pdf: res.success && res.pdf ? res.pdf : null, log, synctex: res.synctex ?? null, bbl }
+  } catch (e) {
+    if (e instanceof CompileStopped || mine.stopped || !mine.inEngine) throw e
+    // after an abort the engine's memory is left broken: every later compile would fail ("Assertion failed: mitem == NULL")
+    runner?.then((r) => r.terminate()).catch((x) => quiet('the engine had stopped already', x))
+    runner = null
+    runnerLevel = null
+    throw new EngineFailed(e instanceof Error ? e.message : String(e))
   } finally {
     if (progressCb === onProgress) progressCb = undefined // a stopped compile may end after a new one began
   }

@@ -312,3 +312,14 @@ def tex_env(**more: str) -> dict[str, str]:
     files, and absolute paths and .. to Lua's io.open (LuaLaTeX reads with r: see RECORD); reading
     elsewhere is stopped by texloom/confine.py."""
     return {**os.environ, "openin_any": "p", "openout_any": "p", **more}
+
+
+def project_dot_dirs(project: Path, cwd: Path) -> dict[str, str]:
+    """For a document in a folder of the project: TeX, BibTeX and the rest look for a file in the
+    document's folder and then at the top of the project, as Overleaf compiles (\\input{abstract} for
+    ../abstract.tex from paper/main.tex). kpathsea's "." in every search path is TEXMFDOTDIR. Nothing
+    for a document at the top, or a project path kpathsea would read as more than one folder."""
+    top, here = project.resolve(), cwd.resolve()
+    if here == top or top not in here.parents or any(c in str(top) for c in f"$;{{}}{os.pathsep}"):
+        return {}
+    return {"TEXMFDOTDIR": f".{os.pathsep}{top}"}

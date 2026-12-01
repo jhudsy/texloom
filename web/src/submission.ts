@@ -7,7 +7,7 @@ import { latexOutput, stripComments } from './texscan'
 export type Files = Map<string, string | Uint8Array>
 export interface Options { stripComments: boolean; oneFile: boolean }
 export interface Submission {
-  /** Paths in the .zip, relative to the main file's folder when everything used is inside it. */
+  /** Paths in the .zip, relative to the main file's folder when everything used is inside it or found from the project's top. */
   files: Map<string, string | Uint8Array>
   /** The main file's path in the .zip. */
   main: string
@@ -40,10 +40,16 @@ const ARXIV = /^00README(\.XXX|\.json|\.yaml)?$/i
 const BIB = /\\(?:bibliography|addbibresource|addglobalbib|addsectionbib)\s*(?:\[[^\]]{0,300}\]\s*)?\{/
 
 /** The files `main` uses: itself, what its code names in a command's argument (with or without
- *  an extension, from the main file's folder or a \graphicspath folder), and so on through the
- *  files those name. Liberal on purpose: a file named but unused costs a few bytes; a file
- *  missing fails the submission's build. */
+ *  an extension, from the main file's folder or a \graphicspath folder, then the project's top,
+ *  where TeX looks next: compile.ts), and so on through the files those name. Liberal on purpose:
+ *  a file named but unused costs a few bytes; a file missing fails the submission's build. */
 export function usedFiles(files: Files, main: string): string[] {
+  return scan(files, main).used
+}
+
+/** usedFiles, and those of them found from the project's top (by a name that isn't from the main
+ *  file's folder: \input{abstract} for abstract.tex, from paper/main.tex). */
+function scan(files: Files, main: string): { used: string[]; fromTop: Set<string> } {
   const byStem = new Map<string, string[]>()
   for (const p of files.keys()) {
     if (BUILD.test(p)) continue
@@ -52,6 +58,7 @@ export function usedFiles(files: Files, main: string): string[] {
   }
   const mainDir = dirOf(main)
   const used = new Set<string>([main])
+  const fromTop = new Set<string>()
   const todo = [main]
   const add = (p: string) => { if (!used.has(p)) { used.add(p); if (SCANNED.test(p)) todo.push(p) } }
   for (const p of files.keys()) if (dirOf(p) === mainDir && ARXIV.test(p.slice(p.lastIndexOf('/') + 1))) add(p)
@@ -62,7 +69,8 @@ export function usedFiles(files: Files, main: string): string[] {
     const text = stripComments(v)
     const bases = [mainDir, dirOf(path)]
     for (const m of text.matchAll(/\\graphicspath\s*\{((?:\s*\{[^{}]{0,300}\})+)\s*\}/g))
-      for (const d of m[1].matchAll(/\{([^{}]*)\}/g)) { const p = resolve(mainDir, d[1].trim()); if (p) bases.push(p) }
+      for (const d of m[1].matchAll(/\{([^{}]*)\}/g)) for (const from of [mainDir, '']) { const p = resolve(from, d[1].trim()); if (p) bases.push(p) }
+    if (mainDir) bases.push('')
     const names: string[] = []
     for (const m of text.matchAll(/\\[A-Za-z@]+\*?\s*(?:\[[^\]]{0,300}\]\s*)*\{([^{}]{1,300})\}(?:\s*\{([^{}]{1,300})\})?/g)) {
       names.push(...m[1].split(','))
@@ -75,12 +83,12 @@ export function usedFiles(files: Files, main: string): string[] {
       for (const base of bases) {
         const p = resolve(base, name)
         if (!p) continue
-        if (files.has(p) && !BUILD.test(p)) add(p)
-        for (const q of byStem.get(p) ?? []) add(q)
+        const hits = [...(files.has(p) && !BUILD.test(p) ? [p] : []), ...(byStem.get(p) ?? [])]
+        for (const q of hits) { add(q); if (base === '' && !name.startsWith('.')) fromTop.add(q) }
       }
     }
   }
-  return [...used]
+  return { used: [...used], fromTop }
 }
 
 /** Whether the document's bibliography comes from a .bib, so the submission needs the .bbl. */
@@ -162,8 +170,8 @@ function merged(files: Files, used: Set<string>, mainDir: string, path: string, 
   return lines.map((line) => {
     const cut = commentStart(line)
     const code = line.slice(0, cut).replace(/\\(input|include|subfile)\s*\{([^{}]{1,300})\}/g, (m, cmd: string, name: string) => {
-      const p = resolve(mainDir, name.trim())
-      const hit = p && [p, p + '.tex'].find((q) => /\.tex$/i.test(q) && used.has(q))
+      const hit = [resolve(mainDir, name.trim()), resolve('', name.trim())].flatMap((p) => (p ? [p, p + '.tex'] : []))
+        .find((q) => /\.tex$/i.test(q) && used.has(q))
       if (!hit || stack.includes(hit)) return m
       into.add(hit)
       let body = merged(files, used, mainDir, hit, into, [...stack, hit], null)
@@ -178,7 +186,7 @@ function merged(files: Files, used: Set<string>, mainDir: string, path: string, 
 /** The submission for `main`. `bbl` is the compiled bibliography (null: none, or it couldn't be
  *  made; then the .bib goes in instead). */
 export function submission(files: Files, main: string, bbl: string | null, opts: Options): Submission {
-  const usedList = usedFiles(files, main)
+  const { used: usedList, fromTop } = scan(files, main)
   const used = new Set(usedList)
   const mainDir = dirOf(main)
   const bblPath = stem(main) + '.bbl'
@@ -199,10 +207,12 @@ export function submission(files: Files, main: string, bbl: string | null, opts:
   }
   if (bbl !== null && !bblInMain) out.set(bblPath, bbl)
   if (opts.stripComments) for (const [p, v] of out) if (typeof v === 'string' && /\.tex$/i.test(p)) out.set(p, stripTexComments(v))
-  // Everything inside the main file's folder: that folder is the .zip's top level, as arXiv wants.
+  // The main file's folder is the .zip's top level, as arXiv wants, when everything is inside it, or the rest
+  // was found from the project's top (which TeX searches next): those files join it at their own paths.
   const prefix = mainDir ? mainDir + '/' : ''
-  const rebase = prefix && [...out.keys()].every((p) => p.startsWith(prefix))
-  const files2 = new Map([...out].map(([p, v]) => [rebase ? p.slice(prefix.length) : p, v]))
+  const outside = [...out.keys()].filter((p) => !p.startsWith(prefix))
+  const rebase = prefix && outside.every((p) => fromTop.has(p) && !out.has(prefix + p))
+  const files2 = new Map([...out].map(([p, v]) => [rebase && p.startsWith(prefix) ? p.slice(prefix.length) : p, v]))
   const leftOut = [...files.keys()].filter((p) => !out.has(p) && p !== bblPath).sort()
   return { files: files2, main: rebase ? main.slice(prefix.length) : main, leftOut, merged: [...into].sort() }
 }

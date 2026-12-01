@@ -40,6 +40,18 @@ const zipped = (files, main, bbl = null, opts = keep) => submission(new Map(Obje
   eq('rebased to the main file’s folder', [s.main, [...s.files.keys()].sort()], ['main.tex', ['img/a.png', 'main.bbl', 'main.tex', 'sec.tex']])
   const t = zipped({ 'paper/main.tex': '\\includegraphics{../shared/a}', 'shared/a.pdf': bin }, 'paper/main.tex')
   eq('kept as it is when a file is outside', [t.main, [...t.files.keys()].sort()], ['paper/main.tex', ['paper/main.tex', 'shared/a.pdf']])
+  // named from the project's top, as Overleaf compiles (TeX looks there after the main file's folder): they join it
+  const top = { 'arXiv/main.tex': '\\usepackage{arxiv}\\input{abstract}\\input{related work}\\include{sections/intro}\\bibliography{biblio}',
+    'arXiv/arxiv.sty': '', 'abstract.tex': 'A', 'related work.tex': 'R', 'sections/intro.tex': '\\includegraphics{figs/x}', 'figs/x.png': bin,
+    'biblio.bib': '', 'KR/main.tex': '', 'contribution.tex': 'unused' }
+  const u = zipped(top, 'arXiv/main.tex', 'B')
+  eq('files from the top join the main file’s folder', [u.main, [...u.files.keys()].sort()],
+    ['main.tex', ['abstract.tex', 'arxiv.sty', 'figs/x.png', 'main.bbl', 'main.tex', 'related work.tex', 'sections/intro.tex']])
+  eq('  the .bib is left out (there’s a .bbl), and unused files', u.leftOut, ['KR/main.tex', 'biblio.bib', 'contribution.tex'])
+  const one = zipped(top, 'arXiv/main.tex', 'B', { stripComments: false, oneFile: true })
+  eq('  one file: what the top gives is merged in', [one.files.get('main.tex').includes('A') && one.files.get('main.tex').includes('R'), one.merged], [true, ['abstract.tex', 'related work.tex', 'sections/intro.tex']])
+  const both = zipped({ 'p/main.tex': '\\input{a}\\input{b}', 'p/a.tex': 'beside', 'a.tex': 'top', 'b.tex': 'top' }, 'p/main.tex')
+  eq('  kept as it is when a file from the top has the name of one beside it', [both.main, [...both.files.keys()].sort()], ['p/main.tex', ['a.tex', 'b.tex', 'p/a.tex', 'p/main.tex']])
 }
 
 // ---- comments ----

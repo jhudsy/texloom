@@ -362,7 +362,8 @@ math in `$…$` or `$$…$$`. Raw HTML appears as plain text, and images from ot
   **Remove comments** (on by default: arXiv publishes the source) keeps what follows `%` in
   verbatim, `\verb` and URLs; **One .tex file** merges the `\input` and `\include` files into the
   main one, and with BibTeX the bibliography too. When everything is inside the main file's folder,
-  that folder is the `.zip`'s top level. Web app only.
+  or the rest is named from the project's top (where TeX looks next), that folder is the `.zip`'s
+  top level, with those files beside it. Web app only.
 
 ### References and Zotero
 

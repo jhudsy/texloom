@@ -54,12 +54,14 @@ def octal(path: str) -> str:
 
 async def compile_doc(tmp: Path, name: str, engine: str, tex: str, sandbox: bool,
                       extra: dict[str, str] | None = None, shell: tuple[str, ...] = ("-no-shell-escape",),
-                      project: Path | None = None) -> tuple[bool, bytes | None, list[str]]:
-    """(compiled, the PDF a synced folder would share, what the check found)."""
+                      project: Path | None = None, folder: str = "") -> tuple[bool, bytes | None, list[str]]:
+    """(compiled, the PDF a synced folder would share, what the check found). The main file is in `folder`."""
     project = project or tmp / f"{name}-{'sandbox' if sandbox else 'nosandbox'}"
-    project.mkdir(exist_ok=True)
-    (project / "main.tex").write_text(tex)
+    here = project / folder
+    here.mkdir(parents=True, exist_ok=True)
+    (here / "main.tex").write_text(tex)
     for p, t in (extra or {}).items():
+        (project / p).parent.mkdir(parents=True, exist_ok=True)
         (project / p).write_text(t)
     build = project / STATE / "build"
     build.mkdir(parents=True)
@@ -67,7 +69,7 @@ async def compile_doc(tmp: Path, name: str, engine: str, tex: str, sandbox: bool
     cmd = latexmk_command(engine, None, "main.tex", f"-outdir={build}", *shell)
     confine._sandbox = REAL_SANDBOX if sandbox else (lambda: None)  # as on Windows, or Linux without bubblewrap
     try:
-        code, out = await latexmk(cmd, project, build, project, timeout=300, capture=True)
+        code, out = await latexmk(cmd, project, build, here, timeout=300, capture=True)
     finally:
         confine._sandbox = REAL_SANDBOX
     pdf = build / "main.pdf"
@@ -218,6 +220,15 @@ async def main() -> int:
             # BibTeX reads its .aux from .texloom/build, which paranoid reading refuses (a dot folder):
             # citations came out as "?" in every desktop compile until 0.4.57
             check("pdflatex + BibTeX: the citation is resolved (the PDF has the entry)", ok and pdf is not None and b"2000" in uncompressed(pdf), ok)
+            # a main file in a folder names files from the top of the project, as Overleaf compiles (paths.project_dot_dirs)
+            ok, pdf, found = await compile_doc(tmp, "folder", "pdflatex",
+                                               "\\documentclass{article}\\begin{document}\\input{abstract}\\input{sections/intro} \\cite{k}"
+                                               "\\bibliographystyle{plain}\\bibliography{refs}\\end{document}\n", sandbox,
+                                               {"abstract.tex": "31415\n", "sections/intro.tex": "27182\n",
+                                                "refs.bib": "@book{k, title={T}, author={A}, year=2000, publisher={P}}\n"}, folder="paper")
+            text = uncompressed(pdf) if pdf else b""
+            check("a main file in a folder: \\input and \\bibliography find files at the project's top, and it's shared",
+                  ok and not found and b"31415" in text and b"27182" in text and b"2000" in text, (ok, found))
             secret_bib = outside / "secret.bib"
             secret_bib.write_text("@book{s, title={" + SECRET + "}, author={A}, year=2000, publisher={P}}\n")
             ok, pdf, found = await compile_doc(tmp, "bibout", "pdflatex",

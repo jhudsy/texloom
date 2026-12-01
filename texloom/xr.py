@@ -48,12 +48,12 @@ def _is_document(files: Mapping[str, str], p: str) -> bool:
 
 def _sources(files: Mapping[str, str], doc: str) -> list[str]:
     """`doc` and the files it reads with \\input, \\include or \\subfile, as TeX finds them:
-    relative to the directory `doc` is compiled in."""
+    relative to the directory `doc` is compiled in, then the project's top (paths.project_dot_dirs)."""
     seen, todo = [doc], [doc]
     while todo:
         for m in INPUT.finditer(_strip_comments(files.get(todo.pop(), ""))):
-            p = resolve(_dir(doc), m.group(1).strip())
-            hit = next((q for q in (p, f"{p}.tex") if p and q in files), None)
+            ps = [p for p in (resolve(_dir(doc), m.group(1).strip()), resolve("", m.group(1).strip())) if p]
+            hit = next((q for p in ps for q in (p, f"{p}.tex") if q in files), None)
             if hit and hit not in seen:
                 seen.append(hit)
                 todo.append(hit)
