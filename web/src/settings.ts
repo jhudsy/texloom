@@ -128,8 +128,11 @@ export async function setupDialog(r: Replica, link: string, byApp = false, appCo
 export type SettingsTab = 'project' | 'compiling' | 'editor' | 'storage' | 'integrations' | 'you'
 const TAB_KEY = 'texloom.settingsTab'
 
+/** The folder this browser syncs the project with (projectview.ts): its name, if one is linked. */
+export interface FolderSync { name: () => string | null; choose: () => Promise<void>; stop: () => Promise<void> }
+
 /** Project (shared) + device (local) + your own settings, in tabs; `open` picks the tab (else the last one used). */
-export async function settingsDialog(r: Replica, link: string, onDevice: (d: Device) => void, chooseFolder: (() => Promise<void>) | null, onRemove: () => Promise<void>, open?: SettingsTab) {
+export async function settingsDialog(r: Replica, link: string, onDevice: (d: Device) => void, folderSync: FolderSync | null, onRemove: () => Promise<void>, open?: SettingsTab) {
   const d = prefs.device(r.keys.project)
   const w = r.keys.writable
   const texFiles = [...r.files.keys()].filter((p) => p.endsWith('.tex')).sort()
@@ -169,6 +172,25 @@ export async function settingsDialog(r: Replica, link: string, onDevice: (d: Dev
     h('label', { class: 'check' }, h('input', { type: 'checkbox', 'aria-label': aria, checked: on, onchange: (e: any) => { set(e.target.checked); saveDevice() } }), label)
   const whose = (text: string) => h('p', { class: 'muted small whose' }, text)
   let dlg: HTMLDialogElement
+  /** The folder this browser syncs with, and Stop syncing; or why to choose one, and Choose a folder. */
+  const folderBox = (f: FolderSync) => {
+    const box = h('div', {})
+    const render = () => {
+      const name = f.name()
+      box.replaceChildren(...(name ? [
+        h('p', { class: 'small' }, t('This browser keeps the project in sync with the folder “{{name}}” while this tab is open.', { name })),
+        h('div', { class: 'row' },
+          h('button', { onclick: async () => { await f.stop(); render() } }, t('Stop syncing')),
+          h('button', { onclick: async () => { dlg.close(); await f.choose() } }, t('Choose another folder…'))),
+      ] : [
+        h('p', { class: 'muted small' }, t('This browser can sync a folder itself while this tab is open: nothing to install. Changes go both ways; files changed on both sides take the folder’s version (it stays in History).')),
+        h('p', { class: 'muted small' }, t('Collaborators’ files are written there. TeXLoom won’t write files that LaTeX tools run as programs, and points out lines that ask to run one, but compile the folder with your own tools only if you trust everyone who can edit this project.')),
+        h('div', { class: 'row' }, h('button', { class: 'primary', onclick: async () => { dlg.close(); await f.choose() } }, t('Choose a folder…'))),
+      ]))
+    }
+    render()
+    return box
+  }
 
   // Each tab: what it is, and whose settings it holds.
   const tabs: Record<SettingsTab, { label: string; body: () => (HTMLElement | null)[] }> = {
@@ -238,12 +260,9 @@ export async function settingsDialog(r: Replica, link: string, onDevice: (d: Dev
       h('h4', {}, t('Keep a copy in a folder on this computer')),
       // a browser can't see above the folder it's given, so it can't tell whether that's part of a clone: say it
       gitLink(r) ? h('p', { class: 'risk small' }, t('This project is kept in step with the git repository {{repo}}. Don’t choose a folder that’s in a clone of it: changes would then come into the clone twice, through the folder and through git. For a clone, use the TeXLoom app with “Keep this folder’s git repository in step”.', { repo: gitLink(r)!.repo })) : null,
-      chooseFolder ? h('div', {},
-        h('p', { class: 'muted small' }, t('This browser can sync a folder itself while this tab is open: nothing to install. Changes go both ways; files changed on both sides take the folder’s version (it stays in History).')),
-        h('p', { class: 'muted small' }, t('Collaborators’ files are written there. TeXLoom won’t write files that LaTeX tools run as programs, and points out lines that ask to run one, but compile the folder with your own tools only if you trust everyone who can edit this project.')),
-        h('div', { class: 'row' }, h('button', { class: 'primary', onclick: async () => { dlg.close(); await chooseFolder() } }, t('Choose a folder…')))) : null,
-      chooseFolder ? h('p', { class: 'muted small' }, t('Or, to keep it in sync without a browser (and compile with your own TeX):')) : null,
-      chooseFolder ? null : h('p', { class: 'muted small' }, !w
+      folderSync ? folderBox(folderSync) : null,
+      folderSync ? h('p', { class: 'muted small' }, t('Or, to keep it in sync without a browser (and compile with your own TeX):')) : null,
+      folderSync ? null : h('p', { class: 'muted small' }, !w
         ? t('This link is read-only, so this browser doesn’t keep a folder in sync.')
         : t('This browser can’t keep a folder in sync itself: only Chrome, Edge and other Chromium browsers on a computer can, not Safari or Firefox (in Brave, turn on “File System Access API” in brave://flags). The TeXLoom app works whichever browser you use:')),
       folderHelp(r, link),

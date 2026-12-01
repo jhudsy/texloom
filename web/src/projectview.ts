@@ -382,11 +382,15 @@ export async function openProject(keys: Keys, server: string) {
       if ((await folderPermission(pendingFolder, true)) === 'granted') await linkFolder(pendingFolder, false)
       return
     }
+    await stopFolder()
+  }
+  async function stopFolder() {
     if (folder && confirm(t('Stop syncing with “{{name}}”? The folder keeps its files.', { name: folder.name }))) {
       folder.stop(); folder = null; await rememberFolder(keys.project, null); showFolder()
     }
   }
   const chooseFolder = async () => { const d = await pickFolder(); if (d) await linkFolder(d, true) }
+  const folderSync = { name: () => folder?.name ?? null, choose: chooseFolder, stop: stopFolder }
   if (folderSyncSupported() && writable) {
     savedFolder(keys.project).then(async (d) => {
       if (!d) return
@@ -543,7 +547,7 @@ export async function openProject(keys: Keys, server: string) {
   app.addEventListener('drop', (e) => e.preventDefault())
 
   function openSettings(tab?: SettingsTab) {
-    settingsDialog(r, keys.link(server, writable), applyDevice, folderSyncSupported() && writable ? chooseFolder : null, async () => {
+    settingsDialog(r, keys.link(server, writable), applyDevice, folderSyncSupported() && writable ? folderSync : null, async () => {
       removeDialog({ name: projects.list().find((p) => p.project === keys.project)?.nick || r.meta.get('name') || t('Untitled project'), code: projectCode(keys.project),
         owner: keys.owner && !r.deletedAt, onServer: r.storage !== 'relay' && !r.deletedAt, pending: r.pending, folder: folder?.name ?? null },
         async (scope) => {

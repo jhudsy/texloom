@@ -109,6 +109,9 @@ const fr: Catalog = {
   'Collaborators’ files are written there. TeXLoom won’t write files that LaTeX tools run as programs, and points out lines that ask to run one, but compile the folder with your own tools only if you trust everyone who can edit this project.':
     'Les fichiers des collaborateurs y sont écrits. TeXLoom n’écrit pas les fichiers que les outils LaTeX exécutent comme des programmes et signale les lignes qui demandent d’en lancer un, mais ne compilez le dossier avec vos propres outils que si vous faites confiance à toutes les personnes qui peuvent modifier ce projet.',
   'Choose a folder…': 'Choisir un dossier…',
+  'This browser keeps the project in sync with the folder “{{name}}” while this tab is open.': 'Ce navigateur synchronise le projet avec le dossier « {{name}} » tant que cet onglet est ouvert.',
+  'Stop syncing': 'Arrêter la synchronisation',
+  'Choose another folder…': 'Choisir un autre dossier…',
   'Or, to keep it in sync without a browser (and compile with your own TeX):':
     'Ou, pour le synchroniser sans navigateur (et compiler avec votre propre TeX) :',
   // remove
