@@ -102,8 +102,11 @@ export function parseLog(log: string, files: string[]): Problem[] {
       } else if (ch === ')') stack.pop()
     }
   }
-  const rank = { error: 0, warning: 1, box: 2 }
-  return out.sort((a, b) => rank[a.severity] - rank[b.severity])
+  // BibTeX's "I found no \bibdata (\citation, \bibstyle) command" means LaTeX didn't get as far as writing it,
+  // nearly always because LaTeX itself stopped: its error comes first, as the one to fix
+  const knockOn = (p: Problem) => p.severity === 'error' && p.message.startsWith('BibTeX: I found no')
+  const rank = (p: Problem) => (knockOn(p) ? 0.5 : { error: 0, warning: 1, box: 2 }[p.severity])
+  return out.sort((a, b) => rank(a) - rank(b))
 }
 
 /** MD5 of a string's UTF-8 bytes, as hex (biber names its temporary copies with it). */
