@@ -6,6 +6,9 @@
 - Drafts: a comment is written in the list where it will be, among the comments on the text around
   it, and keeps its text and the cursor while the list is redrawn; a second can be started while
   another is half-written, and each is saved with its own text on its own selection.
+- Others meanwhile: what's being typed in (a comment or a reply) stays still on screen as cards come
+  and go above it; a comment resolved by someone else while you reply to it stays, with your reply,
+  which reopens it when sent (or is discarded); resolving it yourself drops the reply.
 - Several at once (issues #34, #35): Resolve all resolves every open comment, and Undo reopens
   them all; ⌘/Ctrl-click and ⇧-click select cards; Select in text picks up the comments on the
   editor's selection; the bar's actions resolve and accept as one change, undone in one step.
@@ -98,6 +101,62 @@ def in_place(s: webcheck.Session) -> None:
     page.keyboard.press(f"{MOD}+Enter")
     page.wait_for_timeout(500)
     s.check("saved, it stays in that place", page.evaluate(rows) == ["MAINSTART", "INTROONE", "INTROTWO"], str(page.evaluate(rows)))
+    page.close()
+
+
+RESOLVE = """([word, on]) => { const r = __texloom.r; const id = [...r.review.keys()].find(k => r.review.get(k).get('quote') === word)
+  r.doc.transact(() => r.review.get(id).set('resolved', on)) }"""  # as a collaborator's change arrives
+
+
+def others_meanwhile(s: webcheck.Session) -> None:
+    page = s.project(PAPER)
+    page.set_viewport_size({"width": 1400, "height": 560})  # a list that scrolls
+    add_comments(page, [("main.tex", w) for w in ("MAINSTART", "MAINMIDDLE", "MAINEND")] + [("zintro.tex", "INTROTWO"), ("appendix.tex", "APPENDIXONE"), ("notes.tex", "UNUSED")])
+    page.evaluate(RESOLVE, ["MAINSTART", True])
+    comment_on(page, "zintro.tex", "INTROONE")
+    box = page.locator(".rdraft")
+    box.wait_for()
+    page.keyboard.type("mine")
+    y = box.bounding_box()["y"]
+    page.evaluate(RESOLVE, ["MAINSTART", False])  # a card comes back above the comment being written
+    page.wait_for_timeout(400)
+    above = page.evaluate("() => { const b = document.querySelector('.rdraft'); return !!b.previousElementSibling?.querySelector('.rquote') }")
+    s.check("a card arriving above the comment being written leaves it where it is on screen",
+            above and abs(box.bounding_box()["y"] - y) < 2, f"{y} → {box.bounding_box()['y']}")
+    s.check("still being typed in", page.evaluate("() => document.activeElement?.closest('.rdraft') ? document.activeElement.value : null") == "mine")
+    page.keyboard.press("Escape")  # (not empty: stays) — cancelled instead
+    box.locator("button", has_text="Cancel").click()
+
+    card = page.locator(".rcard", has=page.locator(".rquote", has_text="INTROTWO"))
+    card.locator("textarea.rreply-in").click()
+    page.keyboard.type("but wait")
+    page.evaluate(RESOLVE, ["INTROTWO", True])
+    page.wait_for_timeout(400)
+    s.check("resolved by someone else while you reply: the card stays, saying so", card.count() == 1 and "Resolved while you were replying" in card.inner_text(), card.all_inner_texts())
+    s.check("with your reply, still being typed in", card.locator("textarea.rreply-in").input_value() == "but wait"
+            and page.evaluate("() => document.activeElement?.classList.contains('rreply-in')"))
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(400)
+    state = page.evaluate("""() => { const r = __texloom.r; const m = [...r.review.values()].find(m => m.get('quote') === 'INTROTWO')
+      return [m.get('resolved'), m.get('replies').toArray().map(x => x.text)] }""")
+    s.check("sending it reopens the comment, with the reply", state == [False, ["but wait"]], str(state))
+
+    card = page.locator(".rcard", has=page.locator(".rquote", has_text="APPENDIXONE"))
+    card.locator("textarea.rreply-in").click()
+    page.keyboard.type("never mind")
+    page.evaluate(RESOLVE, ["APPENDIXONE", True])
+    page.wait_for_timeout(400)
+    card.locator("button", has_text="Discard reply").click()
+    page.wait_for_timeout(300)
+    s.check("Discard reply lets it go, resolved", card.count() == 0 and page.evaluate(
+        "() => [...__texloom.r.review.values()].find(m => m.get('quote') === 'APPENDIXONE').get('resolved')") is True)
+
+    card = page.locator(".rcard", has=page.locator(".rquote", has_text="UNUSED"))
+    card.locator("textarea.rreply-in").click()
+    page.keyboard.type("half")
+    card.locator("button", has_text="Resolve").click()
+    page.wait_for_timeout(400)
+    s.check("resolving it yourself, with a reply half-written: it goes", card.count() == 0)
     page.close()
 
 
@@ -197,6 +256,7 @@ if __name__ == "__main__":
     with webcheck.Session() as s:
         order(s)
         in_place(s)
+        others_meanwhile(s)
         drafts(s)
         several(s)
         mentions(s)

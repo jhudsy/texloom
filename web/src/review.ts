@@ -410,6 +410,10 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
   type Draft = { box: HTMLElement; area: HTMLTextAreaElement; close: () => void; range: Pending }
   const drafts = new Set<Draft>() // comments being written: each in the list where it will be, kept as the list is redrawn
   const replies = new Map<string, string>() // half-written replies: the list is redrawn whenever anyone comments
+  /** Resolved (by someone else: this browser's own Resolve, Accept and Reject drop the reply) while a
+   *  reply to it was half-written: it stays, with the reply, until that's sent or discarded. */
+  const interrupted = (it: Item) => it.resolved && !!replies.get(it.id)?.trim()
+  const dropReplies = (ids: string[]) => { for (const id of ids) replies.delete(id) }
   const resolvedChk = h('input', { type: 'checkbox', 'aria-label': t('Show resolved'), onchange: (e: any) => { showResolved = e.target.checked; render() } })
   // @name mentions (issue #3): the collaborators to pick from, and a filter for the ones naming you
   let onlyMine = false
@@ -467,6 +471,7 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
     if (!open.length) return alert(t('No open comments.'))
     if (!confirm(tn(open.length, 'Resolve {{n}} open comment?', 'Resolve all {{n}} open comments?'))) return
     bulkUndo.stopCapturing()
+    dropReplies(open.map((i) => i.id))
     const n = resolveMany(r, open.map((i) => i.id), 'resolve')
     selected.clear()
     did(tn(n, '{{n}} comment resolved.', '{{n}} comments resolved.'))
@@ -491,9 +496,11 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
     if (what === 'accept') {
       const n = ids.filter((id) => itemOf(r, id)?.kind === 'suggestion').length
       if (!confirm(tn(n, 'Accept {{n}} suggestion? This changes the text.', 'Accept {{n}} suggestions? This changes the text.'))) return
+      dropReplies(ids)
       const { applied, left } = acceptMany(r, ids)
       did(tn(applied, '{{n}} suggestion accepted.', '{{n}} suggestions accepted.') + (left ? ' ' + tn(left, '{{n}} wasn’t: its text has changed since, so accept it on its own.', '{{n}} weren’t: their text has changed since, so accept them one at a time.') : ''))
     } else {
+      dropReplies(ids)
       const n = resolveMany(r, ids, what)
       did(what === 'resolve' ? tn(n, '{{n}} comment resolved.', '{{n}} comments resolved.') : tn(n, '{{n}} suggestion rejected.', '{{n}} suggestions rejected.'))
     }
@@ -627,11 +634,16 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
       if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return
       e.preventDefault()
       if (!replyIn.value.trim()) return
+      const reopen = it.resolved && it.kind === 'comment' // resolved while this was written: the reply opens it again
       replies.delete(it.id)
       reply(r, it.id, replyIn.value, host.userName())
+      if (reopen) setResolved(r, it.id, false)
       replyIn.value = ''
+      if (it.resolved && !reopen) render() // (a suggestion accepted or rejected meanwhile: the reply is added, and it goes)
     })
-    return h('div', { class: `rcard ${it.kind}${it.merge ? ' merge' : ''} ${it.resolved ? 'resolved' : ''} ${it.id === focused ? 'focused' : ''}${selected.has(it.id) ? ' selected' : ''}${mentionsMe(it, host.userName()) ? ' mentions-me' : ''}`, 'data-id': it.id,
+    const cut = interrupted(it)
+    const mine = (run: () => void) => () => { replies.delete(it.id); run() } // resolving it yourself: the reply goes too
+    return h('div', { class: `rcard ${it.kind}${it.merge ? ' merge' : ''} ${it.resolved && !cut ? 'resolved' : ''}${cut ? 'interrupted' : ''} ${it.id === focused ? 'focused' : ''}${selected.has(it.id) ? ' selected' : ''}${mentionsMe(it, host.userName()) ? ' mentions-me' : ''}`, 'data-id': it.id,
       'aria-selected': host.writable && !it.resolved ? String(selected.has(it.id)) : null },
       h('div', { class: 'rhead', onclick: () => { anchor = it.id; go() }, title: rg ? t('Show in the editor') : t('The text it referred to was deleted') },
         h('span', { class: 'rkind' }, it.merge ? t('⚠ Check merge') : it.kind === 'comment' ? t('💬 Comment') : t('✎ Suggestion')),
@@ -639,18 +651,21 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
       it.kind === 'comment'
         ? h('div', {}, h('div', { class: 'rquote' }, it.quote.slice(0, 300)), h('div', { class: 'rtext' }, it.merge ? mergeText(it.by, it.merge) : it.text))
         : suggestionDiff(it.quote, it.text),
-      it.resolved ? h('div', { class: 'muted small' }, it.outcome ? (it.outcome === 'accepted' ? t('Suggestion accepted') : t('Suggestion rejected')) : t('Resolved')) : null,
+      cut ? h('div', { class: 'small rnote' }, it.kind === 'comment' ? t('Resolved while you were replying: sending your reply reopens it.')
+        : it.outcome === 'accepted' ? t('Accepted while you were replying: your reply can still be sent.') : t('Rejected while you were replying: your reply can still be sent.'))
+        : it.resolved ? h('div', { class: 'muted small' }, it.outcome ? (it.outcome === 'accepted' ? t('Suggestion accepted') : t('Suggestion rejected')) : t('Resolved')) : null,
       ...it.replies.map((rp) => h('div', { class: 'rreply' }, h('b', {}, author(String(rp.by).slice(0, 64), rp.signed)), ` ${rp.text}`, h('span', { class: 'muted small' }, ` · ${when(rp.at)}`))),
       host.writable ? h('div', { class: 'ractions' },
-        it.resolved ? h('button', { onclick: () => setResolved(r, it.id, false) }, t('Reopen')) : replyIn,
-        !it.resolved && it.kind === 'suggestion' ? h('button', { class: 'primary', onclick: () => { const m = accept(r, it.id); if (m) alert(m) } }, t('Accept')) : null,
-        !it.resolved && it.kind === 'suggestion' ? h('button', { onclick: () => setResolved(r, it.id, true, 'rejected') }, t('Reject')) : null,
-        !it.resolved && it.kind === 'comment' ? h('button', { onclick: () => setResolved(r, it.id, true) }, t('Resolve')) : null,
+        it.resolved && !cut ? h('button', { onclick: () => setResolved(r, it.id, false) }, t('Reopen')) : replyIn,
+        cut ? h('button', { onclick: () => { replies.delete(it.id); render() } }, t('Discard reply')) : null,
+        !it.resolved && it.kind === 'suggestion' ? h('button', { class: 'primary', onclick: mine(() => { const m = accept(r, it.id); if (m) alert(m) }) }, t('Accept')) : null,
+        !it.resolved && it.kind === 'suggestion' ? h('button', { onclick: mine(() => setResolved(r, it.id, true, 'rejected')) }, t('Reject')) : null,
+        !it.resolved && it.kind === 'comment' ? h('button', { onclick: mine(() => setResolved(r, it.id, true)) }, t('Resolve')) : null,
         h('button', { class: 'icon', title: t('Delete'), 'aria-label': t('Delete'), onclick: () => { if (confirm(t('Delete this for everyone?'))) removeItem(r, it.id) } }, '✕')) : null)
   }
 
   function render() {
-    const items = allItems(r).filter((i) => (showResolved || !i.resolved) && (!onlyMine || mentionsMe(i, host.userName())))
+    const items = allItems(r).filter((i) => (showResolved || !i.resolved || interrupted(i)) && (!onlyMine || mentionsMe(i, host.userName())))
     // in the order the document reads (following \\input), not by file name; a comment whose text has
     // gone, at the end of its file
     const place = readingOrder(r)
@@ -671,11 +686,16 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
     const typing = document.activeElement instanceof HTMLTextAreaElement && list.contains(document.activeElement) ? document.activeElement : null
     const caret = [typing?.selectionStart ?? 0, typing?.selectionEnd ?? 0] as const, typingIn = typing?.getAttribute('data-reply')
     const top = list.scrollTop
+    // what's being typed in stays where it is on screen as cards come and go above it
+    const pinEl = (typing?.closest('.rdraft, .rcard') as HTMLElement | null) ?? [...drafts].find((d) => d.box.isConnected)?.box ?? null
+    const pin = pinEl && list.contains(pinEl) ? { id: pinEl.dataset.id, el: pinEl, y: pinEl.getBoundingClientRect().top } : null
     list.replaceChildren(...(rows.length ? rows.map((x) => x.el())
       : [h('p', { class: 'muted small', style: 'padding: 8px 10px' }, host.writable
         ? t('No open comments or suggestions. Select text in the editor and choose 💬 Comment, or turn on ✎ Suggest mode and type.')
         : t('No open comments or suggestions.'))]))
     list.scrollTop = top
+    const pinned = pin && (pin.id ? list.querySelector<HTMLElement>(`.rcard[data-id="${CSS.escape(pin.id)}"]`) : pin.el)
+    if (pin && pinned?.isConnected) list.scrollTop += pinned.getBoundingClientRect().top - pin.y
     // carry on where they were: a reply (its box is made again) or a comment being written (moved)
     const again = typingIn ? list.querySelector<HTMLTextAreaElement>(`[data-reply="${CSS.escape(typingIn)}"]`) : typing?.isConnected ? typing : null
     if (again && document.activeElement !== again) {
