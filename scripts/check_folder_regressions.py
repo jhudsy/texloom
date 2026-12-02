@@ -103,6 +103,68 @@ async def deletions() -> None:
         check("read-only: a deleted file is restored", (root2 / "main.tex").exists())
 
 
+async def emptied() -> None:
+    """Every file synced with the folder gone from it at once (the folder emptied, or deleted while the
+    app runs): nothing is deleted from the project until the app asks; putting them back writes the
+    project's files (with changes made meanwhile) into the folder. Some files deleted, or every file
+    moved into a subfolder, go through as before."""
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d) / "A"
+        r, fs, later = await setup(root, Keys.generate())
+        names = ["chapter.tex", "main.tex", "refs.bib"]
+        on_disk = lambda: sorted(p.name for p in root.iterdir() if not p.name.startswith("."))  # noqa: E731
+        for n in names:
+            (root / n).unlink()
+        async with r.lock:
+            await fs.ingest(set(names))
+        check("emptied: nothing deleted from the project", sorted(r.files.keys()) == names, sorted(r.files.keys()))
+        check("  the app is to ask, with how many files", fs.emptied == {"n": 3}, fs.emptied)
+        await receive(r, fs, remote_edit(r, "main.tex", "% from elsewhere\n"))
+        check("  a change from elsewhere meanwhile writes nothing back", on_disk() == [], on_disk())
+        await fs.resolve_emptied(delete=False)
+        check("  put back: the files are in the folder again, the change from elsewhere too",
+              on_disk() == names and "% from elsewhere" in (root / "main.tex").read_text() and fs.emptied is None, on_disk())
+        check("  and still in the project", sorted(r.files.keys()) == names, sorted(r.files.keys()))
+
+        for n in names:
+            (root / n).unlink()
+        async with r.lock:
+            await fs.ingest(set(names))
+        check("emptied again: asked again", fs.emptied == {"n": 3}, fs.emptied)
+        await fs.resolve_emptied(delete=True)
+        check("  delete: they leave the project", not set(names) & set(r.files.keys()) and fs.emptied is None, sorted(r.files.keys()))
+
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d) / "A"
+        r, fs, later = await setup(root, Keys.generate())
+        (root / "refs.bib").unlink(); (root / "chapter.tex").unlink()
+        async with r.lock:
+            await fs.ingest({"refs.bib", "chapter.tex"})
+        check("two of three files deleted: deleted from the project, nothing asked",
+              sorted(r.files.keys()) == ["main.tex"] and fs.emptied is None, sorted(r.files.keys()))
+
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d) / "A"
+        r, fs, later = await setup(root, Keys.generate())
+        (root / "paper").mkdir()
+        for n in ["chapter.tex", "main.tex", "refs.bib"]:
+            (root / n).rename(root / "paper" / n)
+        async with r.lock:
+            await fs.ingest({"chapter.tex", "main.tex", "refs.bib", "paper/chapter.tex", "paper/main.tex", "paper/refs.bib"})
+        check("every file moved into a subfolder: taken as moved, nothing asked",
+              sorted(r.files.keys()) == ["paper/chapter.tex", "paper/main.tex", "paper/refs.bib"] and fs.emptied is None, sorted(r.files.keys()))
+
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d) / "A"
+        r, fs, later = await setup(root, Keys.generate())
+        import shutil
+        shutil.rmtree(root)
+        async with r.lock:
+            await fs.ingest({"chapter.tex", "main.tex", "refs.bib"})
+        check("the folder deleted while syncing: nothing deleted from the project, the app is to ask",
+              len(r.files) == 3 and fs.emptied == {"n": 3}, (sorted(r.files.keys()), fs.emptied))
+
+
 # ---- reads --------------------------------------------------------------------------------------
 
 TEXT = "\\documentclass{article}\n\\begin{document}\nHello.\n\\end{document}\n"
@@ -280,6 +342,7 @@ async def leftovers() -> None:
 
 async def main() -> int:
     for name, part in (("A file deleted or renamed while a change arrives", deletions),
+                       ("Every file gone from the folder at once", emptied),
                        ("A file read while it's being saved", reads),
                        ("A folder renamed or deleted", renames),
                        ("Files written in one step (settings, project files)", settings),

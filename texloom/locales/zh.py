@@ -523,4 +523,9 @@ CATALOG: dict[str, str | tuple[str, str] | dict[str, str]] = {
     'Cloning…': '正在克隆…',
     'Couldn’t clone the repository: {err}': '无法克隆仓库：{err}',
     'Give the repository’s address.': '请填写仓库地址。',
+    "The files of {project} are gone from its folder. Click to choose what happens.": "{project} 的文件已从其文件夹中消失。点击以选择如何处理。",
+    "All {n} files synced with {project} are gone from its folder ({folder}). Nothing has been deleted from the project yet.\n\nDelete them from the project too (History can bring them back), or put them back into the folder?": {'other': "与 {project} 同步的 {n} 个文件已从其文件夹（{folder}）中消失。项目中尚未删除任何内容。\n\n也从项目中删除（可在“历史”中找回），还是放回文件夹？"},
+    "Files gone from the folder": "文件已从文件夹中消失",
+    "Delete from the project": "从项目中删除",
+    "Put them back": "放回去",
 }

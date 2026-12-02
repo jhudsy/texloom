@@ -16,6 +16,7 @@
     "check-xr": "node scripts/check-xr.mjs",
     "check-props": "node scripts/check-props.mjs",
     "check-folder-model": "node scripts/check-folder-model.mjs",
+    "check-folder-link": "node scripts/check-folder-link.mjs",
     "check-submission": "node scripts/check-submission.mjs",
     "check-packing": "node scripts/check-packing.mjs",
     "check-replica": "node scripts/check-replica.mjs",

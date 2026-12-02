@@ -523,4 +523,9 @@ CATALOG: dict[str, str | tuple[str, str] | dict[str, str]] = {
     'Cloning…': 'Clonando…',
     'Couldn’t clone the repository: {err}': 'Não foi possível clonar o repositório: {err}',
     'Give the repository’s address.': 'Informe o endereço do repositório.',
+    "The files of {project} are gone from its folder. Click to choose what happens.": "Os arquivos de {project} sumiram da pasta. Clique para escolher o que acontece.",
+    "All {n} files synced with {project} are gone from its folder ({folder}). Nothing has been deleted from the project yet.\n\nDelete them from the project too (History can bring them back), or put them back into the folder?": ("O arquivo sincronizado com {project} sumiu da pasta ({folder}). Nada foi excluído do projeto ainda.\n\nExcluí-lo também do projeto (o histórico pode trazê-lo de volta) ou colocá-lo de volta na pasta?", "Os {n} arquivos sincronizados com {project} sumiram da pasta ({folder}). Nada foi excluído do projeto ainda.\n\nExcluí-los também do projeto (o histórico pode trazê-los de volta) ou colocá-los de volta na pasta?"),
+    "Files gone from the folder": "Arquivos sumiram da pasta",
+    "Delete from the project": "Excluir do projeto",
+    "Put them back": "Colocar de volta",
 }

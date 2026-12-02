@@ -171,6 +171,8 @@ const zh: Catalog = {
   "This list is on all your devices": "此列表在你的所有设备上",
   "This list is only in this browser": "此列表仅在此浏览器中",
   "Use on your other devices…": "在你的其他设备上使用…",
+  "“{{name}}” isn’t the folder this project was synced with (that one was deleted, and this one made in its place), or most of its files are gone. Nothing has been deleted from the project.\n\nSync with this folder as a new one? The project’s files are written into it, and files only in it are added to the project. Cancel stops syncing.": "“{{name}}”不是此项目原先同步的文件夹（原文件夹已被删除，这是在原位置新建的），或者其中大部分文件已不见。项目中没有删除任何内容。\n\n要把此文件夹作为新文件夹同步吗？项目的文件会写入其中，只在其中的文件会加入项目。点“取消”则停止同步。",
+  "All {{n}} files synced with “{{name}}” are gone from it. Delete them from the project too? (History can bring them back.)\n\nCancel stops syncing and leaves the project as it is.": { other: "与“{{name}}”同步的 {{n}} 个文件都已不在其中。也从项目中删除吗？（可在“历史”中找回。）\n\n点“取消”则停止同步，项目保持不变。" },
 }
 
 export default zh

@@ -606,4 +606,9 @@ CATALOG: dict[str, str | tuple[str, str] | dict[str, str]] = {
     'Cloning…': 'Clonage…',
     'Couldn’t clone the repository: {err}': 'Impossible de cloner le dépôt\xa0: {err}',
     'Give the repository’s address.': 'Indiquez l’adresse du dépôt.',
+    "The files of {project} are gone from its folder. Click to choose what happens.": "Les fichiers de {project} ont disparu de son dossier. Cliquez pour choisir la suite.",
+    "All {n} files synced with {project} are gone from its folder ({folder}). Nothing has been deleted from the project yet.\n\nDelete them from the project too (History can bring them back), or put them back into the folder?": ("Le fichier synchronisé avec {project} a disparu de son dossier ({folder}). Rien n’a encore été supprimé du projet.\n\nLe supprimer aussi du projet (l’historique peut le rétablir), ou le remettre dans le dossier ?", "Les {n} fichiers synchronisés avec {project} ont disparu de son dossier ({folder}). Rien n’a encore été supprimé du projet.\n\nLes supprimer aussi du projet (l’historique peut les rétablir), ou les remettre dans le dossier ?"),
+    "Files gone from the folder": "Fichiers disparus du dossier",
+    "Delete from the project": "Supprimer du projet",
+    "Put them back": "Les remettre",
 }

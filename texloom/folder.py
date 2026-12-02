@@ -320,6 +320,11 @@ class FolderSync:
         # sandbox), numbered so the app asks about each stop once: None while compiles go through
         self.stopped: dict | None = None
         self._stops = 0
+        # Every file synced with the folder gone from it at once (the folder emptied, or deleted while
+        # this runs): nothing is deleted from the project until the app asks (resolve_emptied).
+        # {"n": files} while waiting for an answer; _emptied_ok once deleting them was agreed.
+        self.emptied: dict | None = None
+        self._emptied_ok = False
         self._last_request = 0.0
         self._asked: dict = {}  # browsers whose compile requests the next compile answers -> their nonce
         self._compiled_at = 0.0  # when the last compile finished (monotonic)
@@ -411,7 +416,7 @@ class FolderSync:
 
     def ingest_dirs(self) -> bool:
         """Folders made or deleted on disk -> the project's folder list."""
-        if not self.r.can_write or self.standby:
+        if not self.r.can_write or self.standby or self.emptied:
             return False
         disk = self.disk_dirs()
         added = {d for d in disk if d not in self.known_dirs and d not in self.r.dirs}
@@ -660,6 +665,9 @@ class FolderSync:
                 ups.add(new)
             changed = True
             paths = paths - set(moves) - {old for old, _h in moves.values()}
+        gone = {rel for rel in paths if rel in self.known and not (self.root / rel).is_file()}
+        if gone and self._hold_emptied():
+            paths = paths - gone
         for rel in sorted(paths):
             if self.ignored(rel):
                 continue
@@ -1188,6 +1196,40 @@ class FolderSync:
                 old = prev.get(k)
                 if old and old not in new and old not in stored:
                     await self.r.drop_output(old)
+
+    def _hold_emptied(self) -> bool:
+        """Whether deletions wait for the app's question: every file synced with the folder is gone
+        from it and nothing else is there (moved into a subfolder, they would be: that's a move), and
+        deleting them wasn't agreed already. Without the app (`texloom run`) they wait until it runs."""
+        if any((self.root / rel).is_file() for rel in self.known) or self.disk_files():
+            self.emptied, self._emptied_ok = None, False  # files back (or never all gone): asked afresh next time
+            return False
+        if self._emptied_ok:
+            return False
+        if not self.emptied:
+            self.emptied = {"n": len(self.known)}
+            log.warning("every file synced with %s (%d) is gone from it: nothing is deleted from the project until "
+                        "the TeXLoom app asks whether to", self.root, len(self.known))
+        return True
+
+    async def resolve_emptied(self, delete: bool) -> None:
+        """The app's answer about an emptied folder: delete its files from the project too, or put the
+        project's files back into the folder."""
+        if not self.emptied:
+            return
+        async with self.r.lock:
+            if delete:
+                self._emptied_ok, self.emptied = True, None
+                await self.ingest(set(self.known))
+                self.ingest_dirs()
+            else:
+                for rel in [rel for rel in self.known if not (self.root / rel).is_file()]:
+                    del self.known[rel]  # no longer taken for deleted here: written out again
+                    self.base.pop(rel, None)
+                self.known_dirs = set()
+                self.emptied = None
+                self.save_known()
+                await self.write_out()
 
     def _stop(self, files: list[str]) -> None:
         """A compile was stopped for reading `files` outside the project (none: LuaLaTeX can't run

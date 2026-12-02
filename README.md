@@ -417,6 +417,14 @@ How a folder copy (browser or app) takes in an edit made on disk:
 - An older version reappearing in the file (an editor saving or reloading a stale copy) is not an
   edit: the project's text is written back.
 - The browser stops syncing a folder if it finds the app or `texloom run` keeping the same folder.
+- Every file synced with the folder gone from it at once (the folder emptied, or deleted while the app runs) is
+  asked about before anything leaves the project: the browser offers to delete them from the project too or stop
+  syncing; the app, to delete them or put them back. Some files deleted, or all moved into a subfolder, go through
+  as usual.
+- The browser writes a link record into the folder (`.texloom-browser/`, hidden, never synced). A folder made where
+  the linked one was (after deleting it, by a clone or a restore) has no record: the browser asks whether to sync
+  it as a new folder instead of taking every file missing from it for deleted. A folder that's simply gone stops
+  the sync, saying so. (Add `.texloom-browser/` to `.gitignore`, as `.texloom/`.)
 
 **With the TeXLoom app** (macOS, Windows, Linux): download it from the
 [releases page](https://github.com/jhudsy/texloom/releases/latest), or install it with

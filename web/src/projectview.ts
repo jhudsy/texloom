@@ -43,7 +43,7 @@ import { repositoryDialog, runGitHub } from './githubui'
 import { runDropbox } from './dropboxui'
 import { shareDialog } from './sharing'
 import { awayServer } from './servers'
-import { folderFiles, folderPermission, folderSyncSupported, pickFolder, rememberFolder, savedFolder, startFolderSync, type FolderSync } from './foldersync'
+import { folderFiles, folderPermission, folderSyncSupported, pickFolder, rememberFolder, savedFolder, startFolderSync, type FolderQuestion, type FolderSync } from './foldersync'
 import { applyTemplate, importDialog, TEMPLATES } from './templates'
 import { createOutlinePanel, createSearchPanel, blankNonProse, countWords } from './navigate'
 import { allItems, createReviewPanel, reviewExtension, type ReviewPanel } from './review'
@@ -370,13 +370,29 @@ export async function openProject(keys: Keys, server: string) {
         { name: dir.name, examples: extra.slice(0, 3).join(', ') }))) return
     }
     folder?.stop()
-    folder = await startFolderSync(r, dir)
+    linking = true; declined = false
+    let started: FolderSync
+    try { started = await startFolderSync(r, dir, askFolder) } finally { linking = false }
+    if (declined) { started.stop(); await unlinkFolder(); return }
+    folder = started
     folder.onChange = showFolder
     folder.onPrograms = showPrograms
     pendingFolder = null
     await rememberFolder(keys.project, dir)
     showFolder()
   }
+  let linking = false, declined = false // asked while linking: the link isn't made
+  /** A folder sync's question (see FolderQuestion). No: the folder is unlinked, the project left as it is. */
+  async function askFolder(q: FolderQuestion): Promise<boolean> {
+    const name = q.name
+    const yes = q.kind === 'replaced'
+      ? confirm(t('“{{name}}” isn’t the folder this project was synced with (that one was deleted, and this one made in its place), or most of its files are gone. Nothing has been deleted from the project.\n\nSync with this folder as a new one? The project’s files are written into it, and files only in it are added to the project. Cancel stops syncing.', { name }))
+      : confirm(tn(q.n, 'The file synced with “{{name}}” is gone from it. Delete it from the project too? (History can bring it back.)\n\nCancel stops syncing and leaves the project as it is.',
+        'All {{n}} files synced with “{{name}}” are gone from it. Delete them from the project too? (History can bring them back.)\n\nCancel stops syncing and leaves the project as it is.', { name }))
+    if (!yes) { if (linking) declined = true; else setTimeout(() => { unlinkFolder().catch(console.error) }) }
+    return yes
+  }
+  async function unlinkFolder() { folder?.stop(); folder = null; await rememberFolder(keys.project, null); showFolder() }
   async function folderMenu() {
     if (!folder && pendingFolder) {
       if ((await folderPermission(pendingFolder, true)) === 'granted') await linkFolder(pendingFolder, false)

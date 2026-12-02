@@ -108,23 +108,38 @@ export async function folderFiles(dir: Dir): Promise<string[]> {
   return [...(await walk(dir)).keys()]
 }
 
+/** What a folder sync stops to ask (FolderSync's `ask`): the folder isn't the one linked (deleted, and a
+ *  new one made in its place: a sync would take every file missing from it for deleted), or every file
+ *  synced with it is gone at once (deleted, or the folder emptied). */
+export type FolderQuestion = { name: string } & ({ kind: 'replaced' } | { kind: 'emptied'; n: number })
+
+/** The hidden folder of link records: one file per browser linking this folder, named by its link's
+ *  id. A folder made where a linked one was has none, so it isn't taken for that one. (Not `.texloom`,
+ *  which says the app syncs the folder: see round below.) */
+export const LINK_DIR = '.texloom-browser'
+
 export interface FolderSync {
   name: string; stop(): void; status: () => string; onChange: (() => void) | null
   /** Lines that ask to run programs, newly written into the folder (from collaborators). */
   onPrograms: ((lines: ProgramLine[]) => void) | null
 }
 
-/** Start syncing `root` with the project. Disk wins for files changed on both sides. */
-export async function startFolderSync(r: Replica, root: Dir): Promise<FolderSync> {
+/** Start syncing `root` with the project. Disk wins for files changed on both sides. `ask` answers a
+ *  FolderQuestion: true carries on (a replaced folder linked afresh; an emptied one's files deleted
+ *  from the project), false stops the sync with nothing changed. */
+export async function startFolderSync(r: Replica, root: Dir, ask: (q: FolderQuestion) => Promise<boolean> = async () => false): Promise<FolderSync> {
   const KEY = `known.${r.keys.project}`
   const DKEY = `dirs.known.${r.keys.project}`
   const RKEY = `recent.${r.keys.project}` // the versions recently on disk, and who wrote the latest
+  const LKEY = `link.${r.keys.project}` // the id of this browser's link record in the folder
   // What was in sync is remembered for the folder last linked. For any other folder, start
   // afresh: otherwise every project file missing from it would count as deleted on disk.
   const prev = await savedFolder(r.keys.project)
   const same = !!prev && (await (prev as any).isSameEntry(root).catch(() => false))
   const known: Known = (same && (await kv<Known>(KEY))) || {}
   const knownDirs = new Set<string>((same && (await kv<string[]>(DKEY))) || []) // folders mirrored both ways
+  let linkId = same ? (await kv<string>(LKEY)) ?? null : null
+  let emptiedSince = 0, emptyOk = false // every synced file gone from the folder: since when; deleting them was agreed
   let busy = false, stopped = false, last = '', errors = 0
   // Text files: the text last synced with disk (the base of a three-way merge), and the hashes
   // of versions recently written or read here. An older one reappearing on disk is a replay
@@ -290,11 +305,24 @@ export async function startFolderSync(r: Replica, root: Dir): Promise<FolderSync
     return true
   }
 
-  async function ingest() {
-    if (!r.keys.writable) return
+  /** Take the folder's changes into the project. False if the sync stopped (asked about an emptied folder). */
+  async function ingest(): Promise<boolean> {
+    if (!r.keys.writable) return true
     const diskDirs = new Set<string>()
     const disk = await walk(root, '', new Map(), diskDirs)
     let n = 0
+    // Every file synced with the folder gone from it at once (the folder emptied, or deleted and made
+    // again by a program that copies hidden folders too): asked before deleting them all from the project.
+    const all = Object.keys(known), mainPdf = mainFile(r)?.replace(/\.tex$/, '.pdf')
+    if (all.length && !all.some((p) => disk.has(p)) && ![...disk.keys()].some((p) => p !== mainPdf) && !emptyOk) {
+      emptiedSince ||= Date.now()
+      if (Date.now() - emptiedSince < SETTLE_DOUBT) { lookAgain(SETTLE_DOUBT - (Date.now() - emptiedSince) + 50); return true }
+      if (!(await ask({ kind: 'emptied', n: all.length, name: root.name }))) { note(t('stopped: the folder’s files are gone')); stop(); return false }
+      emptyOk = true
+    } else {
+      emptiedSince = 0
+      if (!all.length || all.some((p) => disk.has(p))) emptyOk = false // asked again next time
+    }
     const addDirs = [...diskDirs].filter((d) => cleanPath(d) === d && !knownDirs.has(d) && !r.dirs.has(d))
     const goneDirs = [...knownDirs].filter((d) => !diskDirs.has(d))
     if (addDirs.length || goneDirs.length) {
@@ -388,6 +416,39 @@ export async function startFolderSync(r: Replica, root: Dir): Promise<FolderSync
     }
     if (n) { await save(); note(tn(n, '↑ {{n}} file · {{time}}', '↑ {{n}} files · {{time}}', { time: new Date().toLocaleTimeString(locale) })) }
     if (rewrite) { rewrite = false; await writeOut() }
+    return true
+  }
+
+  /** Whether the folder is the one linked: it has this browser's link record. One linked before link
+   *  records has none yet: it gets one if most files synced with it are still there. A record is
+   *  written when a folder is first linked. Throws if the folder itself is gone. */
+  async function isLinked(): Promise<boolean> {
+    if (linkId) {
+      const id = linkId
+      if (await root.getDirectoryHandle(LINK_DIR).then((d) => d.getFileHandle(id)).then(() => true, () => false)) return true
+      for await (const _ of (root as any).keys()) break // throws if the folder itself is gone
+      return false
+    }
+    const all = Object.keys(known)
+    if (all.length) {
+      const disk = await walk(root)
+      if (all.filter((p) => disk.has(p)).length * 2 < all.length) return false
+    }
+    await writeLinkRecord()
+    return true
+  }
+  async function writeLinkRecord() {
+    const id = crypto.randomUUID()
+    const d = await root.getDirectoryHandle(LINK_DIR, { create: true })
+    const w = await (await d.getFileHandle(id, { create: true })).createWritable()
+    await w.write(`A browser keeps this folder in sync with a TeXLoom project. This file tells it that this is the folder it linked.\n`); await w.close()
+    linkId = id; await kv(LKEY, id)
+  }
+  /** Start again as for a folder just linked: nothing taken for deleted, the project's files written in. */
+  async function forgetFolder() {
+    for (const p of Object.keys(known)) delete known[p]
+    knownDirs.clear(); base.clear(); recent.clear(); wroteLast.clear(); seen.clear(); missing.clear(); unread.clear()
+    await save()
   }
 
   async function round(dir: 'in' | 'out' | 'both') {
@@ -401,11 +462,17 @@ export async function startFolderSync(r: Replica, root: Dir): Promise<FolderSync
         stop()
         return
       }
-      if (dir !== 'out') await ingest()
+      if (!(await isLinked())) {
+        if (!(await ask({ kind: 'replaced', name: root.name }))) { note(t('stopped: not the folder that was linked')); stop(); return }
+        await forgetFolder(); await writeLinkRecord()
+      }
+      if (dir !== 'out' && !(await ingest())) return
       if (dir !== 'in') await writeOut()
       errors = 0
     } catch (e) {
-      if (++errors >= 3) { note(t('stopped: {{error}}', { error: e })); stop() }
+      // the folder deleted or moved (or its disk gone): nothing to try again
+      if ((e as Error)?.name === 'NotFoundError') { note(t('stopped: the folder is gone (deleted or moved)')); stop() }
+      else if (++errors >= 3) { note(t('stopped: {{error}}', { error: e })); stop() }
     } finally { busy = false }
   }
 
@@ -430,7 +497,7 @@ export async function savedFolder(project: string): Promise<Dir | undefined> {
 
 export async function rememberFolder(project: string, dir: Dir | null) {
   await kv(`dir.${project}`, dir)
-  if (!dir) { await kv(`known.${project}`, null); await kv(`dirs.known.${project}`, null) }
+  if (!dir) { await kv(`known.${project}`, null); await kv(`dirs.known.${project}`, null); await kv(`link.${project}`, null) }
 }
 
 /** Permission to use a remembered folder: 'granted', or 'prompt' (needs a click). */

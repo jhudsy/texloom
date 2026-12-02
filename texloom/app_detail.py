@@ -178,6 +178,40 @@ class ProjectDetailPart:
                                                    project=project_name(d, self.engine)), QtGui.QIcon(str(ICON)), 10000)
             return  # one at a time
 
+    def check_emptied(self) -> None:
+        """Ask, once each time, about a folder whose synced files are all gone from it (Folder.emptied):
+        nothing is deleted from the project until then. Right away in the window, or with a notice."""
+        if QtWidgets.QApplication.activeModalWidget() is not None:
+            return
+        for d, st in list(self.engine.daemon.states.items()):
+            fs = st.fs
+            gone = getattr(fs, "emptied", None)
+            if not gone:
+                self.emptied_asked.discard(d)  # (asked again if it happens again)
+                continue
+            if d in self.emptied_asked:
+                continue
+            self.emptied_asked.add(d)
+            if self.isVisible() and not self.isMinimized():
+                QtCore.QTimer.singleShot(0, lambda d=d, fs=fs: self.ask_emptied(d, fs))
+            elif self.tray is not None:
+                self.tray_click = lambda d=d, fs=fs: self.ask_emptied(d, fs)
+                self.tray.showMessage("TeXLoom", _("The files of {project} are gone from its folder. Click to choose what happens.",
+                                                   project=project_name(d, self.engine)), QtGui.QIcon(str(ICON)), 10000)
+            return
+
+    def ask_emptied(self, d: Path, fs) -> None:
+        gone = fs.emptied
+        if not gone:
+            return  # back meanwhile, or answered
+        self.show_window()
+        self.select_folder(d)
+        text = ngettext(gone["n"], "The file synced with {project} is gone from its folder ({folder}). Nothing has been deleted from the project yet.\n\nDelete it from the project too (History can bring it back), or put it back into the folder?",
+                        "All {n} files synced with {project} are gone from its folder ({folder}). Nothing has been deleted from the project yet.\n\nDelete them from the project too (History can bring them back), or put them back into the folder?",
+                        n=gone["n"], project=project_name(d, self.engine), folder=short_path(d))
+        delete = choose(self, QtWidgets.QMessageBox.Warning, _("Files gone from the folder"), text, _("Delete from the project"), _("Put them back"))
+        self.engine.submit(fs.resolve_emptied(delete), lambda _r, e: (e and log.warning("couldn’t act on the emptied folder: %s", e), self.show_detail()))
+
     def ask_stopped(self, d: Path, stop: dict) -> None:
         if load_config(d).get("confine") is False:
             return  # allowed meanwhile

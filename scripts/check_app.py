@@ -24,6 +24,7 @@ Everything runs in a throwaway TEXLOOM_HOME, so the computer's own projects are 
 
 from __future__ import annotations
 
+import asyncio
 import os
 import sys
 import tempfile
@@ -160,6 +161,52 @@ def stopped_compile(win: appmod.Window) -> None:
         check(config.load_config(d).get("confine") is False, "Let it read any file turns the setting on")
     finally:
         app_detail.choose = keep
+        del win.engine.daemon.states[d]
+        win.hide()
+        settle()
+
+
+def emptied_folder(win: appmod.Window) -> None:
+    """Every file gone from a synced folder at once is asked about (nothing leaves the project till
+    then), once, with how many files; the answer goes to the sync: delete, or put them back."""
+    from types import SimpleNamespace
+    from texloom import app_detail, config
+    from texloom.crypto import Keys
+    from texloom.daemon import FolderState
+    print("a folder emptied:")
+    d = Path(tempfile.mkdtemp(dir=os.environ["TEXLOOM_HOME"])).resolve()
+    config.save(d, Keys.generate().link("https://texloom.invalid"))
+    st = FolderState(d)
+    answers: list[bool] = []
+
+    async def resolve(delete: bool) -> None:
+        answers.append(delete)
+    st.fs = SimpleNamespace(emptied={"n": 12}, stopped=None, resolve_emptied=resolve)
+    win.engine.daemon.states[d] = st
+    asked: list[str] = []
+    keep, keep_submit = app_detail.choose, win.engine.submit
+    try:
+        win.engine.submit = lambda coro, done: asyncio.run(coro)  # (the engine isn't started here)
+        app_detail.choose = lambda *a, **k: asked.append(a[3]) or False
+        win.show_window()
+        win.refresh()
+        settle()
+        check(len(asked) == 1 and "12 files" in asked[0] and "Nothing has been deleted" in asked[0], "it’s asked about straight away, with how many files")
+        check(answers == [False], "Put them back is passed to the sync (the safe answer, also Escape’s)")
+        win.refresh()
+        settle()
+        check(len(asked) == 1, "and isn't asked about again while it waits")
+        st.fs.emptied = None
+        win.refresh()
+        settle()
+        st.fs.emptied = {"n": 1}
+        app_detail.choose = lambda *a, **k: asked.append(a[3]) or True
+        win.refresh()
+        settle()
+        check(len(asked) == 2 and "The file synced" in asked[-1], "emptied again later: asked again (one file: said so)")
+        check(answers == [False, True], "Delete from the project is passed to the sync")
+    finally:
+        app_detail.choose, win.engine.submit = keep, keep_submit
         del win.engine.daemon.states[d]
         win.hide()
         settle()
@@ -483,6 +530,7 @@ def main() -> int:
     win = appmod.Window(engine, appmod.Activity())
     windows(win)
     stopped_compile(win)
+    emptied_folder(win)
     first_run(win)
     away(win)
     list_window()

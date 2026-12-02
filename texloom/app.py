@@ -112,6 +112,7 @@ class Window(ProjectListPart, ProjectDetailPart, UpdatesPart, QtWidgets.QMainWin
         self.comment_counts: dict[Path, tuple[int, int]] = {}
         self.tray_click = None  # what clicking the last notice does (a mention: the Review tab)
         self.stop_asked: set[Path] = set()  # folders asked about a stopped compile (check_stopped)
+        self.emptied_asked: set[Path] = set()  # folders asked about files all gone from them (check_emptied)
         self.comments_timer = QtCore.QTimer(self)
         self.comments_timer.timeout.connect(self.check_comments)
         self.comments_timer.start(COMMENTS_EVERY * 1000)
@@ -360,6 +361,7 @@ class Window(ProjectListPart, ProjectDetailPart, UpdatesPart, QtWidgets.QMainWin
         self.a_pause.setIcon(theme_icon("MediaPlaybackStart" if paused else "MediaPlaybackPause"))
         self.show_detail()
         self.check_stopped()
+        self.check_emptied()
 
     # -- actions
     def join(self, link: str = "", from_web: bool = False) -> None:

@@ -171,6 +171,8 @@ const fr: Catalog = {
   "This list is on all your devices": "Cette liste est sur tous vos appareils",
   "This list is only in this browser": "Cette liste n’est que dans ce navigateur",
   "Use on your other devices…": "Utiliser sur vos autres appareils…",
+  "“{{name}}” isn’t the folder this project was synced with (that one was deleted, and this one made in its place), or most of its files are gone. Nothing has been deleted from the project.\n\nSync with this folder as a new one? The project’s files are written into it, and files only in it are added to the project. Cancel stops syncing.": "« {{name}} » n’est pas le dossier avec lequel ce projet était synchronisé (celui-ci a été supprimé, et celui-là créé à sa place), ou la plupart de ses fichiers ont disparu. Rien n’a été supprimé du projet.\n\nSynchroniser avec ce dossier comme avec un nouveau ? Les fichiers du projet y sont écrits, et ceux qui ne sont que dans le dossier sont ajoutés au projet. Annuler arrête la synchronisation.",
+  "All {{n}} files synced with “{{name}}” are gone from it. Delete them from the project too? (History can bring them back.)\n\nCancel stops syncing and leaves the project as it is.": ["Le fichier synchronisé avec « {{name}} » n’y est plus. Le supprimer aussi du projet ? (L’historique peut le rétablir.)\n\nAnnuler arrête la synchronisation et laisse le projet tel quel.", "Les {{n}} fichiers synchronisés avec « {{name}} » n’y sont plus. Les supprimer aussi du projet ? (L’historique peut les rétablir.)\n\nAnnuler arrête la synchronisation et laisse le projet tel quel."],
 }
 
 export default fr
