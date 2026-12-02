@@ -407,8 +407,8 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
   let showResolved = false
   let focused: string | null = null
   const list = h('div', { class: 'review-list' })
-  const composer = h('div', { class: 'rcompose', hidden: true })
-  const drafts = new Set<{ area: HTMLTextAreaElement; close: () => void }>() // comments being written, newest first
+  type Draft = { box: HTMLElement; area: HTMLTextAreaElement; close: () => void; range: Pending }
+  const drafts = new Set<Draft>() // comments being written: each in the list where it will be, kept as the list is redrawn
   const replies = new Map<string, string>() // half-written replies: the list is redrawn whenever anyone comments
   const resolvedChk = h('input', { type: 'checkbox', 'aria-label': t('Show resolved'), onchange: (e: any) => { showResolved = e.target.checked; render() } })
   // @name mentions (issue #3): the collaborators to pick from, and a filter for the ones naming you
@@ -446,7 +446,6 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
       h('label', { class: 'check small' }, resolvedChk, t('Show resolved'))),
     bulkBar,
     doneBar,
-    composer,
     list)
   list.tabIndex = -1 // ⌘/Ctrl+A and Escape while the list has focus
   list.addEventListener('keydown', (e) => {
@@ -548,10 +547,11 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
     write(sel)
   }
 
-  /** A comment is written here rather than in a dialog, so that the editor stays visible and usable.
-   *  The text it's about stays highlighted, and can move or go as people keep editing. (Changes are
-   *  suggested by typing, in suggest mode.) Starting another comment keeps any half-written one: the
-   *  new one opens above it. An empty one gives way. */
+  /** A comment is written here rather than in a dialog, so that the editor stays visible and usable,
+   *  and in the list where it will be once saved, among the comments on the text around it (at the top,
+   *  it was far from them in a long list, and then moved). The text it's about stays highlighted, and
+   *  can move or go as people keep editing. (Changes are suggested by typing, in suggest mode.)
+   *  Starting another comment keeps any half-written one, each in its own place. An empty one gives way. */
   function write(sel: { file: string; from: number; to: number; text: string }) {
     const yt = r.files.get(sel.file)
     if (!yt) return
@@ -564,10 +564,9 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
     const close = () => {
       drafts.delete(entry)
       box.remove()
-      composer.hidden = !drafts.size
       setPending(r, range, false)
     }
-    const entry = { area, close }
+    const entry: Draft = { box, area, close, range }
     const save = () => {
       const text = area.value
       if (!text.trim()) { area.focus(); return }
@@ -594,12 +593,11 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
         h('span', { class: 'muted small spacer' }, t('⌘Enter or Ctrl+Enter to save')),
         h('button', { onclick: close }, t('Cancel')),
         h('button', { class: 'primary', onclick: save }, t('Add comment'))))
-    composer.prepend(box)
-    composer.hidden = false
     drafts.add(entry)
     setPending(r, range, true)
-    composer.scrollTop = 0
-    area.focus()
+    render()
+    area.focus({ preventScroll: true })
+    box.scrollIntoView({ block: 'nearest' })
   }
 
   function focus(id: string) {
@@ -661,16 +659,28 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
     shown = items
     renderBulk()
     resolveAllBtn.disabled = !allItems(r).some((i) => i.kind === 'comment' && !i.resolved)
+    // comments being written go among the others, where each will be once saved (after any on the same spot)
+    const draftAt = (d: Draft) => {
+      const a = Y.createAbsolutePositionFromRelativePosition(d.range.start, r.doc)
+      return place(d.range.file, a && a.type === r.files.get(d.range.file) ? a.index : Number.MAX_SAFE_INTEGER)
+    }
+    const rows: { el: () => HTMLElement; key: number[] }[] = [
+      ...items.map((i) => ({ el: () => card(i), key: at.get(i.id)! })),
+      ...[...drafts].map((d) => ({ el: () => d.box, key: draftAt(d) })),
+    ].sort((a, b) => byReading(a.key, b.key)) // (stable: a draft after the comments on its spot)
     const typing = document.activeElement instanceof HTMLTextAreaElement && list.contains(document.activeElement) ? document.activeElement : null
-    const caret = typing?.selectionStart ?? 0, typingIn = typing?.getAttribute('data-reply')
-    list.replaceChildren(...(items.length ? items.map(card)
+    const caret = [typing?.selectionStart ?? 0, typing?.selectionEnd ?? 0] as const, typingIn = typing?.getAttribute('data-reply')
+    const top = list.scrollTop
+    list.replaceChildren(...(rows.length ? rows.map((x) => x.el())
       : [h('p', { class: 'muted small', style: 'padding: 8px 10px' }, host.writable
         ? t('No open comments or suggestions. Select text in the editor and choose 💬 Comment, or turn on ✎ Suggest mode and type.')
         : t('No open comments or suggestions.'))]))
-    if (typingIn) { // carry on where they were
-      const again = list.querySelector<HTMLTextAreaElement>(`[data-reply="${CSS.escape(typingIn)}"]`)
-      again?.focus()
-      again?.setSelectionRange(caret, caret)
+    list.scrollTop = top
+    // carry on where they were: a reply (its box is made again) or a comment being written (moved)
+    const again = typingIn ? list.querySelector<HTMLTextAreaElement>(`[data-reply="${CSS.escape(typingIn)}"]`) : typing?.isConnected ? typing : null
+    if (again && document.activeElement !== again) {
+      again.focus({ preventScroll: true })
+      again.setSelectionRange(...caret)
     }
   }
 

@@ -577,11 +577,10 @@ dialog.dlg .taglist label { display: flex; flex-direction: row; align-items: cen
 .rcard.merge { border-left-color: var(--del); background: color-mix(in srgb, var(--del) 6%, var(--bg)); }
 .rcard.merge .rkind { color: var(--del); }
 .rcard.resolved { opacity: .6; }
-.rcompose { padding: 8px; border-bottom: 1px solid var(--line); background: var(--panel); flex-shrink: 0; max-height: 60%; overflow: auto; }
-.rcompose[hidden] { display: none; }
-.rcompose .review-quote { cursor: pointer; margin-bottom: 6px; }
-.rcompose .row { margin: 0; }
-.rcompose .rdraft + .rdraft { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); } /* another comment, still being written */
+/* a comment being written, in the list where it will be once saved */
+.rdraft { border: 1px solid var(--accent); border-radius: 6px; padding: 8px; margin-bottom: 6px; background: var(--panel); font-size: 13px; }
+.rdraft .review-quote { cursor: pointer; margin-bottom: 6px; }
+.rdraft .row { margin: 0; }
 .cm-review-pending { background: color-mix(in srgb, var(--accent) 35%, transparent); border-bottom: 2px solid var(--accent); }
 textarea.rreply-in { flex: 1; min-width: 0; resize: none; overflow: hidden; font: inherit; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); }
 textarea.review-write { display: block; width: 100%; box-sizing: border-box; margin: 6px 0 8px; padding: 8px; font: inherit; resize: vertical; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); }

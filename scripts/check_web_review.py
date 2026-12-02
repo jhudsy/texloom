@@ -3,8 +3,9 @@
 
 - Order: comments in a paper split across files are listed as the document reads (\\input,
   \\include and \\subfile from the main file), then files the document doesn't read, by name.
-- Drafts: a second comment can be started while another is half-written, and each is saved
-  with its own text on its own selection.
+- Drafts: a comment is written in the list where it will be, among the comments on the text around
+  it, and keeps its text and the cursor while the list is redrawn; a second can be started while
+  another is half-written, and each is saved with its own text on its own selection.
 - Several at once (issues #34, #35): Resolve all resolves every open comment, and Undo reopens
   them all; ⌘/Ctrl-click and ⇧-click select cards; Select in text picks up the comments on the
   editor's selection; the bar's actions resolve and accept as one change, undone in one step.
@@ -75,6 +76,28 @@ def drafts(s: webcheck.Session) -> None:
     s.check("both are saved, each on its own selection with its own text",
             pairs == [["MAINSTART", "first, half-written"], ["MAINEND", "second"]], f"got {pairs}")
     s.check("no drafts are left open", page.locator(".rdraft textarea").count() == 0)
+    page.close()
+
+
+def in_place(s: webcheck.Session) -> None:
+    page = s.project(PAPER)
+    add_comments(page, [("main.tex", "MAINSTART"), ("zintro.tex", "INTROTWO"), ("main.tex", "MAINEND")])
+    rows = "() => [...document.querySelectorAll('.review-list > *')].map(c => c.classList.contains('rdraft') ? 'DRAFT' : c.querySelector('.rquote')?.textContent.trim())"
+    comment_on(page, "zintro.tex", "INTROONE")
+    page.wait_for_selector(".rdraft textarea")
+    s.check("a new comment is written where it will be, not at the top", page.evaluate(rows) == ["MAINSTART", "DRAFT", "INTROTWO", "MAINEND"], str(page.evaluate(rows)))
+    page.keyboard.type("half wr")
+    page.keyboard.press("ArrowLeft")
+    # someone else resolves a comment meanwhile: the list is drawn again
+    page.evaluate("() => { const r = __texloom.r; const id = [...r.review.keys()].find(k => r.review.get(k).get('quote') === 'MAINEND'); r.doc.transact(() => r.review.get(id).set('resolved', true)) }")
+    page.wait_for_timeout(400)
+    s.check("the list is redrawn around it", page.evaluate(rows) == ["MAINSTART", "DRAFT", "INTROTWO"], str(page.evaluate(rows)))
+    page.keyboard.type("itten")
+    s.check("which keeps its text, the focus and the cursor",
+            page.locator(".rdraft textarea").input_value() == "half wittenr", page.locator(".rdraft textarea").input_value())
+    page.keyboard.press(f"{MOD}+Enter")
+    page.wait_for_timeout(500)
+    s.check("saved, it stays in that place", page.evaluate(rows) == ["MAINSTART", "INTROONE", "INTROTWO"], str(page.evaluate(rows)))
     page.close()
 
 
@@ -173,6 +196,7 @@ def mentions(s: webcheck.Session) -> None:
 if __name__ == "__main__":
     with webcheck.Session() as s:
         order(s)
+        in_place(s)
         drafts(s)
         several(s)
         mentions(s)
