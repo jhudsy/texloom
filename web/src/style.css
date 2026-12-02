@@ -577,6 +577,9 @@ dialog.dlg .taglist label { display: flex; flex-direction: row; align-items: cen
 .rcard.merge { border-left-color: var(--del); background: color-mix(in srgb, var(--del) 6%, var(--bg)); }
 .rcard.merge .rkind { color: var(--del); }
 .rcard.resolved { opacity: .6; }
+.rcard.gone, .rdraft.gone { border-color: var(--del); border-style: dashed; } /* deleted while you were writing */
+.rcard.gone .rnote, .rdraft.gone .rnote { background: color-mix(in srgb, var(--del) 12%, var(--bg)); }
+.rdraft .rnote { margin: 4px 0; padding: 4px 6px; border-radius: 4px; }
 .rcard .rnote { margin-top: 4px; padding: 4px 6px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 12%, var(--bg)); } /* resolved while you were replying */
 /* a comment being written, in the list where it will be once saved */
 .rdraft { border: 1px solid var(--accent); border-radius: 6px; padding: 8px; margin-bottom: 6px; background: var(--panel); font-size: 13px; }

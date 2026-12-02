@@ -8,7 +8,9 @@
   another is half-written, and each is saved with its own text on its own selection.
 - Others meanwhile: what's being typed in (a comment or a reply) stays still on screen as cards come
   and go above it; a comment resolved by someone else while you reply to it stays, with your reply,
-  which reopens it when sent (or is discarded); resolving it yourself drops the reply.
+  which reopens it when sent (or is discarded); resolving it yourself drops the reply. One deleted by
+  someone else while you reply stays too, and sending the reply puts the whole thread back; a comment
+  whose text is deleted while it's written says so, and is saved where that text was.
 - Several at once (issues #34, #35): Resolve all resolves every open comment, and Undo reopens
   them all; ⌘/Ctrl-click and ⇧-click select cards; Select in text picks up the comments on the
   editor's selection; the bar's actions resolve and accept as one change, undone in one step.
@@ -160,6 +162,84 @@ def others_meanwhile(s: webcheck.Session) -> None:
     page.close()
 
 
+ITEM = """(word) => { const r = __texloom.r; const id = [...r.review.keys()].find(k => r.review.get(k).get('quote') === word)
+  const m = id && r.review.get(id); return m ? { id, resolved: m.get('resolved'), text: m.get('text'), s: m.get('s') ?? null,
+    replies: m.get('replies').toArray().map(x => x.text), at: m.get('at') } : null }"""
+
+
+def deleted_meanwhile(s: webcheck.Session) -> None:
+    page = s.project(PAPER)
+    add_comments(page, [("main.tex", "MAINSTART"), ("zintro.tex", "INTROTWO"), ("appendix.tex", "APPENDIXONE")])
+    card = page.locator(".rcard", has=page.locator(".rquote", has_text="INTROTWO"))
+    card.locator("textarea.rreply-in").click()
+    page.keyboard.type("an earlier reply")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(300)
+    before = page.evaluate(ITEM, "INTROTWO")
+    card.locator("textarea.rreply-in").click()
+    page.keyboard.type("hold on")
+    page.evaluate("(id) => __texloom.r.review.delete(id)", before["id"])  # someone else deletes it
+    page.wait_for_timeout(400)
+    s.check("deleted by someone else while you reply: the card stays, saying so",
+            card.count() == 1 and "Deleted while you were replying" in card.inner_text() and "gone" in (card.get_attribute("class") or ""), card.all_inner_texts())
+    s.check("with your reply, still being typed in", card.locator("textarea.rreply-in").input_value() == "hold on"
+            and page.evaluate("() => document.activeElement?.classList.contains('rreply-in')"))
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(400)
+    after = page.evaluate(ITEM, "INTROTWO")
+    s.check("sending it puts the whole thread back, as it was, with the reply",
+            after is not None and after["id"] == before["id"] and after["text"] == before["text"] and after["s"] == before["s"] and after["at"] == before["at"]
+            and after["replies"] == ["an earlier reply", "hold on"] and after["resolved"] is False, str(after))
+    s.check("in its place in the list", open_quotes(page) == ["MAINSTART", "INTROTWO", "APPENDIXONE"], str(open_quotes(page)))
+
+    card = page.locator(".rcard", has=page.locator(".rquote", has_text="APPENDIXONE"))
+    card.locator("textarea.rreply-in").click()
+    page.keyboard.type("never mind")
+    page.evaluate("(id) => __texloom.r.review.delete(id)", page.evaluate(ITEM, "APPENDIXONE")["id"])
+    page.wait_for_timeout(400)
+    card.locator("button", has_text="Discard reply").click()
+    page.wait_for_timeout(300)
+    s.check("Discard reply lets it go", card.count() == 0 and page.evaluate(ITEM, "APPENDIXONE") is None)
+
+    card = page.locator(".rcard", has=page.locator(".rquote", has_text="MAINSTART"))
+    card.locator("textarea.rreply-in").click()
+    page.keyboard.type("half")
+    page.once("dialog", lambda d: d.accept())
+    card.locator("button[aria-label='Delete']").click()
+    page.wait_for_timeout(400)
+    s.check("deleting it yourself, with a reply half-written: it goes", card.count() == 0 and page.evaluate(ITEM, "MAINSTART") is None)
+
+    # a suggestion its author takes back (by typing) while you reply: it says so, and isn't put back
+    page.evaluate("""() => { const r = __texloom.r; const src = [...r.review.values()].find(m => !m.get('resolved')); const m = new r.review.constructor()
+      r.doc.transact(() => { for (const [k, v] of src.entries()) m.set(k, k === 'replies' ? new v.constructor() : v)
+        m.set('kind', 'suggestion'); m.set('text', 'Changed'); m.set('quote', 'INTROTWO'); m.set('typed', 'someone'); r.review.set('sugg-1', m) }) }""")
+    page.wait_for_timeout(300)
+    card = page.locator(".rcard[data-id='sugg-1']")
+    card.locator("textarea.rreply-in").click()
+    page.keyboard.type("hmm")
+    page.evaluate("() => __texloom.r.review.delete('sugg-1')")
+    page.wait_for_timeout(400)
+    s.check("a suggestion withdrawn while you reply says so, with no Put it back",
+            card.count() == 1 and "Withdrawn while you were replying" in card.inner_text() and card.locator("button", has_text="Put it back").count() == 0, card.all_inner_texts())
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(300)
+    s.check("and Enter doesn't bring it back", page.evaluate("() => __texloom.r.review.has('sugg-1')") is False and card.count() == 1)
+    card.locator("button", has_text="Discard reply").click()
+
+    comment_on(page, "zintro.tex", "INTROONE")
+    box = page.locator(".rdraft")
+    box.wait_for()
+    page.keyboard.type("about this")
+    page.evaluate("""() => { const yt = __texloom.r.files.get('zintro.tex'); const i = yt.toString().indexOf('INTROONE'); yt.delete(i, 'INTROONE'.length) }""")
+    page.wait_for_timeout(300)
+    s.check("its text deleted while a comment is written: it says so", "has been deleted" in box.inner_text() and "gone" in (box.get_attribute("class") or ""), box.inner_text())
+    page.keyboard.press(f"{MOD}+Enter")
+    page.wait_for_timeout(400)
+    saved = page.evaluate(ITEM, "INTROONE")
+    s.check("and it's saved where that text was, quoting it", saved is not None and saved["text"] == "about this" and "INTROONE" in open_quotes(page), str(saved))
+    page.close()
+
+
 def add_comments(page, words: list[tuple[str, str]]) -> None:
     for f, word in words:
         comment_on(page, f, word)
@@ -257,6 +337,7 @@ if __name__ == "__main__":
         order(s)
         in_place(s)
         others_meanwhile(s)
+        deleted_meanwhile(s)
         drafts(s)
         several(s)
         mentions(s)

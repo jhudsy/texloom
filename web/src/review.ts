@@ -74,14 +74,15 @@ function author(by: string, signed: string | null): HTMLElement {
     : t('Written as “{{by}}”, with {{name}}’s personal link.', { by, name: signed }) }, `${by} ✓`)
 }
 
-export function addItem(r: Replica, kind: Kind, file: string, from: number, to: number, text: string, by: string): string | null {
+/** `quote`: the text it's about, when that's no longer in the file (a comment saved after it was deleted). */
+export function addItem(r: Replica, kind: Kind, file: string, from: number, to: number, text: string, by: string, quote?: string): string | null {
   const yt = r.files.get(file)
   if (!yt || to < from) return null
   const id = crypto.randomUUID()
   const m = new Y.Map<any>()
   r.doc.transact(() => {
     m.set('kind', kind); m.set('file', file); m.set('text', text.slice(0, 20000)); m.set('by', by); m.set('at', Date.now())
-    m.set('quote', yt.toString().slice(from, to).slice(0, 20000)); m.set('resolved', false)
+    m.set('quote', (quote ?? yt.toString().slice(from, to)).slice(0, 20000)); m.set('resolved', false)
     m.set('start', Y.encodeRelativePosition(Y.createRelativePositionFromTypeIndex(yt, from)))
     m.set('end', Y.encodeRelativePosition(Y.createRelativePositionFromTypeIndex(yt, to, -1)))
     m.set('replies', new Y.Array())
@@ -111,6 +112,23 @@ export function itemOf(r: Replica, id: string): Item | null {
 export function removeItem(r: Replica, id: string) {
   flushTyped()
   r.review.delete(id)
+}
+
+/** An item as stored, to put back after someone deleted it: every field as it was (its signature
+ *  still holds: it signs the id and the name), replies as a list. */
+export type Stored = Map<string, unknown>
+export function storedOf(r: Replica, id: string): Stored | null {
+  const m = r.review.get(id)
+  return m instanceof Y.Map ? new Map([...m.entries()].map(([k, v]) => [k, v instanceof Y.Array ? v.toArray() : v])) : null
+}
+export function restoreItem(r: Replica, id: string, stored: Stored) {
+  if (r.review.has(id)) return
+  r.doc.transact(() => {
+    const m = new Y.Map<any>()
+    for (const [k, v] of stored) m.set(k, k === 'replies' ? Y.Array.from(Array.isArray(v) ? v : []) : v)
+    m.set('resolved', false); m.delete('outcome')
+    r.review.set(id, m)
+  })
 }
 
 /** Every comment and suggestion, including what's just been typed in suggest mode. */
@@ -413,6 +431,14 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
   /** Resolved (by someone else: this browser's own Resolve, Accept and Reject drop the reply) while a
    *  reply to it was half-written: it stays, with the reply, until that's sent or discarded. */
   const interrupted = (it: Item) => it.resolved && !!replies.get(it.id)?.trim()
+  /** What's being replied to, as last seen: if someone deletes it meanwhile, it stays in the list,
+   *  saying so, and sending the reply puts the whole thread back. */
+  const replyingTo = new Map<string, { item: Item; stored: Stored; from: number | null }>()
+  const noteReplyingTo = (id: string) => {
+    const item = itemOf(r, id), stored = storedOf(r, id)
+    if (item && stored) replyingTo.set(id, { item, stored, from: rangeOf(r, id)?.from ?? null })
+  }
+  const deleted = (id: string) => !r.review.has(id) && replyingTo.has(id) && !!replies.get(id)?.trim()
   const dropReplies = (ids: string[]) => { for (const id of ids) replies.delete(id) }
   const resolvedChk = h('input', { type: 'checkbox', 'aria-label': t('Show resolved'), onchange: (e: any) => { showResolved = e.target.checked; render() } })
   // @name mentions (issue #3): the collaborators to pick from, and a filter for the ones naming you
@@ -571,16 +597,30 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
     const close = () => {
       drafts.delete(entry)
       box.remove()
+      yt.unobserve(check)
       setPending(r, range, false)
     }
     const entry: Draft = { box, area, close, range }
+    const where = () => {
+      const a = Y.createAbsolutePositionFromRelativePosition(start, r.doc), b = Y.createAbsolutePositionFromRelativePosition(end, r.doc)
+      return a && b && a.type === yt && b.type === yt ? { a: a.index, b: b.index } : null
+    }
+    // the text it's about deleted meanwhile (by anyone): it says so, and is saved where that text was,
+    // as a saved comment stays when its text is deleted
+    const goneNote = h('div', { class: 'small rnote', hidden: true }, t('The text this comment is about has been deleted: it will go where that text was.'))
+    const check = () => {
+      const w = where(), gone = !!w && w.b <= w.a
+      goneNote.hidden = !gone
+      box.classList.toggle('gone', gone)
+    }
+    yt.observe(check)
     const save = () => {
       const text = area.value
       if (!text.trim()) { area.focus(); return }
-      const a = Y.createAbsolutePositionFromRelativePosition(start, r.doc), b = Y.createAbsolutePositionFromRelativePosition(end, r.doc)
+      const w = where()
       close()
-      if (!a || !b || a.type !== yt || b.type !== yt || b.index <= a.index) { alert(t('The text you selected has since been removed.')); return }
-      const id = addItem(r, 'comment', sel.file, a.index, b.index, text, host.userName())
+      if (!w) { alert(t('The text you selected has since been removed.')); return } // (its file, even)
+      const id = w.b > w.a ? addItem(r, 'comment', sel.file, w.a, w.b, text, host.userName()) : addItem(r, 'comment', sel.file, w.a, w.a, text, host.userName(), sel.text)
       if (id) focus(id)
     }
     area.addEventListener('keydown', (e) => {
@@ -595,11 +635,12 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
     box.append(
       h('b', {}, t('Add a comment')),
       h('blockquote', { class: 'review-quote', title: t('Show in the editor'), onclick: show }, quote),
+      goneNote,
       area,
       h('div', { class: 'row end' },
         h('span', { class: 'muted small spacer' }, t('⌘Enter or Ctrl+Enter to save')),
         h('button', { onclick: close }, t('Cancel')),
-        h('button', { class: 'primary', onclick: save }, t('Add comment'))))
+        h('button', { class: 'primary', onclick: () => save() }, t('Add comment'))))
     drafts.add(entry)
     setPending(r, range, true)
     render()
@@ -626,7 +667,7 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
     const go = () => { if (rg) host.reveal(it.file, rg.from, rg.to) }
     const grow = () => { replyIn.style.height = 'auto'; replyIn.style.height = `${replyIn.scrollHeight + 2}px` }
     const replyIn = h('textarea', { class: 'rreply-in', rows: 1, placeholder: t('Reply…'), 'aria-label': t('Reply'), title: t('Enter to send, Shift+Enter for a new line'), 'data-reply': it.id,
-      oninput: () => { replies.set(it.id, replyIn.value); grow() } }) as HTMLTextAreaElement
+      oninput: () => { replies.set(it.id, replyIn.value); if (!replyingTo.has(it.id)) noteReplyingTo(it.id); grow() } }) as HTMLTextAreaElement
     replyIn.value = replies.get(it.id) ?? ''
     mentionPicker(replyIn, names) // (its keys come before the reply's own Enter-to-send)
     if (replyIn.value) requestAnimationFrame(grow)
@@ -635,15 +676,26 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
       e.preventDefault()
       if (!replyIn.value.trim()) return
       const reopen = it.resolved && it.kind === 'comment' // resolved while this was written: the reply opens it again
+      if (gone) { if (it.kind === 'comment') putBack(); return }
       replies.delete(it.id)
       reply(r, it.id, replyIn.value, host.userName())
       if (reopen) setResolved(r, it.id, false)
       replyIn.value = ''
       if (it.resolved && !reopen) render() // (a suggestion accepted or rejected meanwhile: the reply is added, and it goes)
     })
-    const cut = interrupted(it)
+    const gone = deleted(it.id)
+    const cut = !gone && interrupted(it)
+    /** Deleted while you were replying: the thread back as it was (open), with your reply. */
+    const putBack = () => {
+      const was = replyingTo.get(it.id), text = replyIn.value
+      if (!was || !text.trim()) return
+      replies.delete(it.id); replyingTo.delete(it.id)
+      restoreItem(r, it.id, was.stored)
+      reply(r, it.id, text, host.userName())
+      focus(it.id)
+    }
     const mine = (run: () => void) => () => { replies.delete(it.id); run() } // resolving it yourself: the reply goes too
-    return h('div', { class: `rcard ${it.kind}${it.merge ? ' merge' : ''} ${it.resolved && !cut ? 'resolved' : ''}${cut ? 'interrupted' : ''} ${it.id === focused ? 'focused' : ''}${selected.has(it.id) ? ' selected' : ''}${mentionsMe(it, host.userName()) ? ' mentions-me' : ''}`, 'data-id': it.id,
+    return h('div', { class: `rcard ${it.kind}${it.merge ? ' merge' : ''} ${it.resolved && !cut && !gone ? 'resolved' : ''}${cut ? 'interrupted' : ''}${gone ? 'gone' : ''} ${it.id === focused ? 'focused' : ''}${selected.has(it.id) ? ' selected' : ''}${mentionsMe(it, host.userName()) ? ' mentions-me' : ''}`, 'data-id': it.id,
       'aria-selected': host.writable && !it.resolved ? String(selected.has(it.id)) : null },
       h('div', { class: 'rhead', onclick: () => { anchor = it.id; go() }, title: rg ? t('Show in the editor') : t('The text it referred to was deleted') },
         h('span', { class: 'rkind' }, it.merge ? t('⚠ Check merge') : it.kind === 'comment' ? t('💬 Comment') : t('✎ Suggestion')),
@@ -651,25 +703,37 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
       it.kind === 'comment'
         ? h('div', {}, h('div', { class: 'rquote' }, it.quote.slice(0, 300)), h('div', { class: 'rtext' }, it.merge ? mergeText(it.by, it.merge) : it.text))
         : suggestionDiff(it.quote, it.text),
-      cut ? h('div', { class: 'small rnote' }, it.kind === 'comment' ? t('Resolved while you were replying: sending your reply reopens it.')
-        : it.outcome === 'accepted' ? t('Accepted while you were replying: your reply can still be sent.') : t('Rejected while you were replying: your reply can still be sent.'))
+      // a comment is deleted only by someone choosing to; a suggestion also goes (or, with replies, closes
+      // without accept or reject) when its author takes it back by typing: that one isn't put back
+      gone ? h('div', { class: 'small rnote' }, it.kind === 'comment' ? t('Deleted while you were replying. Sending your reply puts it back, with its replies.') : t('Withdrawn while you were replying.'))
+        : cut ? h('div', { class: 'small rnote' }, it.kind === 'comment' ? t('Resolved while you were replying: sending your reply reopens it.')
+        : it.outcome === 'accepted' ? t('Accepted while you were replying: your reply can still be sent.')
+        : it.outcome === 'rejected' ? t('Rejected while you were replying: your reply can still be sent.') : t('Withdrawn while you were replying: your reply can still be sent.'))
         : it.resolved ? h('div', { class: 'muted small' }, it.outcome ? (it.outcome === 'accepted' ? t('Suggestion accepted') : t('Suggestion rejected')) : t('Resolved')) : null,
       ...it.replies.map((rp) => h('div', { class: 'rreply' }, h('b', {}, author(String(rp.by).slice(0, 64), rp.signed)), ` ${rp.text}`, h('span', { class: 'muted small' }, ` · ${when(rp.at)}`))),
-      host.writable ? h('div', { class: 'ractions' },
+      host.writable && gone ? h('div', { class: 'ractions' }, replyIn,
+        it.kind === 'comment' ? h('button', { class: 'primary', onclick: putBack }, t('Put it back')) : null,
+        h('button', { onclick: () => { replies.delete(it.id); render() } }, t('Discard reply')))
+      : host.writable ? h('div', { class: 'ractions' },
         it.resolved && !cut ? h('button', { onclick: () => setResolved(r, it.id, false) }, t('Reopen')) : replyIn,
         cut ? h('button', { onclick: () => { replies.delete(it.id); render() } }, t('Discard reply')) : null,
         !it.resolved && it.kind === 'suggestion' ? h('button', { class: 'primary', onclick: mine(() => { const m = accept(r, it.id); if (m) alert(m) }) }, t('Accept')) : null,
         !it.resolved && it.kind === 'suggestion' ? h('button', { onclick: mine(() => setResolved(r, it.id, true, 'rejected')) }, t('Reject')) : null,
         !it.resolved && it.kind === 'comment' ? h('button', { onclick: mine(() => setResolved(r, it.id, true)) }, t('Resolve')) : null,
-        h('button', { class: 'icon', title: t('Delete'), 'aria-label': t('Delete'), onclick: () => { if (confirm(t('Delete this for everyone?'))) removeItem(r, it.id) } }, '✕')) : null)
+        h('button', { class: 'icon', title: t('Delete'), 'aria-label': t('Delete'), onclick: () => { if (confirm(t('Delete this for everyone?'))) { replies.delete(it.id); removeItem(r, it.id) } } }, '✕')) : null)
   }
 
   function render() {
-    const items = allItems(r).filter((i) => (showResolved || !i.resolved || interrupted(i)) && (!onlyMine || mentionsMe(i, host.userName())))
+    for (const id of [...replyingTo.keys()]) {
+      if (!replies.get(id)?.trim()) replyingTo.delete(id)
+      else if (r.review.has(id)) noteReplyingTo(id)
+    }
+    const gone = [...replyingTo.keys()].filter(deleted).map((id) => replyingTo.get(id)!.item)
+    const items = [...allItems(r).filter((i) => (showResolved || !i.resolved || interrupted(i)) && (!onlyMine || mentionsMe(i, host.userName()))), ...gone]
     // in the order the document reads (following \\input), not by file name; a comment whose text has
     // gone, at the end of its file
     const place = readingOrder(r)
-    const at = new Map(items.map((i) => [i.id, place(i.file, rangeOf(r, i.id)?.from ?? Number.MAX_SAFE_INTEGER)])) // each found once
+    const at = new Map(items.map((i) => [i.id, place(i.file, (deleted(i.id) ? replyingTo.get(i.id)!.from : rangeOf(r, i.id)?.from) ?? Number.MAX_SAFE_INTEGER)])) // each found once
     items.sort((a, b) => byReading(at.get(a.id)!, at.get(b.id)!))
     shown = items
     renderBulk()
