@@ -405,8 +405,19 @@ export async function openProject(keys: Keys, server: string) {
   const title = h('input', { class: 'title', readonly: !writable, 'aria-label': t('Project name'), onchange: (e: any) => r.meta.set('name', e.target.value) })
   const syncNow = async () => { syncBtn.setAttribute('disabled', ''); await r.syncNow(); syncBtn.removeAttribute('disabled') }
   const syncBtn = h('button', { class: 'wide-only', onclick: syncNow }, t('Sync now'))
-  const zipBtn = h('button', { class: 'wide-only', title: t('Download all files as a .zip'), onclick: () => downloadZip() }, icon('download'), t('Source'))
-  const submitBtn = h('button', { class: 'wide-only', title: t('Download a .zip for arXiv or a journal: only the files the document uses, with the compiled bibliography'), onclick: () => submissionDialog(r) }, icon('download'), t('arXiv / journal')) // (was “Submission”, which didn't say what for)
+  // Every download in one menu, the PDF first, so that whoever looks up here for it finds it
+  // (the PDF pane has its own button too). With no PDF yet, it compiles first.
+  const downloadItems = (): MenuItem[] => [
+    [t('Download the PDF'), () => {
+      if (!output.downloadPdf(downloadBtn)) output.compile().then((c) => c?.ok && output.downloadPdf(downloadBtn)).catch(console.error)
+    }],
+    [t('Download the source (.zip)'), () => downloadZip()],
+    [t('Download for arXiv or a journal (.zip)'), () => submissionDialog(r)],
+  ]
+  const downloadBtn: HTMLButtonElement = h('button', { class: 'wide-only', 'aria-haspopup': 'menu', onclick: () => {
+    const b = downloadBtn.getBoundingClientRect()
+    openContextMenu(b.left, b.bottom + 4, downloadItems())
+  } }, icon('download'), t('Download'), icon('chevron'))
   const copyProject = () => copyDialog({ name: title.value, by: prefs.name, server, replica: r })
   const copyBtn = h('button', { class: 'wide-only', title: t('Start a new project from this one’s files'), 'aria-label': t('Make a copy'), onclick: copyProject }, icon('copy'), h('span', { class: 'lbl' }, t('Make a copy')))
   const tagsLabel = () => { const n = tags.of(keys.project).length; return n ? t('Tags ({{n}})', { n }) : t('Tags') }
@@ -424,8 +435,7 @@ export async function openProject(keys: Keys, server: string) {
   // Each is a button in wide windows and an item under ⋯ in small ones.
   const headerActions: { btn: HTMLElement; label: () => string; run: () => void }[] = [
     { btn: syncBtn, label: () => t('Sync now'), run: syncNow },
-    { btn: zipBtn, label: () => t('Download the source (.zip)'), run: () => downloadZip() },
-    { btn: submitBtn, label: () => t('Download for arXiv or a journal (.zip)'), run: () => submissionDialog(r) },
+    ...downloadItems().map(([label, run]) => ({ btn: downloadBtn, label: () => label, run })),
     { btn: copyBtn, label: () => t('Make a copy'), run: copyProject },
     { btn: tagsBtn, label: tagsLabel, run: editTags },
     { btn: folderBtn, label: () => folderBtn.textContent ?? '', run: () => folderMenu() },
@@ -573,12 +583,12 @@ export async function openProject(keys: Keys, server: string) {
   r.meta.observe((e) => { if (e.keysChanged.has('lang')) editor.refreshSpell() })
 
   async function downloadZip() {
-    zipBtn.setAttribute('disabled', '')
+    downloadBtn.setAttribute('disabled', '')
     try {
       const { zip, missing } = await projectZip(r)
       saveFile(`${fileBase(r)}.zip`, zip, 'application/zip')
       if (missing.length) alert(t('These files weren’t included because their content isn’t available yet (offline, and no collaborator online has them):\n\n{{files}}', { files: missing.join('\n') }))
-    } finally { zipBtn.removeAttribute('disabled') }
+    } finally { downloadBtn.removeAttribute('disabled') }
   }
 
   // ---- status / presence ----

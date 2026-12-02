@@ -32,8 +32,9 @@ def main() -> None:
         page.evaluate("""async (bytes) => { const r = __texloom.r
           const h = await r.putBlob(new Uint8Array(bytes)); r.bin.set('fig.png', { h, size: bytes.length }) }""", list(PNG))
 
-        # the arXiv / journal download
-        page.locator("button", has_text="arXiv / journal").first.click()
+        # the arXiv / journal download, under Download
+        page.locator("header button:visible", has_text="Download").first.click()
+        page.locator(".ctxmenu [role=menuitem]", has_text="arXiv or a journal").click()
         dlg = page.locator("dialog[open]")
         dlg.wait_for(timeout=5000)
 
@@ -61,7 +62,8 @@ def main() -> None:
                 "co-author" not in main_tex and "really" not in main_tex and "See the figure. %" in main_tex, main_tex)
         s.check("the dialog closes", page.locator("dialog[open]").count() == 0)
 
-        page.locator("button", has_text="arXiv / journal").first.click()
+        page.locator("header button:visible", has_text="Download").first.click()
+        page.locator(".ctxmenu [role=menuitem]", has_text="arXiv or a journal").click()
         dlg.wait_for(timeout=5000)
         dlg.locator("label.check", has_text="Remove comments").locator("input").uncheck()
         dlg.locator("label.check", has_text="One .tex file").locator("input").check()

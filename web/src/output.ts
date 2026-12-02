@@ -37,6 +37,8 @@ export interface Output {
   showInSource(): boolean
   /** Set by the host: called by the ⇥ button to show the editor's current line. */
   syncRequest: (() => void) | null
+  /** Download the PDF on show (a choice first, under `from`, if it has comments); false if there is none yet. */
+  downloadPdf(from: HTMLElement): boolean
   /** The host says whether the compiled PDF is on screen. New PDFs are downloaded only while it is (or a pop-out window is open). */
   looking(on: boolean): void
 }
@@ -83,12 +85,13 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
   const logBtn = h('button', { title: t('Show/hide the compile log'), onclick: () => setLogOpen(!!logBox.hidden) }, t('Log'))
   const download = () => lastPdf && saveFile(`${pdfName ?? fileBase(r)}.pdf`, lastPdf, 'application/pdf')
   // with comments in the PDF, a choice: the PDF as compiled, or with them in it as the PDF's own comments
-  const dlBtn: HTMLButtonElement = h('button', { class: 'iconbtn', title: t('Download the PDF'), 'aria-label': t('Download the PDF'), 'aria-haspopup': 'menu', disabled: true, onclick: async () => {
+  /** Download the PDF on show; with comments in it, first a choice, in a menu under `from`. */
+  const downloadPdf = async (from: HTMLElement) => {
     const pdf = lastPdf
     if (!pdf) return
     const placed = await pdfView.notes.placements()
     if (!placed.length) { download(); return }
-    const box = dlBtn.getBoundingClientRect()
+    const box = from.getBoundingClientRect()
     openContextMenu(box.left, box.bottom + 2, [
       [t('Download the PDF'), download],
       [tn(placed.length, 'With its comment, for any PDF reader', 'With its {{n}} comments, for any PDF reader'), () => {
@@ -96,7 +99,9 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
           .then((out) => saveFile(`${pdfName ?? fileBase(r)} ${t('(comments)')}.pdf`, out, 'application/pdf'))
           .catch((e) => alert(t('Couldn’t add the comments to the PDF: {{error}}', { error: e })))
       }]])
-  } }, icon('download'))
+  }
+  const dlBtn: HTMLButtonElement = h('button', { class: 'iconbtn', title: t('Download the PDF'), 'aria-label': t('Download the PDF'), 'aria-haspopup': 'menu', disabled: true,
+    onclick: () => downloadPdf(dlBtn) }, icon('download'), t('PDF'))
   const compileBtn = h('button', { class: 'primary', title: t('Compile (⌘S / Ctrl+S)'), onclick: (e: Event) => {
     if (stopRunning) { e.stopImmediatePropagation(); again = null; stopRunning() } else compile() // stopping shouldn't change what's on show
   } }, t('Compile')) as HTMLButtonElement
@@ -465,6 +470,7 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
   }
   const out: Output = {
     pane, compileBtn, compile, lastLog: () => lastLog, pdfView, problems: () => problems, onProblems, showInPdf, showInSource, syncRequest: null,
+    downloadPdf: (from) => { if (!lastPdf) return false; downloadPdf(from).catch(console.error); return true },
     looking(on: boolean) {
       if (on === looking) return
       looking = on

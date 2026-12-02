@@ -297,7 +297,8 @@ download, rename, delete), and so does the PDF (go to source, download, compile)
 - **Pages and printing:** the box above the PDF shows the current page; type a number and press
   Enter to go there. The printer button opens your browser's print dialog, with pages drawn at 200 dpi. For
   a print that keeps the PDF's own text, download it and print that.
-- **Downloads:** the download button above the PDF, and **Source** (a `.zip`) in the header.
+- **Downloads:** **Download** in the header (under ⋯ in small windows) has the PDF, the source as a `.zip`, and a `.zip`
+  for arXiv or a journal; **PDF** above the PDF downloads it too.
 - **Engine:** chosen in ⚙ Settings → Project. If none is chosen, a document using ctex, xeCJK or fontspec
   compiles with XeLaTeX in the browser, so Chinese works without changing anything. The in-browser TeX
   engine is downloaded once per browser and shared by all projects (about 125 MB up front; larger package
@@ -355,7 +356,7 @@ math in `$…$` or `$$…$$`. Raw HTML appears as plain text, and images from ot
   for the folder, uploads it and keeps it in sync, with this server and your creation code
   filled in. **New → Import…** in the file list does the same for an existing project. From git:
   see [Using TeXLoom with git](#using-texloom-with-git).
-- **arXiv / journal** (next to **Source**; under ⋯ in small windows) downloads a `.zip` for arXiv or a
+- **Download → Download for arXiv or a journal** (under ⋯ in small windows) makes a `.zip` for arXiv or a
   journal: only the files the main document uses (followed through `\input`, `\include`,
   `\includegraphics`, `\usepackage`, … and `\graphicspath`), with the compiled bibliography
   (`.bbl`, from a compile in the browser) instead of the `.bib`, and without build files.
