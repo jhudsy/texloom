@@ -14,6 +14,7 @@ shortcuts list opens with ? (not while typing) and from Settings.
 from __future__ import annotations
 
 import io
+import os
 import zipfile
 
 import webcheck
@@ -22,6 +23,7 @@ from webcheck import MOD
 MAIN = ("\\documentclass{article}\n\\usepackage{graphicx}\n% a note to my co-author\n\\begin{document}\n"
         "\\input{intro}\nSee the figure. % really?\n\\includegraphics{fig}\n\\end{document}\n")
 FILES = {"main.tex": MAIN, "intro.tex": "Introduction.\n", "old.tex": "An unused draft.\n", "notes.txt": "To do.\n"}
+SHOTS = os.environ.get("SHOTS")  # a folder for screenshots of the divider's button, if set
 PNG = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000"
                     "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082")
 
@@ -74,6 +76,28 @@ def main() -> None:
         s.check("and the .zip has one .tex, with intro.tex in it, comments kept",
                 sorted(got) == ["fig.png", "main.tex"] and "Introduction." in main_tex and "\\input{intro}" not in main_tex and "co-author" in main_tex,
                 f"{sorted(got)}\n{main_tex}")
+
+        # the small button on the files/editor divider hides the file list, and stays to bring it back
+        page.evaluate("() => __texloom.open('main.tex')")
+        fold = page.locator("main > .split .foldbtn")
+        editor_w = "() => document.querySelector('.editor-area').getBoundingClientRect().width"
+        before = page.evaluate(editor_w)
+        s.check("the divider has a button to hide the file list", fold.is_visible() and fold.get_attribute("title") == "Hide the file list")
+        if SHOTS:
+            page.screenshot(path=f"{SHOTS}/fold-open.png")
+        fold.click()
+        page.wait_for_timeout(300)
+        s.check("it hides the list, and the editor takes the room",
+                page.locator("main.no-left").count() == 1 and not page.locator("aside").is_visible() and page.evaluate(editor_w) > before + 100,
+                f"{before} → {page.evaluate(editor_w)}")
+        box = fold.bounding_box()
+        s.check("the button stays, at the window's edge, to bring it back",
+                fold.is_visible() and box is not None and box["x"] < 4 and fold.get_attribute("title") == "Show the file list", str(box))
+        if SHOTS:
+            page.screenshot(path=f"{SHOTS}/fold-hidden.png")
+        fold.click()
+        page.wait_for_timeout(300)
+        s.check("which it does", page.locator("aside").is_visible() and abs(page.evaluate(editor_w) - before) < 2, f"{before} → {page.evaluate(editor_w)}")
 
         # the keyboard shortcuts list
         page.evaluate("() => __texloom.open('main.tex')")

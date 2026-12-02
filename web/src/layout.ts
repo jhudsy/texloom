@@ -60,7 +60,7 @@ export function setupLayout(main: HTMLElement, splitL: HTMLElement, splitR: HTML
       s.right = Math.max(MIN_RIGHT, Math.min(s.right, total - leftW - MIN_EDITOR))
       const rightW = s.rightHidden ? 0 : s.right
       classes(!s.leftHidden, !s.rightHidden, true, false)
-      main.style.gridTemplateColumns = `${leftW}px ${s.leftHidden ? 0 : 5}px minmax(0, 1fr) ${s.rightHidden ? 0 : 5}px ${rightW}px`
+      main.style.gridTemplateColumns = `${leftW}px 5px minmax(0, 1fr) ${s.rightHidden ? 0 : 5}px ${rightW}px`
     },
   }
 
@@ -86,7 +86,7 @@ export function setupLayout(main: HTMLElement, splitL: HTMLElement, splitR: HTML
       document.body.classList.add('resizing')
       const rect = main.getBoundingClientRect()
       const move = (ev: PointerEvent) => {
-        if (side === 'left') s.left = ev.clientX - rect.left
+        if (side === 'left') { s.left = ev.clientX - rect.left; s.leftHidden = false } // dragging a hidden list out shows it
         else s.right = rect.right - ev.clientX
         apply()
       }
@@ -103,7 +103,7 @@ export function setupLayout(main: HTMLElement, splitL: HTMLElement, splitR: HTML
     })
     // double-click resets that pane to its default width
     split.addEventListener('dblclick', () => {
-      if (side === 'left') s.left = 220
+      if (side === 'left') { s.left = 220; s.leftHidden = false }
       else s.right = Math.round(Math.max(360, (main.clientWidth - (s.leftHidden ? 0 : s.left)) * 0.45))
       apply(); save()
     })
@@ -114,7 +114,8 @@ export function setupLayout(main: HTMLElement, splitL: HTMLElement, splitR: HTML
       const dir = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0
       if (!dir) return
       e.preventDefault()
-      if (side === 'left') s.left += dir * step
+      if (side === 'left' && s.leftHidden) { if (dir > 0) s.leftHidden = false } // → brings a hidden list back
+      else if (side === 'left') s.left += dir * step
       else s.right -= dir * step
       apply(); save()
     })

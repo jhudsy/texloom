@@ -465,7 +465,10 @@ export async function openProject(keys: Keys, server: string) {
     openContextMenu(b.right, b.bottom + 4, menuItems(...headerActions.map((a) => !a.btn.hidden && ([a.label(), a.run] as MenuItem)), [t('All projects'), allProjects]))
   } }, '⋯')
   const rightBtn = h('button', { class: 'pane-toggle', onclick: () => layout.toggle('right') }, '▥')
-  const splitL = h('div', { class: 'split' })
+  // a small button on the files/editor divider hides the file list or brings it back (as ☰ does);
+  // the divider stays at the window's edge while the list is hidden, so the button does too
+  const foldBtn = h('button', { class: 'foldbtn', onpointerdown: (e: Event) => e.stopPropagation(), ondblclick: (e: Event) => e.stopPropagation(), onclick: () => layout.toggle('left') })
+  const splitL = h('div', { class: 'split' }, foldBtn)
   // Overleaf-style arrows on the editor/PDF divider: jump between the source and the PDF
   const arrow = (label: string, title: string, run: () => void) => h('button', {
     title, 'aria-label': title.split(' (')[0],
@@ -520,7 +523,9 @@ export async function openProject(keys: Keys, server: string) {
   const layout = setupLayout(mainEl, splitL, splitR)
   layout.onChange = () => {
     const left = layout.isOpen('left'), right = layout.isOpen('right')
-    leftBtn.title = left ? t('Hide the file list') : t('Show the file list')
+    leftBtn.title = foldBtn.title = left ? t('Hide the file list') : t('Show the file list')
+    foldBtn.setAttribute('aria-label', foldBtn.title)
+    foldBtn.textContent = left ? '‹' : '›'
     rightBtn.textContent = !layout.narrow ? '▥' : right ? t('Editor') : t('PDF')
     rightBtn.title = right ? t('Hide the PDF and assistant') : t('Show the PDF and assistant')
     leftBtn.classList.toggle('off', !left)
