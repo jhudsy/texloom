@@ -97,8 +97,9 @@ export interface Forge {
   commit(repo: string, branch: string, parent: Tree & { sha: string | null }, changes: Change[], message: string): Promise<{ sha: string; onTop: boolean }>
 }
 
-/** Calls an API with the token, turning failures into GitErrors that say what to do. */
-function caller(name: string, base: string, auth: string, accept?: string) {
+/** Calls an API with the token, turning failures into GitErrors that say what to do. `scopes`: what
+ *  to say when the service names the token's scopes as the reason (OAuth's insufficient_scope). */
+function caller(name: string, base: string, auth: string, accept?: string, scopes?: () => string) {
   return async function call(method: string, path: string, body?: unknown, raw = false): Promise<any> {
     let res: Response
     try {
@@ -111,7 +112,10 @@ function caller(name: string, base: string, auth: string, accept?: string) {
     const why = await res.json().then((j) => String(j?.message ?? j?.error ?? ''), () => '')
     if (res.status === 401) throw new GitError(t('{{service}} refused the token: it may have expired. Connect again with a new one.', { service: name }), 401)
     if ((res.status === 403 || res.status === 429) && /rate limit|too many/i.test(why + res.status)) throw new GitError(t('{{service}} asks to slow down: trying again later.', { service: name }), 429)
-    if (res.status === 403) throw new GitError(t('The token doesn’t allow this: it needs read and write access to the repository’s contents.'), 403)
+    if (res.status === 403 && scopes && /insufficient_scope/i.test(why)) throw new GitError(scopes(), 403)
+    // with the service's own reason, which often names what's missing
+    if (res.status === 403) throw new GitError(t('The token doesn’t allow this: it needs read and write access to the repository’s contents.')
+      + (why ? ` ${t('{{service}} said: “{{why}}”', { service: name, why: why.slice(0, 300) })}` : ''), 403)
     if (res.status === 404) throw new GitError(t('{{service}} doesn’t have that repository, or the token can’t see it.', { service: name }), 404)
     throw new GitError(t('{{service}} answered {{status}}{{why}}.', { service: name, status: res.status, why: why ? `: ${why}` : '' }), res.status)
   }
@@ -182,7 +186,8 @@ function github(token: string): Forge {
 // ---- GitLab ------------------------------------------------------------------------------------
 function gitlab(host: string, token: string): Forge {
   const name = serviceName({ kind: 'gitlab', host })
-  const call = caller(name, `${host}/api/v4`, `Bearer ${token}`)
+  // (a token with only read_repository and write_repository: they're for git itself, not the API)
+  const call = caller(name, `${host}/api/v4`, `Bearer ${token}`, undefined, () => t('{{service}} refused the token for what TeXLoom does: give it the “api” scope (“read_repository” and “write_repository” work only for git itself), or, for a fine-grained token, the permissions listed where you connect it, including User: Read on its User tab.', { service: name }))
   const p = (repo: string) => `/projects/${encodeURIComponent(repo)}`
   const self: Forge = {
     name,

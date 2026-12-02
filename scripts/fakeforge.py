@@ -5,7 +5,7 @@ Only what TeXLoom calls, behaving as the real ones do where it matters: blob ids
 refuses a ref update that isn't a fast-forward and git-API writes to an empty repository, GitLab
 lists trees a few entries a page with a Link header and gives no sizes, Gitea pages trees with
 `truncated` and refuses an update or deletion whose blob id isn't the current one. Every request
-needs the token TOKEN. Served under /gh (api.github.com), /gl (a GitLab) and /gt (a Gitea).
+needs the token TOKEN (GitLab refuses GIT_ONLY, as it does a token scoped for git alone). Served under /gh (api.github.com), /gl (a GitLab) and /gt (a Gitea).
 """
 import base64
 import hashlib
@@ -50,6 +50,7 @@ def before():
     while BEFORE: BEFORE.pop()()
 LOG: list[str] = []
 TOKEN = "tok_" + "x" * 30
+GIT_ONLY = "tok_" + "g" * 30  # a GitLab token with only read_repository and write_repository: git, but not the API
 
 @web.middleware
 async def cors(req, handler):
@@ -57,7 +58,10 @@ async def cors(req, handler):
         resp = web.Response()
     else:
         LOG.append(f"{req.method} {req.path_qs}")
-        if req.headers.get("Authorization", "") not in (f"Bearer {TOKEN}", f"token {TOKEN}"):
+        if req.headers.get("Authorization", "") == f"Bearer {GIT_ONLY}" and req.path.startswith("/gl/"):
+            resp = web.json_response({"error": "insufficient_scope", "scope": "api read_api",
+                                      "error_description": "The request requires higher privileges than provided by the access token."}, status=403)
+        elif req.headers.get("Authorization", "") not in (f"Bearer {TOKEN}", f"token {TOKEN}"):
             resp = web.json_response({"message": "Bad credentials"}, status=401)
         else:
             try: resp = await handler(req)

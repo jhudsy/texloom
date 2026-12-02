@@ -179,6 +179,12 @@ def from_repository(s: webcheck.Session) -> None:
     s.check("from a repository: with no account yet, it asks for one first", "From a git repository" in dlg.locator("h3").inner_text())
     box.locator("select").select_option("gitlab")
     box.locator("input[aria-label='Server']").fill(f"{fake}/gl")
+    # a GitLab token scoped for git alone (read_repository, write_repository): refused, saying what it needs
+    box.locator("input[type=password]").fill(F.GIT_ONLY)
+    box.locator("button:has-text('Connect')").click()
+    page.wait_for_function("() => /work only for git itself/.test(document.querySelector('dialog[open] .git-accounts')?.textContent ?? '')", timeout=10000)
+    said = box.inner_text()
+    s.check("a GitLab token for git alone: Connect says it needs the “api” scope", "“api” scope" in said and "work only for git itself" in said, said)
     box.locator("input[type=password]").fill(F.TOKEN)
     box.locator("button:has-text('Connect')").click()
     ld = page.locator("dialog.zlinkdlg[open]:has(input[aria-label='Repository'])")
