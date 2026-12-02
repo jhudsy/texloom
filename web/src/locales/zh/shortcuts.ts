@@ -21,6 +21,7 @@ const zh: Catalog = {
   'Copy the line up or down': '向上或向下复制该行',
   'Delete the line': '删除该行',
   'Indent more, less': '增加、减少缩进',
+  'Leave the editor (Esc, then Tab)': '离开编辑器（先按 Esc，再按 Tab）',
   'Suggest completions': '建议补全',
   'Writing a comment': '写评论时',
   'Save it': '保存',

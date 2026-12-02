@@ -84,6 +84,32 @@ def main() -> None:
         s.check("? typed in the editor is typed, and opens nothing", page.locator("dialog.shortcuts").count() == 0
                 and "?" in page.evaluate("() => __texloom.r.files.get('main.tex').toString()"))
         page.keyboard.press(f"{MOD}+z")
+
+        # Tab in the editor indents (it moved to the next thing on the page); Esc, then Tab, leaves
+        text = "() => __texloom.r.files.get('main.tex').toString()"
+        in_editor = "() => !!document.activeElement?.closest('.cm-editor')"
+        page.evaluate("() => __texloom.view().dispatch({ selection: { anchor: 0 } })")
+        page.keyboard.press("Tab")
+        page.wait_for_timeout(200)
+        s.check("Tab in the editor types a tab, and the editor keeps the keyboard",
+                page.evaluate(text).startswith("\t\\documentclass") and page.evaluate(in_editor), repr(page.evaluate(text)[:30]))
+        page.keyboard.press("Shift+Tab")
+        page.wait_for_timeout(200)
+        s.check("Shift+Tab takes it away", page.evaluate(text) == MAIN, repr(page.evaluate(text)[:30]))
+        page.evaluate("() => { const v = __texloom.view(); v.dispatch({ selection: { anchor: 0, head: v.state.doc.line(2).to } }) }")
+        page.keyboard.press("Tab")
+        page.wait_for_timeout(200)
+        s.check("with lines selected, Tab indents each of them",
+                page.evaluate(text).startswith("\t\\documentclass{article}\n\t\\usepackage"), repr(page.evaluate(text)[:40]))
+        page.keyboard.press("Shift+Tab")
+        page.wait_for_timeout(200)
+        s.check("and Shift+Tab takes those away", page.evaluate(text) == MAIN, repr(page.evaluate(text)[:40]))
+        page.evaluate("() => __texloom.view().dispatch({ selection: { anchor: 0 } })")
+        page.keyboard.press("Escape")
+        page.keyboard.press("Tab")
+        page.wait_for_timeout(200)
+        s.check("Esc, then Tab, moves on from the editor without typing", not page.evaluate(in_editor) and page.evaluate(text) == MAIN)
+
         page.locator(".pane.output").click(position={"x": 5, "y": 5})
         page.keyboard.press("?")
         short = page.locator("dialog.shortcuts[open]")

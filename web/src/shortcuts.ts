@@ -8,7 +8,7 @@ const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
 const NAMES: Record<string, [mac: string, other: string]> = {
   Mod: ['⌘', 'Ctrl'], Ctrl: ['⌃', 'Ctrl'], Alt: ['⌥', 'Alt'], Shift: ['⇧', 'Shift'],
   ArrowLeft: ['←', '←'], ArrowRight: ['→', '→'], ArrowUp: ['↑', '↑'], ArrowDown: ['↓', '↓'],
-  Enter: ['↩', 'Enter'], Escape: ['Esc', 'Esc'], Space: ['Space', 'Space'],
+  Enter: ['↩', 'Enter'], Escape: ['Esc', 'Esc'], Space: ['Space', 'Space'], Tab: ['⇥', 'Tab'],
 }
 
 /** 'Mod-Alt-m' as ⌘⌥M on a Mac and Ctrl+Alt+M elsewhere. */
@@ -42,7 +42,8 @@ function groups(): [string, Row[]][] {
       [t('Move the line up or down'), `${keys('Alt-ArrowUp')}  ${keys('Alt-ArrowDown')}`],
       [t('Copy the line up or down'), `${keys('Shift-Alt-ArrowUp')}  ${keys('Shift-Alt-ArrowDown')}`],
       [t('Delete the line'), 'Mod-Shift-k'],
-      [t('Indent more, less'), `${keys('Mod-]')}  ${keys('Mod-[')}`],
+      [t('Indent more, less'), `${keys('Tab')}  ${keys('Shift-Tab')}`],
+      [t('Leave the editor (Esc, then Tab)'), `${keys('Escape')}  ${keys('Tab')}`],
       [t('Suggest completions'), { mac: keys('Alt-i'), other: keys('Ctrl-Space') }],
     ]],
     [t('Writing a comment'), [

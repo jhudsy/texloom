@@ -21,6 +21,7 @@ const de: Catalog = {
   'Copy the line up or down': 'Die Zeile nach oben oder unten kopieren',
   'Delete the line': 'Die Zeile löschen',
   'Indent more, less': 'Einrücken, ausrücken',
+  'Leave the editor (Esc, then Tab)': 'Den Editor verlassen (Esc, dann Tab)',
   'Suggest completions': 'Vervollständigungen vorschlagen',
   'Writing a comment': 'Beim Kommentieren',
   'Save it': 'Speichern',

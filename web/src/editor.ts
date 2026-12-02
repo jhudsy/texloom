@@ -4,7 +4,8 @@ import * as Y from 'yjs'
 import { EditorView, basicSetup } from 'codemirror'
 import { EditorState, Compartment, RangeSet, StateEffect, StateField, Text } from '@codemirror/state'
 import { Decoration, gutter, GutterMarker, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view'
-import { StreamLanguage } from '@codemirror/language'
+import { StreamLanguage, indentUnit } from '@codemirror/language'
+import { indentLess, insertTab } from '@codemirror/commands'
 import { stex } from '@codemirror/legacy-modes/mode/stex'
 import { yCollab } from 'y-codemirror.next'
 import { editorText } from './editortext'
@@ -214,6 +215,11 @@ export function createEditorPane(r: Replica, writable: boolean, index: ProjectIn
                 return true
               },
             })),
+            // Tab types a tab (or indents the selected lines) and Shift+Tab takes one away, rather than
+            // moving to the next thing on the page; Escape then Tab still leaves the editor (CodeMirror's
+            // own way out for keyboard users). Tabs, as the \begin…\end the editor adds (latex.ts).
+            indentUnit.of('\t'),
+            keymap.of([{ key: 'Tab', run: (v) => writable && insertTab(v), shift: (v) => writable && indentLess(v) }]),
             Prec.high(keymap.of([
               { key: 'Mod-Alt-m', run: () => { hooks.menu.review('comment'); return true } },
               { key: 'Mod-Alt-s', run: () => { if (writable) hooks.menu.symbols(); return writable }, preventDefault: true },
