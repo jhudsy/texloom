@@ -1532,7 +1532,7 @@ Every place that handles something older carries a marker just above it, saying 
 before it can go (issue 27):
 
 ```
-# compat(refused 0.4.30): apps too old to say their version ("unknown" on the admin page): remove _hold and HOLD_UNVERSIONED
+# compat(app 0.5.0): apps that don't say "rs" in their hello (0.4.67 and older) are closed instead
 // compat(data 0.4.35): the plain, unsigned storage value; converted on read: its owner signs it
 ```
 
