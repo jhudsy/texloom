@@ -1,11 +1,12 @@
-// The audience window: the slide, as large as the screen allows, on black, and nothing else. The
-// presenter view says what to show. Keys pressed here and clicks are sent back to it, as a clicker
+// The audience window: the slide, as large as the screen allows, on black, and nothing else (but its
+// transition and movies: stage.ts). The presenter view says what to show, and how the movies play. Keys pressed here and clicks are sent back to it, as a clicker
 // sends its keys to whichever window has the focus, which during a talk is often this one.
 import { $, h } from '../dom'
 import { t } from '../i18n'
 import { quiet } from '../quiet'
 import { presentChannel, type Blank, type Message } from './channel'
 import { Slides } from './render'
+import { movieUrls, Stage } from './stage'
 
 export function openAudience(project: string) {
   document.title = t('Presentation')
@@ -18,15 +19,22 @@ export function openAudience(project: string) {
   const ch = presentChannel(project)
   const say = (m: Message) => ch.postMessage(m)
   let slides: Slides | null = null
-  let page = 1, blank: Blank = null, gen = 0
+  let page = 1, blank: Blank = null, gen = 0, forward = true
+
+  // movies' files come from the presenter view, asked for when a page has one
+  const asked = new Map<string, (data: Blob | null) => void>()
+  const urls = movieUrls((file) => new Promise((done) => { asked.set(file, done); say({ t: 'file?', file }) }))
+  const stage = new Stage(app, canvas, { src: urls.src, sound: () => true, onClick: (n) => say({ t: 'toggle', n }) })
 
   const draw = async () => {
     const my = ++gen
     app.dataset.blank = blank ?? ''
     if (!slides || blank) return
     const part = slides.side ? 'slide' : 'whole'
-    await slides.draw(canvas, page, part, innerWidth, innerHeight)
+    if (page !== stage.page) stage.keep(forward)
+    const [, x] = await Promise.all([slides.draw(canvas, page, part, innerWidth, innerHeight), slides.extras(page, part)])
     if (my !== gen) return
+    stage.shown(page, x)
     app.dataset.page = String(page) // (for checks: the page on show)
     slides.warm(page + 1, part, innerWidth, innerHeight)
   }
@@ -36,9 +44,13 @@ export function openAudience(project: string) {
     const m = e.data
     if (m.t === 'pdf') {
       slides?.destroy()
+      stage.clear()
+      stage.page = 0 // (a newer PDF: its movies placed again)
       Slides.open(m.data).then((s) => { s.side = m.side; slides = s; wait.hidden = true; redraw() },
         (err) => { wait.hidden = false; wait.textContent = t('PDF error: {{error}}', { error: err }) })
-    } else if (m.t === 'show') { page = m.page; blank = m.blank; redraw() }
+    } else if (m.t === 'show') { forward = m.page > page; page = m.page; blank = m.blank; redraw() }
+    else if (m.t === 'movie') stage.follow(m.n, m.playing, m.time)
+    else if (m.t === 'file') { asked.get(m.file)?.(m.data); asked.delete(m.file) }
     else if (m.t === 'hello') say({ t: 'ask' })
     else if (m.t === 'end') window.close()
   }

@@ -1,11 +1,13 @@
 // Checks src/present/deck.ts (presenting): each frame's \note text found from the line SyncTeX names
 // (its \end{frame}), with notes after the frame given to it; notes as plain text; overlays grouped
 // into frames by Beamer's page labels; and slides with their notes beside them told by the option and
-// the page's shape. The browser end is scripts/check_web_present.py.
+// the page's shape. And src/present/pdfobjects.ts: each page's transition, time on show and movies,
+// read from a pdfLaTeX PDF (scripts/pdfview-fixture/media.pdf). The browser end is scripts/check_web_present.py.
 import { readFileSync } from 'node:fs'
 import { load, report } from './lib.mjs'
 
-const [{ frameNotes, pageFrame, notesOfFrame, notesPages, showsNotesPages, onStep, noteText, steps, notesSide }] = await load('src/present/deck.ts')
+const [{ frameNotes, pageFrame, notesOfFrame, notesPages, showsNotesPages, onStep, noteText, steps, notesSide }, { PdfObjects, entry, pdfString }] =
+  await load('src/present/deck.ts', 'src/present/pdfobjects.ts')
 const bad = []
 const check = (name, ok, detail) => { if (!ok) bad.push(`${name}: ${detail}`) }
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
@@ -104,4 +106,35 @@ const sides = [
 ]
 for (const [what, src, w, h, want] of sides) check(what, notesSide(src, w, h) === want, String(notesSide(src, w, h)))
 
-report('present', bad, `present: all ${cases.length + 6 + specs.length + texts.length + 2 + 4 + sides.length} checks passed`)
+// a PDF's transitions and movies, as pdfLaTeX writes Beamer's \trans… and multimedia's \movie (in object streams)
+const pdfjs = await import('../node_modules/pdfjs-dist/legacy/build/pdf.mjs')
+const media = new Uint8Array(readFileSync(new URL('../../scripts/pdfview-fixture/media.pdf', import.meta.url)))
+const objs = await PdfObjects.read(media)
+const doc = await pdfjs.getDocument({ data: media.slice(), verbosity: 0 }).promise
+const got2 = []
+for (let p = 1; p <= doc.numPages; p++) {
+  const x = objs.page((await doc.getPage(p)).ref.num)
+  got2.push([x.trans && `${x.trans.style} ${x.trans.duration} ${x.trans.dimension}${x.trans.motion} ${x.trans.direction}`, x.seconds,
+    x.movies.map((m) => `${m.file}${m.autostart ? ' autostart' : ''}${m.loop ? ' loop' : ''} ${m.rect.map((v) => Math.round(v)).join(',')}`)])
+}
+const want2 = [
+  [null, null, []],
+  ['Push 0.6 HI 0', null, []],
+  ['Box 0.4 HO 0', null, ['clip.webm autostart loop 28,96,142,187']],
+  [null, null, ['clip.webm 28,98,142,186']],
+  ['Dissolve 0.3 HI 0', 1, []],
+  ['Blinds 1 HI 0', null, []],
+]
+want2.forEach((w, k) => check(`media.pdf page ${k + 1}: transition, time, movies`, same(got2[k], w), JSON.stringify(got2[k])))
+const pdfBits = [
+  [entry('<< /Subtype /Movie /Movie << /F (a b.mp4) >> /T (x) >>', 'Movie'), '<< /F (a b.mp4) >>'],
+  [entry('<</A<</Mode/Repeat>>/Rect[1 2 3 4]>>', 'Rect'), '[1 2 3 4]'],
+  [entry('<< /Trans 12 0 R /Dur 3 >>', 'Trans'), '12 0 R'],
+  [entry('<< /T (a\\)/Movie) /Movie 1 >>', 'Movie'), '1'],
+  [pdfString('(dir/clip\(1\).mp4)'), 'dir/clip(1).mp4'],
+  [pdfString('<636C6970>'), 'clip'],
+]
+pdfBits.forEach(([g, w], k) => check(`PDF syntax ${k + 1}`, g === w, JSON.stringify(g)))
+check('a PDF it can\'t read: nothing, no error', same((await PdfObjects.read(new Uint8Array([1, 2, 3]))).page(1), { trans: null, seconds: null, movies: [] }), 'wrong')
+
+report('present', bad, `present: all ${cases.length + 6 + specs.length + texts.length + 2 + 4 + sides.length + want2.length + pdfBits.length + 1} checks passed`)

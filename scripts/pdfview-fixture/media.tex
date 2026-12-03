@@ -1,0 +1,27 @@
+\documentclass{beamer}
+\usepackage{multimedia}
+\begin{document}
+\begin{frame}{Still}
+  No transition.
+\end{frame}
+\begin{frame}{Pushed}
+  \transpush[direction=0,duration=0.6]
+  Pushed in from the left.
+\end{frame}
+\begin{frame}{A clip}
+  \transboxout[duration=0.4]
+  \movie[width=4cm,height=3cm,autostart,loop]{\fbox{The poster}}{clip.webm}
+\end{frame}
+\begin{frame}{Click to play}
+  \movie[width=4cm,height=3cm]{\fbox{Click me}}{clip.webm}
+\end{frame}
+\begin{frame}{By itself}
+  \transdissolve[duration=0.3]
+  \transduration{1}
+  On to the next after a second.
+\end{frame}
+\begin{frame}{The end}
+  \transblindshorizontal
+  Done.
+\end{frame}
+\end{document}

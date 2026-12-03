@@ -14,6 +14,11 @@ after one; CI has no TeX, so they are kept built):
   the presenter the notes half beside it; the Exit button ends presenting, as does Esc in the audience window;
 - a PDF made with `show notes` (a notes page after each slide): the audience never sees the notes pages, and the
   presenter sees each slide's beside it; full screen skips them too;
+- the PDF's transitions and movies (scripts/pdfview-fixture/media.tex: Beamer's \\trans... and multimedia's \\movie
+  of clip.webm): going forward, the audience window and full screen animate each page on as the PDF says, and
+  not going back; a movie that starts by itself plays in both windows (without its sound in the presenter
+  view), pausing it in the presenter view pauses it for the audience, and one clicked in the audience window
+  plays in both; a page with a time on show (\\transduration) moves on by itself;
 - any PDF (scripts/pdfview-fixture/main.pdf, an article) has Full screen, and no Present button: its pages one at a
   time from the page on show, the arrows moving them, Esc or leaving full screen ending it;
 - offline (the page reloaded with no network, through the service worker): presenting still works.
@@ -197,6 +202,75 @@ def main() -> None:
             pages.evaluate("() => document.exitFullscreen()")
         else:
             pages.keyboard.press("Escape")
+
+        # transitions and movies
+        film = s.project({"media.tex": (FIXTURE / "media.tex").read_text()})
+        film.evaluate("""async (bytes) => { const r = __texloom.r
+          const h = await r.putBlob(new Uint8Array(bytes)); r.bin.set('clip.webm', { h, size: bytes.length }) }""", list((FIXTURE / "clip.webm").read_bytes()))
+        view4 = start(s, film, "media")
+        with film.context.expect_page() as opened:
+            view4.locator("button", has_text="Audience window").click()
+        audience = opened.value
+        audience.wait_for_function("() => document.querySelector('#app').dataset.page === '1'", timeout=15000)
+        moving = """() => document.getAnimations().map((a) => Object.keys(a.effect.getKeyframes()[0])
+          .filter((k) => ['transform', 'clipPath', 'opacity'].includes(k)).join()).join(' ')"""
+        film.keyboard.press("ArrowRight")
+        audience.wait_for_function("() => document.querySelector('#app').dataset.page === '2'", timeout=5000)
+        got = audience.evaluate(moving)
+        s.check("transitions: \\transpush, the old page pushed out and the new one in", got == "transform transform", got)
+        audience.wait_for_function("() => !document.querySelector('.present-before')", timeout=3000)
+        film.keyboard.press("ArrowRight")
+        audience.wait_for_function("() => document.querySelector('#app').dataset.page === '3'", timeout=5000)
+        got = audience.evaluate(moving)
+        s.check("  \\transboxout: a box growing from the middle", got == "clipPath", got)
+        played = "() => { const v = document.querySelector('video.present-movie'); return !!v && v.classList.contains('on') && v.currentTime > 0.2 && !v.paused }"
+        audience.wait_for_function(played, timeout=10000)
+        film.wait_for_function(played, timeout=10000)
+        s.check("movies: one that starts by itself plays for the audience and in the presenter view",
+                film.evaluate("() => document.querySelector('.present-current video').muted"), "the presenter's has its sound")
+        film.locator(".present-current video").click()
+        audience.wait_for_function("() => document.querySelector('video.present-movie').paused", timeout=5000)
+        s.check("  paused in the presenter view: paused for the audience", True)
+        film.keyboard.press("ArrowLeft")
+        audience.wait_for_function("() => document.querySelector('#app').dataset.page === '2'", timeout=5000)
+        got = audience.evaluate(moving)
+        s.check("  going back: no transition, and the movie gone", got == "" and audience.locator("video").count() == 0, f"{got!r}, {audience.locator('video').count()} videos")
+        film.keyboard.press("ArrowRight")
+        film.keyboard.press("ArrowRight")
+        audience.wait_for_function("() => document.querySelector('#app').dataset.page === '4' && !!document.querySelector('video.present-movie')", timeout=5000)
+        audience.wait_for_timeout(500)
+        s.check("  one that waits to be clicked: its poster shows", not audience.evaluate("() => document.querySelector('video.present-movie').classList.contains('on')"))
+        audience.locator("video.present-movie").click()
+        audience.wait_for_function(played, timeout=10000)
+        film.wait_for_function(played, timeout=10000)
+        s.check("  clicked in the audience window: it plays there and in the presenter view", True)
+        film.keyboard.press("ArrowRight")
+        audience.wait_for_function("() => document.querySelector('#app').dataset.page === '5'", timeout=5000)
+        got = audience.evaluate(moving)
+        s.check("  \\transdissolve: the old page fading out", got == "opacity", got)
+        audience.wait_for_function("() => document.querySelector('#app').dataset.page === '6'", timeout=5000)
+        s.check("\\transduration{1}: the page moves on by itself", True)
+        got = audience.evaluate(moving)
+        s.check("  \\transblindshorizontal: blinds closing", got == "clipPath", got)
+        film.keyboard.press("Escape")
+        film.wait_for_timeout(300)
+
+        film.locator(".pane.output button.present-full").click()
+        film.wait_for_function("() => document.querySelector('.present-show')?.dataset.page === '1'", timeout=10000)
+        film.keyboard.press("ArrowRight")
+        film.wait_for_function("() => document.querySelector('.present-show').dataset.page === '2'", timeout=5000)
+        got = film.evaluate(moving)
+        s.check("full screen: transitions too", got == "transform transform", got)
+        film.keyboard.press("ArrowRight")
+        film.wait_for_function("() => document.querySelector('.present-show').dataset.page === '3'", timeout=5000)
+        film.wait_for_function(played, timeout=10000)
+        s.check("  and movies", True)
+        if film.evaluate("() => !!document.fullscreenElement"):
+            film.evaluate("() => document.exitFullscreen()")
+        else:
+            film.keyboard.press("Escape")
+        film.wait_for_timeout(300)
+        s.check("  which go when it ends", film.locator("video").count() == 0, f"{film.locator('video').count()} videos")
 
         # an ordinary PDF: Full screen
         paper = s.project({"main.tex": (FIXTURE / "main.tex").read_text()})

@@ -1,10 +1,12 @@
 // Full screen, for any PDF: one page at a time, as large as the screen allows, from the page on show,
-// in this tab (no presenter view, no second window). The same keys as presenting; Esc (or leaving full
-// screen any other way) ends it, and so does the ✕ that shows when the pointer moves.
+// in this tab (no presenter view, no second window), with the PDF's transitions and movies (stage.ts).
+// The same keys as presenting; Esc (or leaving full screen any other way) ends it, and so does the ✕
+// that shows when the pointer moves.
 import { h } from '../dom'
 import { t } from '../i18n'
 import { quiet } from '../quiet'
 import { NEXT, PREV } from './keys'
+import { movieUrls, Stage, type MovieFile } from './stage'
 import { workOut, type Talk, type TalkSource } from './talk'
 
 let showing = false
@@ -12,7 +14,7 @@ let showing = false
 /** Show `data` full screen from page `from` of the PDF. A Beamer PDF with notes (beside each slide, or
  *  on pages of their own) shows the slides alone. Called from a click or key, since a page may only go
  *  full screen then. */
-export function showFullScreen(data: Uint8Array, from: number, src: TalkSource): void {
+export function showFullScreen(data: Uint8Array, from: number, src: TalkSource & { file: MovieFile }): void {
   if (showing) return
   showing = true
   const canvas = h('canvas')
@@ -24,18 +26,29 @@ export function showFullScreen(data: Uint8Array, from: number, src: TalkSource):
   root.focus()
 
   let talk: Talk | null = null, i = 0, blank: 'black' | 'white' | null = null, gen = 0 // i: an index into talk.seq
+  let forward = true
+  const urls = movieUrls(src.file)
+  const stage = new Stage(root, canvas, { src: urls.src, sound: () => true })
+  let auto: ReturnType<typeof setTimeout> | undefined // (a page that moves on by itself)
   const draw = async () => {
     const my = ++gen
     root.dataset.blank = blank ?? ''
     if (!talk || blank) return
-    const { slides, part, seq } = talk
-    await slides.draw(canvas, seq[i], part, root.clientWidth, root.clientHeight)
+    const { slides, part, seq } = talk, page = seq[i], at = i
+    const fresh = page !== stage.page
+    if (fresh) stage.keep(forward)
+    const [, x] = await Promise.all([slides.draw(canvas, page, part, root.clientWidth, root.clientHeight), slides.extras(page, part)])
     if (my !== gen) return
-    root.dataset.page = String(seq[i]) // (for checks: the page on show)
+    stage.shown(page, x)
+    root.dataset.page = String(page) // (for checks: the page on show)
+    if (fresh) { clearTimeout(auto); if (x.seconds) auto = setTimeout(() => { if (i === at && !blank) go(i + 1) }, (x.seconds + (x.trans?.duration ?? 0)) * 1000) }
     if (i + 1 < seq.length) slides.warm(seq[i + 1], part, root.clientWidth, root.clientHeight)
   }
   const redraw = () => { draw().catch((e) => quiet('a page not drawn: the next key draws it again', e)) }
-  const go = (n: number) => { if (talk) i = Math.min(talk.seq.length - 1, Math.max(0, n)); redraw() }
+  const go = (n: number) => {
+    if (talk) { const to = Math.min(talk.seq.length - 1, Math.max(0, n)); forward = to > i; i = to }
+    redraw()
+  }
   workOut(data, src).then((made) => {
     if (!showing) { made.slides.destroy(); return }
     talk = made
@@ -75,6 +88,9 @@ export function showFullScreen(data: Uint8Array, from: number, src: TalkSource):
     document.removeEventListener('fullscreenchange', onFull)
     sized.disconnect()
     clearTimeout(still)
+    clearTimeout(auto)
+    stage.clear()
+    urls.revoke()
     if (document.fullscreenElement === root) document.exitFullscreen().catch((e) => quiet('already left full screen', e))
     root.remove()
     talk?.slides.destroy()

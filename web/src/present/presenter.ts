@@ -13,6 +13,7 @@ import { quiet } from '../quiet'
 import { getString, setString } from '../store'
 import { audienceAddress, presentChannel, type Blank, type Message } from './channel'
 import { NEXT, PREV } from './keys'
+import { movieUrls, Stage, type MovieFile } from './stage'
 import { workOut, type Talk, type TalkSource } from './talk'
 
 /** What presenting needs from the project. */
@@ -20,6 +21,8 @@ export interface PresentHost extends TalkSource {
   project: string
   /** The PDF on show. */
   pdf(): Uint8Array | null
+  /** A movie's file (as the PDF names it). */
+  file: MovieFile
 }
 
 const NOTES_SIZE = 'texloom.presentNotesSize'
@@ -81,6 +84,12 @@ export async function startPresenting(host: PresentHost): Promise<void> {
     h('div', { class: 'present-main' }, curBox,
       h('div', { class: 'present-side' }, nextLabel, nextBox, h('div', { class: 'present-label' }, t('Notes'), sizes), notesArea)),
     overview)
+  // the current slide's movies: played here too, without their sound while the audience window plays them
+  const urls = movieUrls(host.file)
+  const stage = new Stage(curBox, current, {
+    src: urls.src, sound: () => !connected,
+    onChange: (n, v) => say({ t: 'movie', n, playing: !v.paused, time: v.currentTime }),
+  })
   const before = document.activeElement as HTMLElement | null
   before?.blur?.() // (keys go to the presentation, not to the editor underneath)
   document.body.append(root)
@@ -91,6 +100,7 @@ export async function startPresenting(host: PresentHost): Promise<void> {
   let connected = false
   const showConnected = () => {
     audienceBtn.classList.toggle('on', connected)
+    stage.sound(!connected)
     status.textContent = connected ? '' : t('No audience window: open it with “Audience window”, move it to the projector and press F there for full screen.')
   }
   const openAudience = () => {
@@ -111,6 +121,8 @@ export async function startPresenting(host: PresentHost): Promise<void> {
     if (m.t === 'ask') { connected = true; showConnected(); sendPdf(); sendShow() }
     else if (m.t === 'gone') { connected = false; showConnected() }
     else if (m.t === 'key') key(m.key)
+    else if (m.t === 'toggle') stage.toggle(m.n)
+    else if (m.t === 'file?') host.file(m.file).then((d) => say({ t: 'file', file: m.file, data: d }), (e) => { quiet('a movie\'s file not read', e); say({ t: 'file', file: m.file, data: null }) })
   }
   showConnected()
   say({ t: 'hello' }) // (an audience window left open from before asks for this one)
@@ -118,8 +130,9 @@ export async function startPresenting(host: PresentHost): Promise<void> {
 
   // ---- showing a slide ----
   let gen = 0
+  let auto: ReturnType<typeof setTimeout> | undefined // (a slide that moves on by itself: Beamer's \transduration)
   const render = async () => {
-    const my = ++gen, { slides, part, place, seq } = talk
+    const my = ++gen, { slides, part, place, seq } = talk, at = i
     const s = place[i], last = i >= seq.length - 1
     where.textContent = !talk.framed ? t('Slide {{n}} of {{of}}', { n: i + 1, of: seq.length })
       : [t('Frame {{n}} of {{of}}', { n: s.frame, of: s.frames }), ...(s.steps > 1 ? [t('step {{n}} of {{of}}', { n: s.step, of: s.steps })] : [])].join(' · ')
@@ -136,13 +149,17 @@ export async function startPresenting(host: PresentHost): Promise<void> {
     notesBox.hidden = pdfNotes
     sizes.hidden = pdfNotes
     if (!pdfNotes) showNotes()
-    await Promise.all([
+    const fresh = seq[i] !== stage.page
+    const [x] = await Promise.all([
+      slides.extras(seq[i], part),
       slides.draw(current, seq[i], part, curBox.clientWidth, curBox.clientHeight),
       last ? null : slides.draw(nextCanvas, seq[i + 1], part, nextBox.clientWidth, nextBox.clientHeight),
       slides.side ? slides.draw(notesCanvas, seq[i], 'notes', notesArea.clientWidth, notesArea.clientHeight)
         : notesPage != null ? slides.draw(notesCanvas, notesPage, 'whole', notesArea.clientWidth, notesArea.clientHeight) : null,
     ])
     if (my !== gen) return
+    stage.shown(seq[i], x)
+    if (fresh) { clearTimeout(auto); if (x.seconds && !last) auto = setTimeout(() => { if (i === at && !blank) go(i + 1) }, (x.seconds + (x.trans?.duration ?? 0)) * 1000) }
     if (!last) slides.warm(seq[i + 1], part, curBox.clientWidth, curBox.clientHeight)
     if (i + 2 < seq.length) slides.warm(seq[i + 2], part, nextBox.clientWidth, nextBox.clientHeight)
   }
@@ -203,6 +220,8 @@ export async function startPresenting(host: PresentHost): Promise<void> {
     talk.slides.destroy()
     talk = next
     data = fresh
+    stage.clear()
+    stage.page = 0 // (its movies placed again, from the new PDF)
     grid.replaceChildren()
     shownNotes = ''
     macros = null
@@ -294,6 +313,9 @@ export async function startPresenting(host: PresentHost): Promise<void> {
     say({ t: 'end' })
     ch.close()
     clearInterval(ticking)
+    clearTimeout(auto)
+    stage.clear()
+    urls.revoke()
     sized.disconnect()
     removeEventListener('keydown', onKey, true)
     root.remove()

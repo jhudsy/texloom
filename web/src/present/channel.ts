@@ -1,7 +1,8 @@
 // How the presenter view (in the editor's tab) and the audience window (on the projector) talk: a
 // channel inside the browser, named after the project, as for the pop-out PDF window (pdfwindow.ts).
-// The presenter is in charge: it sends the PDF once, then which page to show; the audience window
-// sends back the keys and clicks it gets (a clicker sends them to whichever window has the focus).
+// The presenter is in charge: it sends the PDF once, then which page to show, and how its movies are
+// playing; the audience window sends back the keys and clicks it gets (a clicker sends them to
+// whichever window has the focus), and asks for the movies' files.
 import type { Side } from './deck'
 
 /** What the audience sees in place of the slide: nothing (the slide), or a black or white screen. */
@@ -15,6 +16,10 @@ export type Message =
   | { t: 'ask' } // audience: send me the PDF and the page
   | { t: 'key'; key: string } // audience: a key pressed there ('click' for a click)
   | { t: 'gone' } // audience: the window closed
+  | { t: 'movie'; n: number; playing: boolean; time: number } // presenter: the page's nth movie is playing (or not), at this time
+  | { t: 'toggle'; n: number } // audience: the nth movie clicked
+  | { t: 'file?'; file: string } // audience: a movie's file, please
+  | { t: 'file'; file: string; data: Blob | null } // presenter: here it is (null: the project hasn't it)
 
 const HASH = '#present='
 

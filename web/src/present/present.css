@@ -46,7 +46,7 @@
 html.narrow .present-main { flex-direction: column; }
 
 /* the audience window: the slide alone, on black */
-.present-audience { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #000; cursor: default; }
+.present-audience { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #000; cursor: default; overflow: hidden; }
 .present-audience.still { cursor: none; }
 .present-audience canvas { display: block; }
 .present-audience[data-blank="black"] canvas { visibility: hidden; }
@@ -60,7 +60,7 @@ html.narrow .present-main { flex-direction: column; }
 .present-audience:hover .present-hint.faded { opacity: 1; }
 
 /* full screen (any PDF): the page alone, on black, in this tab */
-.present-show { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; background: #000; outline: none; }
+.present-show { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; background: #000; outline: none; overflow: hidden; }
 .present-show canvas { display: block; cursor: pointer; }
 .present-show.still, .present-show.still canvas { cursor: none; }
 .present-show[data-blank="black"] canvas, .present-show[data-blank="white"] canvas { visibility: hidden; }
@@ -68,3 +68,11 @@ html.narrow .present-main { flex-direction: column; }
 .present-show .present-show-exit { position: absolute; top: 12px; right: 12px; width: 40px; height: 40px; border-radius: 20px; padding: 0;
   font-size: 18px; background: rgb(40 40 40 / .8); color: #eee; border: 1px solid #555; transition: opacity .5s; }
 .present-show.still .present-show-exit { opacity: 0; }
+
+/* transitions and movies (stage.ts): the page that was on show, over the new one as it comes on; a movie
+   over its poster, unseen until it plays */
+.present-before { position: absolute; pointer-events: none; }
+.present-movie { position: absolute; object-fit: contain; background: transparent; opacity: 0; cursor: pointer; z-index: 1; }
+.present-movie.on { opacity: 1; background: #000; }
+[data-blank="black"] > .present-movie, [data-blank="white"] > .present-movie { visibility: hidden; }
+.present-show .present-show-exit { z-index: 2; }

@@ -4,9 +4,11 @@
 //
 // All of it is in this folder, with its translations in locales/*/present.ts. The rest of the app uses
 // it in three places, each marked "present": main.ts (this page as the audience window), output.ts
-// (the Present and Full screen buttons and menu items) and shortcuts.ts (its keys in the list). Taking out those lines and these files takes the feature out,
-// with its checks (web/scripts/check-present.mjs, scripts/check_web_present.py and its step in
-// .github/workflows/web-app.yml), their fixtures (scripts/pdfview-fixture/talk*) and its README entry.
+// (the Present and Full screen buttons and menu items) and shortcuts.ts (its keys in the list).
+// Taking out those lines and these files takes the feature out, with its checks
+// (web/scripts/check-present.mjs, scripts/check_web_present.py and its step in
+// .github/workflows/web-app.yml), their fixtures (scripts/pdfview-fixture/talk*, media*, clip.webm)
+// and its README entry.
 // (SyncTex.linesOn, which it uses, can stay.)
 import './present.css'
 import type { MenuItem } from '../contextmenu'
@@ -14,6 +16,7 @@ import { h } from '../dom'
 import { t } from '../i18n'
 import { presentPdfChanged, startPresenting, type PresentHost } from './presenter'
 import { showFullScreen } from './show'
+import { projectMovie } from './stage'
 
 export { openAudience } from './audience'
 export { presentWindowProject } from './channel'
@@ -21,9 +24,19 @@ export { presentWindowProject } from './channel'
 /** Whether a main file is a Beamer presentation. */
 export const isBeamer = (src: string | null) => !!src && /^[^%\n]*\\documentclass\s*(?:\[[^\]]*\])?\s*\{beamer\}/m.test(src)
 
+/** What the buttons need from the editor: as presenting does, and `page`, the page on show (full
+ *  screen starts there), `doc`, the document the PDF is of, and `bytes`, a project file's contents (for movies). */
+export interface ControlsHost extends Omit<PresentHost, 'file'> {
+  isPresentation(): boolean
+  page(): number
+  doc(): string | null
+  bytes(path: string): Promise<Uint8Array | null>
+}
+
 /** The Present button (shown for a Beamer presentation), the Full screen button (for any PDF), and
- *  their menu items. `page`: the page on show (full screen starts there); `fail`: says why presenting couldn't start. */
-export function presentControls(host: PresentHost & { isPresentation(): boolean; page(): number }, fail: (msg: string) => void) {
+ *  their menu items. `fail`: says why presenting couldn't start. */
+export function presentControls(controls: ControlsHost, fail: (msg: string) => void) {
+  const host: PresentHost & ControlsHost = { ...controls, file: (name) => projectMovie(name, controls.doc(), controls.bytes) }
   const start = () => { startPresenting(host).catch((e) => fail(t('PDF error: {{error}}', { error: e }))) }
   const full = () => {
     const data = host.pdf()

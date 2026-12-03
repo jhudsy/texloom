@@ -1,27 +1,35 @@
 // The PDF's pages drawn to fit a box, whole or one half of them (a slide, or its notes beside it), with
-// the next ones drawn ahead so that changing slides shows them at once.
+// the next ones drawn ahead so that changing slides shows them at once; and what comes with each page
+// in a presentation (its transition, time on show and movies: pdfobjects.ts).
 import { pdfjs } from '../pdfview'
+import { quiet } from '../quiet'
 import type { Side } from './deck'
+import { PdfObjects, type Movie, type Trans } from './pdfobjects'
 
 /** What of a page: all of it, the slide half, or the notes half (when it has its notes beside it). */
 export type Part = 'whole' | 'slide' | 'notes'
 
 const KEEP = 16 // pages drawn and kept, at their sizes
 
+/** What comes with a page: how it comes on, how many seconds it stays (then the next comes by itself),
+ *  and its movies, each with its box as fractions of the part of the page shown (left, top, width, height). */
+export interface Extras { trans: Trans | null; seconds: number | null; movies: (Movie & { box: [number, number, number, number] })[] }
+
 export class Slides {
   /** Where the notes are on each page, if they're beside the slide. */
   side: Side | null = null
   private drawn = new Map<string, Promise<HTMLCanvasElement>>()
+  private objects: Promise<PdfObjects | null> | null = null
 
-  private constructor(private task: pdfjs.PDFDocumentLoadingTask, private doc: pdfjs.PDFDocumentProxy, readonly pages: number,
-    readonly labels: string[] | null, readonly size: { w: number; h: number }) {}
+  private constructor(private task: pdfjs.PDFDocumentLoadingTask, private doc: pdfjs.PDFDocumentProxy, private data: Uint8Array,
+    readonly pages: number, readonly labels: string[] | null, readonly size: { w: number; h: number }) {}
 
   static async open(data: Uint8Array): Promise<Slides> {
     const task = pdfjs.getDocument({ data: data.slice(), cMapUrl: new URL('/cmaps/', location.href).href, cMapPacked: true })
     try {
       const doc = await task.promise
       const vp = (await doc.getPage(1)).getViewport({ scale: 1 })
-      return new Slides(task, doc, doc.numPages, await doc.getPageLabels(), { w: vp.width, h: vp.height })
+      return new Slides(task, doc, data, doc.numPages, await doc.getPageLabels(), { w: vp.width, h: vp.height })
     } catch (e) { void task.destroy(); throw e }
   }
 
@@ -50,6 +58,28 @@ export class Slides {
     if (page < 1 || page > this.pages || w < 2 || h < 2) return
     const fit = this.fit(part, w, h)
     this.render(page, part, fit.w, fit.h).catch(() => this.drawn.delete(this.key(page, part, fit.w, fit.h))) // (drawn again when it's shown)
+  }
+
+  /** What comes with a page, for the part of it shown. None if the PDF can't be read for it. */
+  async extras(page: number, part: Part): Promise<Extras> {
+    this.objects ??= PdfObjects.read(this.data).catch((e) => { quiet('the PDF\'s objects not read: no transitions or movies', e); return null })
+    const objs = await this.objects
+    const p = await this.doc.getPage(page)
+    const x = objs && p.ref ? objs.page(p.ref.num) : null
+    if (!x) return { trans: null, seconds: null, movies: [] }
+    // the part's box, in the page's units (origin bottom left)
+    let [x0, y0, x1, y1] = p.view
+    if (part !== 'whole' && this.side) {
+      const second = (part === 'notes') === (this.side === 'right' || this.side === 'bottom')
+      if (this.side === 'left' || this.side === 'right') { const mid = (x0 + x1) / 2; if (second) x0 = mid; else x1 = mid }
+      else { const mid = (y0 + y1) / 2; if (second) y1 = mid; else y0 = mid } // (the lower half is the second)
+    }
+    const w = x1 - x0, h = y1 - y0
+    const movies = x.movies.flatMap((m) => {
+      const [a, b, c, d] = m.rect, cx = (a + c) / 2, cy = (b + d) / 2
+      return cx < x0 || cx > x1 || cy < y0 || cy > y1 ? [] : [{ ...m, box: [(a - x0) / w, (y1 - d) / h, (c - a) / w, (d - b) / h] as [number, number, number, number] }]
+    })
+    return { trans: x.trans, seconds: x.seconds, movies }
   }
 
   destroy() { this.drawn.clear(); void this.task.destroy() } // (each document keeps a worker until then)
