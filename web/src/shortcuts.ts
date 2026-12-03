@@ -2,6 +2,7 @@
 // TeXLoom's own, and the editor's (CodeMirror's) that are worth knowing.
 import { dialog, h } from './dom'
 import { t } from './i18n'
+import { presentShortcuts } from './present' // present
 
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
 
@@ -59,6 +60,7 @@ function groups(): [string, Row[]][] {
       [t('Comment on the selected text'), 'c'],
       [t('Copy selected text, open in a separate window, download'), { mouse: t('Right-click') }],
     ]],
+    presentShortcuts(), // present
     [t('In the assistant'), [
       [t('Send'), 'Enter'],
       [t('New line'), 'Shift-Enter'],

@@ -12,6 +12,13 @@
 .present-bar .spacer { flex: 1; }
 .present .present-timer { font-size: 22px; font-variant-numeric: tabular-nums; min-width: 4.5em; padding: 2px 10px; }
 .present .present-timer.paused { color: #e6b450; border-color: #e6b450; }
+.present-left { font-size: 18px; font-variant-numeric: tabular-nums; color: #aaa; }
+.present-left.warn { color: #e6b450; }
+.present-left.over { color: #ff7b72; font-weight: 600; }
+.present-length-label { display: flex; align-items: center; gap: 4px; color: #888; font-size: 12px; }
+.present .present-length { width: 4.5em; background: #262626; color: #e8e8e8; border: 1px solid #3a3a3a; border-radius: 6px; padding: 3px 6px; font: inherit; }
+.present-newer { flex: none; padding: 4px 12px; color: #6fb39d; }
+.present-math .katex { font-size: 1.05em; }
 .present-clock { font-size: 18px; font-variant-numeric: tabular-nums; color: #aaa; }
 .present-where { color: #aaa; }
 .present-status { flex: none; padding: 0 12px; color: #e6b450; }

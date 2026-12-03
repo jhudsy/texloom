@@ -4,11 +4,16 @@
 after one; CI has no TeX, so they are kept built):
 
 - a Beamer PDF has a Present button; the presenter view shows the current and next slide, where the talk
-  is (frame and step), and each frame's notes from the source, found through SyncTeX;
+  is (frame and step), and each frame's notes from the source, found through SyncTeX: as the source is now (an edit
+  shows without compiling), a \\note<2> on step 2 only, maths rendered;
+- the talk's length: the time left beside the timer, amber near the end; a newer PDF compiled meanwhile is offered,
+  and shown at the same frame and step;
 - the audience window shows what the presenter view says; keys pressed in either move both; B blacks out
   the audience's screen; the overview goes to a frame; Esc ends it all, and the keys never reach the editor;
 - a PDF made with `show notes on second screen`: the audience and the presenter see the slide half, and
   the presenter the notes half beside it; the Exit button ends presenting, as does Esc in the audience window;
+- a PDF made with `show notes` (a notes page after each slide): the audience never sees the notes pages, and the
+  presenter sees each slide's beside it; full screen skips them too;
 - any PDF (scripts/pdfview-fixture/main.pdf, an article) has Full screen, and no Present button: its pages one at a
   time from the page on show, the arrows moving them, Esc or leaving full screen ending it;
 - offline (the page reloaded with no network, through the service worker): presenting still works.
@@ -26,14 +31,15 @@ FIXTURE = ROOT / "scripts" / "pdfview-fixture"
 BODY = (FIXTURE / "talkbody.tex").read_text()
 
 
-def show(page, name: str) -> None:
-    """`name`.pdf and its SyncTeX from the fixture, as a collaborator's compile of `name`.tex."""
+def show(page, name: str, extra: bytes = b"") -> None:
+    """`name`.pdf and its SyncTeX from the fixture, as a collaborator's compile of `name`.tex (`extra` after the PDF's end:
+    other bytes, the same pages)."""
     page.evaluate("""async ([name, pdf, stx]) => {
       const r = __texloom.r
       const [p, x, l] = await Promise.all([r.putBlob(new Uint8Array(pdf), 'output'), r.putBlob(new Uint8Array(stx), 'output'),
         r.putBlob(new TextEncoder().encode('This is a log.'), 'output')])
       r.out.set('latest', { pdf: p, synctex: x, log: l, ok: true, by: 'Compiler', at: Date.now() / 1000, main: name + '.tex' })
-    }""", [name, list((FIXTURE / f"{name}.pdf").read_bytes()), list((FIXTURE / f"{name}.synctex.gz").read_bytes())])
+    }""", [name, list((FIXTURE / f"{name}.pdf").read_bytes() + extra), list((FIXTURE / f"{name}.synctex.gz").read_bytes())])
 
 
 def shape(page, selector: str) -> float:
@@ -64,6 +70,20 @@ def main() -> None:
         page.wait_for_timeout(300)
         s.check("the presenter view: the title frame's note, from the source", notes.inner_text().strip() == "Welcome everyone, and say who you are.", notes.inner_text())
         s.check("  where the talk is", where.inner_text() == "Frame 1 of 3", where.inner_text())
+        edit = "([a, b]) => { const y = __texloom.r.files.get('talkbody.tex'); const at = y.toString().indexOf(a); y.delete(at, a.length); y.insert(at, b) }"
+        page.evaluate(edit, ["Welcome everyone", "Hello all"])
+        page.wait_for_function("() => document.querySelector('.present-notes').innerText.includes('Hello all')", timeout=3000)
+        s.check("  a note edited: shown at once, without compiling", True)
+        page.evaluate(edit, ["Hello all", "Welcome everyone"])
+        length = view.locator("input.present-length")
+        length.fill("1")
+        left = view.locator(".present-left")
+        s.check("  the talk's length (a minute): the time left beside the timer, amber in the last minute",
+                left.is_visible() and left.inner_text().endswith("left") and "warn" in (left.get_attribute("class") or ""), f"{left.inner_text()} {left.get_attribute('class')}")
+        length.fill("")
+        s.check("  no length, no time left", left.is_hidden())
+        view.locator(".present-current").click()  # (the keys go to the slides again)
+        page.keyboard.press("Home")
         s.check("  the slide drawn, a slide's shape", abs(shape(page, ".present-current canvas") - 363 / 272) < 0.02, str(shape(page, ".present-current canvas")))
         s.check("  with no second screen, no audience window yet, and it says how to open one", "Audience window" in view.locator(".present-status").inner_text(),
                 view.locator(".present-status").inner_text())
@@ -81,10 +101,24 @@ def main() -> None:
         s.check("  where: the frame and its step", where.inner_text() == "Frame 2 of 3 · step 1 of 3", where.inner_text())
         s.check("  the next is the frame's next step", label.inner_text().lower() == "next: the frame’s next step", label.inner_text())
         items = notes.locator("li").all_inner_texts()
-        s.check("  its notes: the \\note[item]s as a list", items == ["Pause after each point.", "Ask about the second one."], str(items))
-        audience.keyboard.press("PageDown")  # a clicker, with the audience window in front
-        page.wait_for_function("() => document.querySelector('.present').dataset.page === '3'", timeout=5000)
+        s.check("  its notes: the \\note[item]s as a list (not the one for step 2)", items == ["Pause after each point.", "Ask about the second one."], str(items))
+        page.keyboard.press("ArrowRight")
+        page.wait_for_function("() => document.querySelectorAll('.present-notes li').length === 3", timeout=5000)
+        s.check("  step 2: the \\note<2> too", notes.locator("li").nth(2).inner_text().startswith("On step two only"), notes.locator("li").nth(2).inner_text())
+        page.wait_for_function("() => !!document.querySelector('.present-notes li .katex')", timeout=10000)
+        s.check("  its maths rendered", "$" not in notes.locator("li").nth(2).inner_text(), notes.locator("li").nth(2).inner_text())
+
+        show(page, "talk", b"\n% compiled again\n")  # (a compile meanwhile: the same pages, a new PDF)
+        newer = view.locator(".present-newer")
+        newer.wait_for(timeout=5000)
+        s.check("a newer PDF: offered", newer.is_visible())
+        newer.locator("button").click()
+        page.wait_for_timeout(500)
+        s.check("  shown at the same frame and step", newer.is_hidden() and where.inner_text() == "Frame 2 of 3 · step 2 of 3", where.inner_text())
         audience.wait_for_function("() => document.querySelector('#app').dataset.page === '3'", timeout=5000)
+        audience.keyboard.press("PageDown")  # a clicker, with the audience window in front
+        page.wait_for_function("() => document.querySelector('.present').dataset.page === '4'", timeout=5000)
+        audience.wait_for_function("() => document.querySelector('#app').dataset.page === '4'", timeout=5000)
         s.check("Page Down in the audience window moves both", True)
         page.keyboard.press("b")
         audience.wait_for_function("() => document.querySelector('#app').dataset.blank === 'black'", timeout=5000)
@@ -133,6 +167,36 @@ def main() -> None:
         audience.keyboard.press("Escape")
         split.wait_for_timeout(500)
         s.check("Esc in the audience window ends presenting too", view2.count() == 0 and audience.is_closed(), f"view {view2.count()}, closed {audience.is_closed()}")
+
+        # notes on pages of their own (show notes): 1 2n 3 4n 5 6n 7 8n 9 10n, notes pages labelled with their own number
+        pages = s.project({"talk-pages.tex": (FIXTURE / "talk-pages.tex").read_text(), "talkbody.tex": BODY})
+        view3 = start(s, pages, "talk-pages")
+        pages.wait_for_timeout(300)
+        notes_canvas = view3.locator(".present-notes-area canvas")
+        s.check("notes pages: the presenter sees the slide's notes page beside it", notes_canvas.is_visible() and view3.locator(".present-notes").is_hidden())
+        with pages.context.expect_page() as opened:
+            view3.locator("button", has_text="Audience window").click()
+        audience = opened.value
+        audience.wait_for_function("() => document.querySelector('#app').dataset.page === '1'", timeout=15000)
+        seen = []
+        for _ in range(4):
+            pages.keyboard.press("ArrowRight")
+            pages.wait_for_timeout(300)
+            seen.append(audience.evaluate("() => document.querySelector('#app').dataset.page"))
+        s.check("  the audience never sees them: slide after slide", seen == ["3", "5", "7", "9"], str(seen))
+        s.check("  frames and steps as without them", view3.locator(".present-where").inner_text() == "Frame 3 of 3", view3.locator(".present-where").inner_text())
+        pages.keyboard.press("Escape")
+        pages.wait_for_timeout(300)
+        pages.locator(".pane.output button.present-full").click()
+        pages.wait_for_function("() => document.querySelector('.present-show')?.dataset.page === '1'", timeout=10000)
+        pages.keyboard.press("ArrowRight")
+        pages.wait_for_function("() => document.querySelector('.present-show')?.dataset.page !== '1'", timeout=5000)
+        got = pages.evaluate("() => document.querySelector('.present-show').dataset.page")
+        s.check("  full screen skips them too", got == "3", got)
+        if pages.evaluate("() => !!document.fullscreenElement"):
+            pages.evaluate("() => document.exitFullscreen()")
+        else:
+            pages.keyboard.press("Escape")
 
         # an ordinary PDF: Full screen
         paper = s.project({"main.tex": (FIXTURE / "main.tex").read_text()})

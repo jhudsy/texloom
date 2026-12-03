@@ -4,16 +4,15 @@
 import { h } from '../dom'
 import { t } from '../i18n'
 import { quiet } from '../quiet'
-import { notesSide } from './deck'
 import { NEXT, PREV } from './keys'
-import { Slides } from './render'
+import { workOut, type Talk, type TalkSource } from './talk'
 
 let showing = false
 
-/** Show `data` full screen from page `from`. `sources`: the project's .tex files' text (a PDF with
- *  Beamer's notes beside each slide shows the slides alone). Called from a click or key, since a page
- *  may only go full screen then. */
-export function showFullScreen(data: Uint8Array, from: number, sources: () => string[]): void {
+/** Show `data` full screen from page `from` of the PDF. A Beamer PDF with notes (beside each slide, or
+ *  on pages of their own) shows the slides alone. Called from a click or key, since a page may only go
+ *  full screen then. */
+export function showFullScreen(data: Uint8Array, from: number, src: TalkSource): void {
   if (showing) return
   showing = true
   const canvas = h('canvas')
@@ -24,23 +23,23 @@ export function showFullScreen(data: Uint8Array, from: number, sources: () => st
   root.requestFullscreen().catch((e) => quiet('the browser refused full screen: the pages fill the window instead', e))
   root.focus()
 
-  let slides: Slides | null = null, page = from, blank: 'black' | 'white' | null = null, gen = 0
+  let talk: Talk | null = null, i = 0, blank: 'black' | 'white' | null = null, gen = 0 // i: an index into talk.seq
   const draw = async () => {
     const my = ++gen
     root.dataset.blank = blank ?? ''
-    if (!slides || blank) return
-    const part = slides.side ? 'slide' : 'whole'
-    await slides.draw(canvas, page, part, root.clientWidth, root.clientHeight)
+    if (!talk || blank) return
+    const { slides, part, seq } = talk
+    await slides.draw(canvas, seq[i], part, root.clientWidth, root.clientHeight)
     if (my !== gen) return
-    root.dataset.page = String(page) // (for checks: the page on show)
-    slides.warm(page + 1, part, root.clientWidth, root.clientHeight)
+    root.dataset.page = String(seq[i]) // (for checks: the page on show)
+    if (i + 1 < seq.length) slides.warm(seq[i + 1], part, root.clientWidth, root.clientHeight)
   }
   const redraw = () => { draw().catch((e) => quiet('a page not drawn: the next key draws it again', e)) }
-  const go = (p: number) => { if (slides) page = Math.min(slides.pages, Math.max(1, p)); redraw() }
-  Slides.open(data).then((s) => {
-    s.side = notesSide(sources(), s.size.w, s.size.h)
-    slides = s
-    go(from)
+  const go = (n: number) => { if (talk) i = Math.min(talk.seq.length - 1, Math.max(0, n)); redraw() }
+  workOut(data, src).then((made) => {
+    if (!showing) { made.slides.destroy(); return }
+    talk = made
+    go(talk.seq.filter((p) => p <= from).length - 1) // (the page on show, or the slide before a notes page)
   }, (e) => { quiet('the PDF could not be opened for full screen', e); stop() })
 
   const onKey = (e: KeyboardEvent) => {
@@ -48,16 +47,16 @@ export function showFullScreen(data: Uint8Array, from: number, sources: () => st
     e.preventDefault()
     e.stopPropagation()
     const k = e.key
-    if (NEXT.has(k)) go(page + 1)
-    else if (PREV.has(k)) go(page - 1)
-    else if (k === 'Home') go(1)
-    else if (k === 'End') go(slides?.pages ?? page)
+    if (NEXT.has(k)) go(i + 1)
+    else if (PREV.has(k)) go(i - 1)
+    else if (k === 'Home') go(0)
+    else if (k === 'End') go(Infinity)
     else if (k === 'b' || k === 'B' || k === '.') { blank = blank === 'black' ? null : 'black'; redraw() }
     else if (k === 'w' || k === 'W' || k === ',') { blank = blank === 'white' ? null : 'white'; redraw() }
     else if (k === 'Escape') stop()
   }
   addEventListener('keydown', onKey, true)
-  canvas.addEventListener('click', () => go(page + 1))
+  canvas.addEventListener('click', () => go(i + 1))
   exit.addEventListener('click', () => stop())
   let still: ReturnType<typeof setTimeout> | undefined
   const moved = () => { root.classList.remove('still'); clearTimeout(still); still = setTimeout(() => root.classList.add('still'), 2000) }
@@ -78,6 +77,6 @@ export function showFullScreen(data: Uint8Array, from: number, sources: () => st
     clearTimeout(still)
     if (document.fullscreenElement === root) document.exitFullscreen().catch((e) => quiet('already left full screen', e))
     root.remove()
-    slides?.destroy()
+    talk?.slides.destroy()
   }
 }

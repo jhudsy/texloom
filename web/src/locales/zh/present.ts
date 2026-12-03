@@ -38,6 +38,19 @@ const zh: Catalog = {
   'Full screen': '全屏',
   'Leave full screen (Esc)': '退出全屏（Esc）',
   'The PDF full screen, a page at a time, from this page: the arrows move, Esc leaves': '全屏显示 PDF，一次一页，从当前页开始：方向键翻页，Esc 退出',
+  'Presenting and full screen': '演示与全屏',
+  'Next, previous slide (a clicker’s keys too)': '下一张、上一张幻灯片（翻页笔的按键也可以）',
+  'First, last slide': '第一张、最后一张幻灯片',
+  'Black or white screen, and back': '黑屏或白屏，以及恢复',
+  'All the frames, to go to one': '所有帧，用于跳转',
+  'Full screen, in the audience window': '全屏（在观众窗口中）',
+  'Stop presenting, leave full screen': '停止演示，退出全屏',
+  'The talk’s length in minutes: the time left shows beside the timer': '演讲时长（分钟）：剩余时间显示在计时器旁边',
+  'A newer PDF has been compiled.': '已编译出更新的 PDF。',
+  'Show it': '显示',
+  'min': '分钟',
+  '{{time}} left': '剩余 {{time}}',
+  '{{time}} over': '超时 {{time}}',
 }
 
 export default zh

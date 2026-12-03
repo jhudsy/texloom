@@ -38,6 +38,19 @@ const de: Catalog = {
   'Full screen': 'Vollbild',
   'Leave full screen (Esc)': 'Vollbild verlassen (Esc)',
   'The PDF full screen, a page at a time, from this page: the arrows move, Esc leaves': 'Das PDF im Vollbild, Seite für Seite, ab dieser Seite: Die Pfeiltasten blättern, Esc beendet',
+  'Presenting and full screen': 'Präsentieren und Vollbild',
+  'Next, previous slide (a clicker’s keys too)': 'Nächste, vorige Folie (auch die Tasten eines Presenters)',
+  'First, last slide': 'Erste, letzte Folie',
+  'Black or white screen, and back': 'Schwarzer oder weißer Bildschirm, und zurück',
+  'All the frames, to go to one': 'Alle Frames, um zu einem zu springen',
+  'Full screen, in the audience window': 'Vollbild, im Publikumsfenster',
+  'Stop presenting, leave full screen': 'Präsentation beenden, Vollbild verlassen',
+  'The talk’s length in minutes: the time left shows beside the timer': 'Die Länge des Vortrags in Minuten: Die verbleibende Zeit steht neben der Uhr',
+  'A newer PDF has been compiled.': 'Ein neueres PDF wurde kompiliert.',
+  'Show it': 'Anzeigen',
+  'min': 'Min.',
+  '{{time}} left': 'noch {{time}}',
+  '{{time}} over': '{{time}} überzogen',
 }
 
 export default de

@@ -291,11 +291,15 @@ download, rename, delete), and so does the PDF (go to source, download, compile)
 - **Presenting slides:** **Present** above a Beamer presentation's PDF (or right-click any PDF) opens a presenter view:
   the current and next slide (or the frame's next overlay step), your notes, a timer and the time. The slides go full
   screen in a window of their own for the projector (Chrome and Edge put it on the second screen; elsewhere move it and
-  press F). Notes are each frame's `\note{…}` from the source, or, with Beamer's `show notes on second screen`, the notes
-  half of each page. The arrows, Page Up/Down and space (a clicker's keys) move the slides, B or W blanks the projector, O
-  shows every frame, **✕ Exit** or Esc ends. It works offline once the PDF has been opened. All of it is in `web/src/present/`.
+  press F). Notes are each frame's `\note{…}` from the source as it is now (edit them while you rehearse, no compile
+  needed), with their maths rendered and `\note<2>{…}` shown on step 2 only; or the PDF's own, with Beamer's `show notes
+  on second screen` (the notes half of each page) or `show notes` (notes pages, which the audience never sees). Give the
+  talk's length and the time left shows beside the timer, amber near the end and red once over. A compile during the talk
+  offers the newer PDF, at the same frame and step. The arrows, Page Up/Down and space (a clicker's keys) move the slides,
+  B or W blanks the projector, O shows every frame, **✕ Exit** or Esc ends. It works offline once the PDF has been opened.
+  All of it is in `web/src/present/`.
 - **Full screen:** any PDF, a page at a time from the page on show, in the same tab (**Full screen** above it, or
-  right-click): the same keys move the pages, and Esc or the ✕ leaves.
+  right-click): the same keys move the pages (skipping Beamer's notes pages), and Esc or the ✕ leaves.
 - **Text and links in the PDF:** its text can be selected and copied, and with `hyperref` its links work: citations,
   references and the table of contents scroll to their place (**↩ Back** returns), and web links open in a new tab.
 - **PDF zoom and pages:** − and + above the PDF change its size (⌘ or Ctrl + scroll, or pinching on a

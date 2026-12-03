@@ -38,6 +38,19 @@ const es: Catalog = {
   'Full screen': 'Pantalla completa',
   'Leave full screen (Esc)': 'Salir de pantalla completa (Esc)',
   'The PDF full screen, a page at a time, from this page: the arrows move, Esc leaves': 'El PDF a pantalla completa, página a página, desde esta: las flechas avanzan, Esc sale',
+  'Presenting and full screen': 'Presentar y pantalla completa',
+  'Next, previous slide (a clicker’s keys too)': 'Diapositiva siguiente, anterior (también las teclas de un mando)',
+  'First, last slide': 'Primera, última diapositiva',
+  'Black or white screen, and back': 'Pantalla negra o blanca, y volver',
+  'All the frames, to go to one': 'Todos los marcos, para ir a uno',
+  'Full screen, in the audience window': 'Pantalla completa, en la ventana del público',
+  'Stop presenting, leave full screen': 'Dejar de presentar, salir de pantalla completa',
+  'The talk’s length in minutes: the time left shows beside the timer': 'La duración de la charla en minutos: el tiempo restante aparece junto al cronómetro',
+  'A newer PDF has been compiled.': 'Se ha compilado un PDF más reciente.',
+  'Show it': 'Mostrarlo',
+  'min': 'min',
+  '{{time}} left': 'quedan {{time}}',
+  '{{time}} over': '{{time}} de más',
 }
 
 export default es
