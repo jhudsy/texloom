@@ -64,13 +64,21 @@ export class SyncTex {
 
   /** The source lines that put something on a page, each once, in the order SyncTeX has them. */
   linesOn(page: number): { file: string; line: number }[] {
-    const seen = new Set<string>(), out: { file: string; line: number }[] = []
-    for (const r of this.recs) {
-      const k = `${r.file}:${r.line}`
-      if (r.page === page && !r.container && !seen.has(k)) { seen.add(k); out.push({ file: r.file, line: r.line }) }
+    if (!this.byPage) { // (every page's, made once: a talk asks for each page)
+      this.byPage = new Map()
+      const seen = new Set<string>()
+      for (const r of this.recs) {
+        const k = `${r.page}:${r.file}:${r.line}`
+        if (r.container || seen.has(k)) continue
+        seen.add(k)
+        let on = this.byPage.get(r.page)
+        if (!on) this.byPage.set(r.page, on = [])
+        on.push({ file: r.file, line: r.line })
+      }
     }
-    return out
+    return this.byPage.get(page) ?? []
   }
+  private byPage: Map<number, { file: string; line: number }[]> | null = null
 
   /** Which source line produced the PDF point (page, x, y). Glyph/glue records carry
    *  the precise line; paragraph boxes carry the line where the paragraph ended. */

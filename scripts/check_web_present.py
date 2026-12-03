@@ -294,6 +294,16 @@ def main() -> None:
         film.wait_for_function("() => document.querySelector('.present-show').dataset.page === '3'", timeout=5000)
         film.wait_for_function(played, timeout=10000)
         s.check("  and movies", True)
+        # page 5 moves on after 2 s; blanked meanwhile it waits, and counts on once shown again
+        film.keyboard.press("ArrowRight")
+        film.keyboard.press("ArrowRight")
+        film.wait_for_function("() => document.querySelector('.present-show').dataset.page === '5'", timeout=5000)
+        film.keyboard.press("b")
+        film.wait_for_timeout(3000)
+        blanked = film.evaluate("() => document.querySelector('.present-show').dataset.page")
+        film.keyboard.press("b")
+        film.wait_for_function("() => document.querySelector('.present-show').dataset.page === '6'", timeout=5000)
+        s.check("  a page that moves on by itself waits while the screen is blank, then goes on", blanked == "5", str(blanked))
         if film.evaluate("() => !!document.fullscreenElement"):
             film.evaluate("() => document.exitFullscreen()")
         else:

@@ -5,7 +5,7 @@
 // the audience window and full screen; the presenter's current slide has the movies and links only.
 import { quiet } from '../quiet'
 import type { Trans } from './pdfobjects'
-import type { Box, Extras } from './render'
+import type { Box, Extras, Slides } from './render'
 
 /** Where movies' files come from: the project's file a movie names (relative to the PDF), or null. */
 export type MovieFile = (file: string) => Promise<Blob | null>
@@ -41,8 +41,6 @@ export async function projectMovie(name: string, doc: string | null, bytes: (pat
 export interface StageOptions {
   /** A movie's file (as the PDF names it) as an address to play it from, or null if the project hasn't it. */
   src(file: string): Promise<string | null>
-  /** Whether movies play with their sound. */
-  sound(): boolean
   /** A movie clicked (n: which of the page's); without this, it plays or pauses. */
   onClick?(n: number): void
   /** A link to a movie clicked (k: which of the page's); without this, it does what it says. */
@@ -55,8 +53,9 @@ export interface StageOptions {
 interface Placed { v: HTMLVideoElement; m: Extras['movies'][number]; until: number | null }
 
 export class Stage {
-  /** The page on show (as last given to shown()). */
-  page = 0
+  private page = 0 // the page on show (0: none yet)
+  private drawing = 0 // (the newest show())
+  private muted = false
   private placed: Placed[] = []
   private links: { el: HTMLElement; link: Extras['links'][number] }[] = []
   private running: Animation[] = []
@@ -66,11 +65,30 @@ export class Stage {
   /** `canvas`: where the page is drawn, inside `box` (positioned: the movies go over the canvas, in it). */
   constructor(private box: HTMLElement, private canvas: HTMLCanvasElement, private o: StageOptions) {}
 
-  /** Before drawing another page: what's on show kept, to go from in its transition. */
-  keep(forward: boolean): void {
+  /** Show a page of `slides`, as large as fits in w × h, with what comes with it: from what's on show
+   *  with its transition, if `transition` (going forward, in a view the audience sees). What comes with
+   *  it, and whether it's another page than the one on show; null if another show() came meanwhile. */
+  async show(slides: Slides, page: number, w: number, h: number, transition: boolean): Promise<{ x: Extras; fresh: boolean } | null> {
+    const my = ++this.drawing
+    const x = await slides.extras(page, slides.part)
+    if (my !== this.drawing) return null
+    const fresh = page !== this.page
+    if (fresh) this.keep(transition && !!x.trans)
+    await slides.draw(this.canvas, page, slides.part, w, h)
+    if (my !== this.drawing) return null
+    this.shown(page, x)
+    this.box.dataset.page = String(page) // (for checks: the page on show)
+    return { x, fresh }
+  }
+
+  /** Nothing on show: the next show() places its movies anew (a newer PDF), and the movies and links gone. */
+  reset(): void { this.clear(); this.page = 0 }
+
+  /** Before drawing another page: the transition running ended, and what's on show kept to go from in the next, if `kept`. */
+  private keep(kept: boolean): void {
     this.finish()
     const c = this.canvas
-    if (!forward || !c.width || !c.height) return
+    if (!kept || !c.width || !c.height) return
     const copy = document.createElement('canvas')
     copy.width = c.width
     copy.height = c.height
@@ -82,7 +100,7 @@ export class Stage {
 
   /** `page` drawn: it comes on with its transition (if what was on show was kept), and its movies go
    *  over it once it has. The same page again (drawn at another size): its movies move with it. */
-  shown(page: number, x: Extras): void {
+  private shown(page: number, x: Extras): void {
     if (page === this.page) { this.before = null; this.layout(); return }
     this.page = page
     const my = ++this.gen
@@ -138,7 +156,7 @@ export class Stage {
   }
 
   /** Each movie's sound on or off. */
-  sound(on: boolean): void { for (const { v } of this.placed) v.muted = !on }
+  sound(on: boolean): void { this.muted = !on; for (const { v } of this.placed) v.muted = !on }
 
   /** The transition ended now, and the movies and links gone. */
   clear(): void {
@@ -170,7 +188,7 @@ export class Stage {
       v.controls = m.controls
       v.playsInline = true
       v.preload = 'auto'
-      v.muted = !this.o.sound()
+      v.muted = this.muted
       // shown once it plays: until then the page's poster shows (the video, unseen, takes the click)
       v.addEventListener('playing', () => v.classList.add('on'))
       v.addEventListener('click', (e) => { e.stopPropagation(); if (this.o.onClick) this.o.onClick(n); else this.toggle(n) })
@@ -228,7 +246,7 @@ function play(v: HTMLVideoElement) {
 }
 
 /** Animate `canvas` (the new page) coming on over `old` (a copy of what was on show, over it), as `tr` says. */
-export function transition(canvas: HTMLCanvasElement, old: HTMLCanvasElement, tr: Trans): Animation[] {
+function transition(canvas: HTMLCanvasElement, old: HTMLCanvasElement, tr: Trans): Animation[] {
   const o: KeyframeAnimationOptions = { duration: tr.duration * 1000, easing: 'ease-in-out' }
   const linear = { ...o, easing: 'linear' }
   const dir = ((Math.round(tr.direction / 90) % 4) + 4) % 4 // 0 left to right, 1 bottom to top, 2 right to left, 3 top to bottom
@@ -268,4 +286,13 @@ function blinds(dim: 'H' | 'V', p: number): string {
     pts.push(...(dim === 'H' ? [`0% ${a}%`, `100% ${a}%`, `100% ${b}%`, `0% ${b}%`] : [`${a}% 0%`, `${a}% 100%`, `${b}% 100%`, `${b}% 0%`]))
   }
   return `polygon(${pts.join(', ')})`
+}
+
+/** The pointer hidden over `el` (its class "still") once it hasn't moved over `on` for a while. Returns what stops it. */
+export function hidePointerWhenStill(el: HTMLElement, on: EventTarget = el): () => void {
+  let still: ReturnType<typeof setTimeout> | undefined
+  const moved = () => { el.classList.remove('still'); clearTimeout(still); still = setTimeout(() => el.classList.add('still'), 2000) }
+  on.addEventListener('pointermove', moved)
+  moved()
+  return () => { clearTimeout(still); on.removeEventListener('pointermove', moved) }
 }

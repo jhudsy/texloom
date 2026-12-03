@@ -6,14 +6,16 @@
 // Notes come from the PDF when it has them (beside each slide, Beamer's `show notes on second screen`,
 // or on a page after it, `show notes`), and otherwise from the source: each frame's \note commands as
 // they are now (edits show without compiling again), found through SyncTeX, with their maths rendered.
-import { h } from '../dom'
-import { t } from '../i18n'
+import { debounce, h } from '../dom'
+import { locale, t } from '../i18n'
 import { loadKatex, mathSpans, projectMacros, render as renderMath } from '../mathpreview'
 import { quiet } from '../quiet'
 import { getString, setString } from '../store'
-import { audienceAddress, presentChannel, type Blank, type Message } from './channel'
-import { NEXT, PREV } from './keys'
+import { audienceAddress, presentChannel, type Message } from './channel'
+import { plainKey, slideAction } from './keys'
+import { SlideShow } from './slideshow'
 import { movieUrls, Stage, type MovieFile } from './stage'
+import type { Note } from './deck'
 import { workOut, type Talk, type TalkSource } from './talk'
 
 /** What presenting needs from the project. */
@@ -21,8 +23,6 @@ export interface PresentHost extends TalkSource {
   project: string
   /** The PDF on show. */
   pdf(): Uint8Array | null
-  /** A movie's file (as the PDF names it). */
-  file: MovieFile
 }
 
 const NOTES_SIZE = 'texloom.presentNotesSize'
@@ -37,14 +37,13 @@ export function presentPdfChanged() { active?.newPdf() }
 
 /** Present the PDF on show: the presenter view here, and the audience window (opened at once when
  *  this computer has a second screen; otherwise from the view's button). */
-export async function startPresenting(host: PresentHost): Promise<void> {
+export async function startPresenting(host: PresentHost, file: MovieFile): Promise<void> {
   let data = host.pdf()
   if (active || starting || !data) return
   starting = true
   let talk: Talk
   try { talk = await workOut(data, host) } finally { starting = false }
 
-  let i = 0, blank: Blank = null // i: the slide on show, an index into talk.seq
   let started = Date.now(), paused: number | null = null
   let length = Number(getString(lengthKey(host.project))) || 0 // minutes; 0: none set
 
@@ -89,9 +88,9 @@ export async function startPresenting(host: PresentHost): Promise<void> {
       h('div', { class: 'present-side' }, nextLabel, nextBox, h('div', { class: 'present-label' }, t('Notes'), sizes), notesArea)),
     overview)
   // the current slide's movies: played here too, without their sound while the audience window plays them
-  const urls = movieUrls(host.file)
+  const urls = movieUrls(file)
   const stage = new Stage(curBox, current, {
-    src: urls.src, sound: () => !connected,
+    src: urls.src,
     onChange: (n, v) => say({ t: 'movie', n, playing: !v.paused, time: v.currentTime, on: v.classList.contains('on') }),
   })
   const before = document.activeElement as HTMLElement | null
@@ -119,7 +118,10 @@ export async function startPresenting(host: PresentHost): Promise<void> {
     }).catch((e) => quiet('not allowed to see the screens: the window stays where it opened, to be moved by hand', e))
   }
   const sendPdf = () => say({ t: 'pdf', data: data!, side: talk.slides.side })
-  const sendShow = () => say({ t: 'show', page: talk.seq[i], blank })
+  const sendShow = () => {
+    const { i, blank, forward, last, talk: { seq } } = show
+    say({ t: 'show', page: seq[i], blank, forward, next: last ? null : seq[i + 1] })
+  }
   ch.onmessage = (e: MessageEvent<Message>) => {
     const m = e.data
     if (m.t === 'ask') { connected = true; showConnected(); sendPdf(); sendShow() }
@@ -127,46 +129,33 @@ export async function startPresenting(host: PresentHost): Promise<void> {
     else if (m.t === 'key') key(m.key)
     else if (m.t === 'toggle') stage.toggle(m.n)
     else if (m.t === 'link') stage.act(m.k)
-    else if (m.t === 'file?') host.file(m.file).then((d) => say({ t: 'file', file: m.file, data: d }), (e) => { quiet('a movie\'s file not read', e); say({ t: 'file', file: m.file, data: null }) })
+    else if (m.t === 'file?') file(m.file).then((d) => say({ t: 'file', file: m.file, data: d }), (e) => { quiet('a movie\'s file not read', e); say({ t: 'file', file: m.file, data: null }) })
   }
   showConnected()
   say({ t: 'hello' }) // (an audience window left open from before asks for this one)
   if ((screen as Screen & { isExtended?: boolean }).isExtended) openAudience()
 
-  // ---- a slide that moves on by itself ----
-  let auto: ReturnType<typeof setTimeout> | undefined
-  let autoFor = -1, autoTotal = 0, autoEnd = 0, autoLeft = 0 // the slide (index), its whole time (ms), when it moves on (0: held), the time left when held
+  // ---- a slide that moves on by itself: its countdown, drawn while it counts ----
+  let frame = 0
   const showAuto = () => {
-    countdown.hidden = autoFor !== i
-    if (countdown.hidden) return
+    cancelAnimationFrame(frame)
+    const c = show.countdown()
+    countdown.hidden = !c
+    if (!c) return
     // (in the slide's bottom right corner)
     countdown.style.right = `${curBox.clientWidth - current.offsetLeft - current.offsetWidth + 8}px`
     countdown.style.bottom = `${curBox.clientHeight - current.offsetTop - current.offsetHeight + 8}px`
-    const now = Date.now()
-    autoText.textContent = autoEnd ? t('Next slide in {{n}} s', { n: Math.max(0, Math.ceil((autoEnd - now) / 1000)) }) : t('Held: click to go on counting')
-    countdown.classList.toggle('held', !autoEnd)
-    autoBar.style.width = `${100 * (1 - (autoEnd ? autoEnd - now : autoLeft) / autoTotal)}%`
-    if (autoEnd) requestAnimationFrame(showAuto)
+    autoText.textContent = c.held ? t('Held: click to go on counting') : t('Next slide in {{n}} s', { n: Math.ceil(c.left / 1000) })
+    countdown.classList.toggle('held', c.held)
+    autoBar.style.width = `${100 * (1 - c.left / c.total)}%`
+    if (!c.held) frame = requestAnimationFrame(showAuto)
   }
-  const autoCount = (ms: number) => {
-    clearTimeout(auto)
-    autoEnd = Date.now() + ms
-    auto = setTimeout(() => {
-      if (i !== autoFor) return
-      if (blank) { autoHold(); return } // (not while the audience sees a blank screen: held, for the presenter to go on)
-      autoFor = -1
-      go(i + 1)
-    }, ms)
-    showAuto()
-  }
-  const autoHold = () => { clearTimeout(auto); autoLeft = Math.max(0, autoEnd - Date.now()); autoEnd = 0; showAuto() }
-  countdown.addEventListener('click', (e) => { e.stopPropagation(); if (autoEnd) autoHold(); else autoCount(autoLeft || autoTotal) })
+  countdown.addEventListener('click', (e) => { e.stopPropagation(); show.holdOrGo() })
 
   // ---- showing a slide ----
-  let gen = 0
   const render = async () => {
-    const my = ++gen, { slides, part, place, seq } = talk
-    const s = place[i], last = i >= seq.length - 1
+    const { i, blank, last } = show, { slides, place, seq } = talk, part = slides.part
+    const s = place[i]
     where.textContent = !talk.framed ? t('Slide {{n}} of {{of}}', { n: i + 1, of: seq.length })
       : [t('Frame {{n}} of {{of}}', { n: s.frame, of: s.frames }), ...(s.steps > 1 ? [t('step {{n}} of {{of}}', { n: s.step, of: s.steps })] : [])].join(' · ')
     blankLabel.hidden = !blank
@@ -177,39 +166,30 @@ export async function startPresenting(host: PresentHost): Promise<void> {
     nextCanvas.hidden = last
     root.dataset.page = String(seq[i]) // (for checks: the page on show)
     // the notes: a page of the PDF's (beside the slide, or after it), or the source's
-    const notesPage = talk.notesPage(i)
-    const pdfNotes = !!slides.side || notesPage != null
+    const notesView = talk.notesView(i)
+    const pdfNotes = !!notesView
     notesCanvas.hidden = !pdfNotes
     notesBox.hidden = pdfNotes
     sizes.hidden = pdfNotes
     if (!pdfNotes) showNotes()
-    const fresh = seq[i] !== stage.page
-    const [x] = await Promise.all([
-      slides.extras(seq[i], part),
-      slides.draw(current, seq[i], part, curBox.clientWidth, curBox.clientHeight),
+    const [got] = await Promise.all([
+      stage.show(slides, seq[i], curBox.clientWidth, curBox.clientHeight, false), // (no transitions here: the audience sees them)
       last ? null : slides.draw(nextCanvas, seq[i + 1], part, nextBox.clientWidth, nextBox.clientHeight),
-      slides.side ? slides.draw(notesCanvas, seq[i], 'notes', notesArea.clientWidth, notesArea.clientHeight)
-        : notesPage != null ? slides.draw(notesCanvas, notesPage, 'whole', notesArea.clientWidth, notesArea.clientHeight) : null,
+      notesView ? slides.draw(notesCanvas, notesView.page, notesView.part, notesArea.clientWidth, notesArea.clientHeight) : null,
     ])
-    if (my !== gen) return
-    stage.shown(seq[i], x)
-    if (fresh) {
-      clearTimeout(auto)
-      autoFor = x.seconds && !last ? i : -1
-      if (autoFor >= 0) { autoTotal = (x.seconds! + (x.trans?.duration ?? 0)) * 1000; autoCount(autoTotal) } else showAuto()
-    }
+    if (!got) return
+    if (got.fresh) show.advance(got.x.advance)
     if (!last) slides.warm(seq[i + 1], part, curBox.clientWidth, curBox.clientHeight)
     if (i + 2 < seq.length) slides.warm(seq[i + 2], part, nextBox.clientWidth, nextBox.clientHeight)
   }
 
   // notes from the source, as it is now: drawn again when they change (looked at with the clock)
-  let shownNotes = ''
+  let shownNotes: Note[] | null | undefined // (the same array while unchanged: talk.notes)
   let macros: Record<string, string> | null = null
   const showNotes = () => {
-    const notes = talk.notes(i)
-    const key = JSON.stringify(notes)
-    if (key === shownNotes) return
-    shownNotes = key
+    const notes = talk.notes(show.i)
+    if (notes === shownNotes) return
+    shownNotes = notes
     if (!notes?.length) {
       notesBox.replaceChildren(h('p', { class: 'present-none' }, !talk.synced ? t('Notes come from the \\note commands in each frame, found through SyncTeX: compile again to have them.')
         : t('No notes for this slide. Add them in its frame with \\note{…}.')))
@@ -239,12 +219,7 @@ export async function startPresenting(host: PresentHost): Promise<void> {
     return out
   }
   const redraw = () => { render().catch((e) => { status.textContent = t('PDF error: {{error}}', { error: e }) }) }
-  const go = (n: number) => {
-    i = Math.min(talk.seq.length - 1, Math.max(0, n))
-    sendShow()
-    redraw()
-  }
-  const setBlank = (b: Blank) => { blank = blank === b ? null : b; go(i) }
+  const show = new SlideShow(talk, () => { sendShow(); redraw() }, () => showAuto())
 
   // ---- a newer PDF: offered, and shown at the same frame and step ----
   const newPdf = () => { newer.hidden = host.pdf() === data }
@@ -252,52 +227,47 @@ export async function startPresenting(host: PresentHost): Promise<void> {
     const fresh = host.pdf()
     if (!fresh || fresh === data) return
     newer.hidden = true
-    const was = talk.place[i]
+    const was = talk.place[show.i]
     let next: Talk
     try { next = await workOut(fresh, host) } catch (e) { status.textContent = t('PDF error: {{error}}', { error: e }); return }
     talk.slides.destroy()
-    talk = next
+    show.talk = talk = next
     data = fresh
-    stage.clear()
-    stage.page = 0 // (its movies placed again, from the new PDF)
+    stage.reset() // (its movies placed again, from the new PDF)
     grid.replaceChildren()
-    shownNotes = ''
+    shownNotes = undefined
     macros = null
     const same = talk.place.findIndex((p) => p.frame === was.frame && p.step === was.step)
     sendPdf()
-    go(same >= 0 ? same : i)
+    show.go(same >= 0 ? same : show.i)
   }
 
   // ---- the overview ----
   const openOverview = () => {
     overview.hidden = false
-    const here = talk.place[i].frame
+    const here = talk.place[show.i].frame
     grid.querySelectorAll<HTMLElement>('.present-thumb').forEach((b, k) => b.classList.toggle('on', k + 1 === here))
     if (grid.childElementCount) return
     // a frame's last step (all of it), going to its first
-    const { place, seq, slides, part } = talk
+    const { place, seq, slides } = talk
     for (let f = 1; f <= place[place.length - 1].frame; f++) {
       const first = place.findIndex((s) => s.frame === f), last = first + place[first].steps - 1
       const c = h('canvas')
-      grid.append(h('button', { class: `present-thumb${f === here ? ' on' : ''}`, title: t('Frame {{n}}', { n: f }), onclick: () => { overview.hidden = true; go(first) } }, c, h('span', {}, String(f))))
-      slides.draw(c, seq[last], part, 200, 150, false).catch((e) => quiet('a thumbnail not drawn: the frame can still be chosen', e))
+      grid.append(h('button', { class: `present-thumb${f === here ? ' on' : ''}`, title: t('Frame {{n}}', { n: f }), onclick: () => { overview.hidden = true; show.go(first) } }, c, h('span', {}, String(f))))
+      slides.draw(c, seq[last], slides.part, 200, 150, false).catch((e) => quiet('a thumbnail not drawn: the frame can still be chosen', e))
     }
   }
 
   // ---- keys, buttons, the clock ----
   function key(k: string) {
-    if (!overview.hidden) { if (k === 'Escape' || k === 'o' || k === 'O') overview.hidden = true; return }
-    if (NEXT.has(k)) go(i + 1)
-    else if (PREV.has(k)) go(i - 1)
-    else if (k === 'Home') go(0)
-    else if (k === 'End') go(talk.seq.length - 1)
-    else if (k === 'b' || k === 'B' || k === '.') setBlank('black')
-    else if (k === 'w' || k === 'W' || k === ',') setBlank('white')
-    else if (k === 'o' || k === 'O') openOverview()
-    else if (k === 'Escape') stop()
+    const a = slideAction(k)
+    if (!overview.hidden) { if (a === 'stop' || a === 'overview') overview.hidden = true; return }
+    if (a === 'overview') openOverview()
+    else if (a === 'stop') stop()
+    else show.act(a)
   }
   const onKey = (e: KeyboardEvent) => {
-    if (e.metaKey || e.ctrlKey || e.altKey || e.key === 'Tab') return // (Tab still moves between the buttons)
+    if (!plainKey(e)) return // (Tab still moves between the buttons)
     if (e.target === lengthBox && e.key !== 'Escape') { if (e.key === 'Enter') lengthBox.blur(); return } // (typing the length)
     if ((e.target as HTMLElement | null)?.tagName === 'BUTTON' && (e.key === 'Enter' || e.key === ' ')) return // (a button with the focus is pressed)
     e.preventDefault()
@@ -307,10 +277,10 @@ export async function startPresenting(host: PresentHost): Promise<void> {
   addEventListener('keydown', onKey, true)
   // a button clicked lets go of the focus, so that a clicker's space or Enter moves the slides, not presses it again
   root.addEventListener('click', (e) => { if (e.detail) (e.target as HTMLElement).closest('button')?.blur() })
-  curBox.addEventListener('click', () => go(i + 1))
-  nextBox.addEventListener('click', () => go(i + 1))
+  curBox.addEventListener('click', () => show.act('next'))
+  nextBox.addEventListener('click', () => show.act('next'))
   overviewBtn.onclick = () => (overview.hidden ? openOverview() : (overview.hidden = true))
-  blackBtn.onclick = () => setBlank('black')
+  blackBtn.onclick = () => show.setBlank('black')
   audienceBtn.onclick = openAudience
   endBtn.onclick = () => stop()
   lengthBox.addEventListener('input', () => {
@@ -332,7 +302,7 @@ export async function startPresenting(host: PresentHost): Promise<void> {
     left.textContent = rest >= 0 ? t('{{time}} left', { time: time(rest) }) : t('{{time}} over', { time: time(-rest) })
     left.classList.toggle('warn', rest >= 0 && rest <= Math.max(60, length * 6))
     left.classList.toggle('over', rest < 0)
-    clock.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    clock.textContent = new Date().toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
     if (!notesBox.hidden) showNotes() // (edited meanwhile?)
   }
   timer.onclick = () => {
@@ -343,15 +313,17 @@ export async function startPresenting(host: PresentHost): Promise<void> {
   reset.onclick = () => { started = Date.now(); if (paused != null) paused = started; tick() }
   const ticking = setInterval(tick, 500)
   tick()
-  let resizing: ReturnType<typeof setTimeout> | undefined
-  const sized = new ResizeObserver(() => { clearTimeout(resizing); resizing = setTimeout(redraw, 100) })
+  const resized = debounce(redraw, 100)
+  const sized = new ResizeObserver(resized)
   sized.observe(root)
 
   function stop() {
     say({ t: 'end' })
     ch.close()
     clearInterval(ticking)
-    clearTimeout(auto)
+    resized.cancel()
+    show.stop()
+    cancelAnimationFrame(frame)
     stage.clear()
     urls.revoke()
     sized.disconnect()
@@ -363,5 +335,5 @@ export async function startPresenting(host: PresentHost): Promise<void> {
   }
   active = { newPdf }
   newPdf()
-  go(0)
+  show.go(0)
 }

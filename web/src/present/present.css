@@ -49,9 +49,6 @@ html.narrow .present-main { flex-direction: column; }
 .present-audience { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #000; cursor: default; overflow: hidden; }
 .present-audience.still { cursor: none; }
 .present-audience canvas { display: block; }
-.present-audience[data-blank="black"] canvas { visibility: hidden; }
-.present-audience[data-blank="white"] { background: #fff; }
-.present-audience[data-blank="white"] canvas { visibility: hidden; }
 .present-wait, .present-hint { position: absolute; left: 50%; transform: translateX(-50%); margin: 0; padding: 6px 12px; border-radius: 6px;
   background: rgb(40 40 40 / .85); color: #eee; font: 14px system-ui, sans-serif; }
 .present-wait { top: 45%; }
@@ -63,9 +60,7 @@ html.narrow .present-main { flex-direction: column; }
 .present-show { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; background: #000; outline: none; overflow: hidden; }
 .present-show canvas { display: block; cursor: pointer; }
 .present-show.still, .present-show.still canvas { cursor: none; }
-.present-show[data-blank="black"] canvas, .present-show[data-blank="white"] canvas { visibility: hidden; }
-.present-show[data-blank="white"] { background: #fff; }
-.present-show .present-show-exit { position: absolute; top: 12px; right: 12px; width: 40px; height: 40px; border-radius: 20px; padding: 0;
+.present-show .present-show-exit { position: absolute; top: 12px; right: 12px; z-index: 2; width: 40px; height: 40px; border-radius: 20px; padding: 0;
   font-size: 18px; background: rgb(40 40 40 / .8); color: #eee; border: 1px solid #555; transition: opacity .5s; }
 .present-show.still .present-show-exit { opacity: 0; }
 
@@ -75,8 +70,10 @@ html.narrow .present-main { flex-direction: column; }
 .present-movie { position: absolute; object-fit: contain; background: transparent; opacity: 0; cursor: pointer; z-index: 1; }
 .present-movie.on { opacity: 1; background: #000; }
 .present-movie-link { position: absolute; z-index: 1; cursor: pointer; }
-[data-blank="black"] > .present-movie, [data-blank="white"] > .present-movie { visibility: hidden; }
-.present-show .present-show-exit { z-index: 2; }
+
+/* the screen blanked (B, W), in the audience window and full screen */
+:is(.present-audience, .present-show):is([data-blank="black"], [data-blank="white"]) :is(canvas, .present-movie) { visibility: hidden; }
+:is(.present-audience, .present-show)[data-blank="white"] { background: #fff; }
 
 /* the countdown of a slide that moves on by itself, over the bottom of the current slide */
 .present .present-auto { position: absolute; right: 8px; bottom: 8px; z-index: 2; overflow: hidden; padding: 6px 12px; border-radius: 6px;

@@ -2,6 +2,7 @@
 // steps (overlays) of one Beamer frame, whether each page carries its notes beside the slide, and
 // each frame's \note text. No DOM here: web/scripts/check-present.mjs checks it on its own.
 import { environmentEnding } from '../pdfanchor'
+import { COMMENT, stripComments } from '../texscan'
 
 /** Where the notes are on each page of a PDF made with Beamer's `show notes on second screen`. */
 export type Side = 'right' | 'left' | 'top' | 'bottom'
@@ -13,7 +14,7 @@ export type Side = 'right' | 'left' | 'top' | 'bottom'
 export function notesSide(sources: string[], w: number, h: number): Side | null {
   let side: Side | null = null
   for (const s of sources) {
-    const m = /^[^%\n]*\\setbeameroption\s*\{\s*show notes on second screen\s*(?:=\s*(right|left|top|bottom)\s*)?\}/m.exec(s)
+    const m = /\\setbeameroption\s*\{\s*show notes on second screen\s*(?:=\s*(right|left|top|bottom)\s*)?\}/.exec(stripComments(s))
     if (m) { side = (m[1] as Side | undefined) ?? 'right'; break }
   }
   if (side === 'top' || side === 'bottom') return h / w > 1.2 ? side : null
@@ -54,30 +55,24 @@ export function onStep(spec: string | undefined, step: number): boolean {
   })
 }
 
-/** The notes of a page, from the source lines SyncTeX says are on it (`lines`): those of the frame
- *  whose \end{frame} is among them (SyncTeX gives that line for everything in a frame). Null if no
- *  frame is (the page isn't a Beamer frame, or SyncTeX had nothing for it). */
-export function pageNotes(lines: { file: string; line: number }[], text: (file: string) => string | null): Note[] | null {
-  for (const { file, line } of lines) {
-    const src = text(file)
-    const notes = src == null ? null : frameNotes(src, line)
-    if (notes) return notes
-  }
-  return null
-}
-
 /** A frame by its place in a file, which edits to its notes don't change (its line can): the file, and
  *  which \end{frame} of the file's it is (0 for the first). */
 export interface FrameRef { file: string; n: number }
 
 /** The frame of a page, from the source lines SyncTeX says are on it: the frame whose \end{frame} is
- *  among them. Null if none is. */
-export function pageFrame(lines: { file: string; line: number }[], text: (file: string) => string | null): FrameRef | null {
+ *  among them. Null if none is. `known`: lines looked at before ("file:line"), and the frame each ends
+ *  (null: none), for the pages of a talk to share. */
+export function pageFrame(lines: { file: string; line: number }[], text: (file: string) => string | null,
+  known = new Map<string, number | null>()): FrameRef | null {
   for (const { file, line } of lines) {
-    const src = text(file)
-    if (src == null || !frameNotes(src, line)) continue
-    const [, end] = lineBounds(src, line)
-    return { file, n: frameEnds(src).filter((at) => at < end).length - 1 }
+    const k = `${file}:${line}`
+    let n = known.get(k)
+    if (n === undefined) {
+      const src = text(file), body = src == null ? null : frameBody(src, line)
+      const at = body ? frameEnds(src!).indexOf(body.to) : -1
+      known.set(k, n = at < 0 ? null : at)
+    }
+    if (n != null) return { file, n }
   }
   return null
 }
@@ -89,16 +84,9 @@ export function notesOfFrame(ref: FrameRef, text: (file: string) => string | nul
   return at === undefined ? null : frameNotes(src!, src!.slice(0, at).split('\n').length)
 }
 
-/** Where each \end{frame} of src is (outside comments). */
-const frameEnds = (src: string) => [...noComments(src).matchAll(/\\end\s*\{frame\}/g)].map((m) => m.index)
-
-/** A line's (1-based) start and end in src. */
-function lineBounds(src: string, line: number): [number, number] {
-  let a = 0
-  for (let n = 1; n < line; n++) { const e = src.indexOf('\n', a); if (e < 0) return [src.length, src.length]; a = e + 1 }
-  const e = src.indexOf('\n', a)
-  return [a, e < 0 ? src.length : e]
-}
+/** Where each \end{frame} of src is (outside comments), for the file last asked about. */
+let ends: { src: string; at: number[] } | null = null
+const frameEnds = (src: string) => (ends?.src === src ? ends : ends = { src, at: [...noComments(src).matchAll(/\\end\s*\{frame\}/g)].map((m) => m.index) }).at
 
 /** Which pages of a PDF made with Beamer's `show notes` are notes pages (each after the slide it is for,
  *  for the frames that have notes). A notes page is in its slide's frame (as SyncTeX says) but has its
@@ -116,22 +104,28 @@ export function notesPages(labels: string[] | null, frames: (FrameRef | null)[])
 }
 
 /** Whether the source turns on Beamer's notes pages (`show notes`, not on a second screen). */
-export const showsNotesPages = (sources: string[]) => sources.some((s) => /^[^%\n]*\\setbeameroption\s*\{\s*show notes\s*\}/m.test(s))
+export const showsNotesPages = (sources: string[]) => sources.some((s) => /\\setbeameroption\s*\{\s*show notes\s*\}/.test(stripComments(s)))
 
 /** The \note commands of the frame whose \end{frame} is on `line` (1-based) of `src`: those in its body,
  *  then those after it until the next frame (Beamer gives those to the frame before). Null if that line
  *  ends no frame. */
 export function frameNotes(src: string, line: number): Note[] | null {
-  const body = environmentEnding(src, line)
-  const end = body && /^\\end\s*\{frame\}/.exec(src.slice(body.to))
-  if (!body || !end) return null
-  const rest = src.slice(body.to + end[0].length)
+  const body = frameBody(src, line)
+  if (!body) return null
+  const rest = src.slice(body.end)
   const next = noComments(rest).search(/\\begin\s*\{frame\}|\\frame(?![a-zA-Z])|\\againframe(?![a-zA-Z])|\\end\s*\{document\}/)
   return [...notesIn(noComments(src.slice(body.from, body.to))), ...notesIn(noComments(next < 0 ? rest : rest.slice(0, next)))]
 }
 
+/** The body of the frame whose \end{frame} is on `line` (1-based) of src (from, to), and where its \end{frame} ends. Null if none. */
+function frameBody(src: string, line: number): { from: number; to: number; end: number } | null {
+  const body = environmentEnding(src, line)
+  const end = body && /^\\end\s*\{frame\}/.exec(src.slice(body.to))
+  return body && end ? { ...body, end: body.to + end[0].length } : null
+}
+
 /** LaTeX with its comments blanked out (same length, so positions keep). */
-const noComments = (s: string) => s.replace(/(^|[^\\])(%.*)$/gm, (_, a: string, c: string) => a + ' '.repeat(c.length))
+const noComments = (s: string) => s.replace(COMMENT, (c) => ' '.repeat(c.length))
 
 /** The \note[...]<...>{...} commands in s. */
 function notesIn(s: string): Note[] {

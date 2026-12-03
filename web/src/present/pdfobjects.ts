@@ -53,7 +53,8 @@ export class PdfObjects {
   /** The objects of `data`. A PDF that can't be read this way (encrypted, damaged) has none: no transitions or movies. */
   static async read(data: Uint8Array): Promise<PdfObjects> {
     const objs = new Map<number, string>()
-    const s = new TextDecoder('latin1').decode(data) // (a character a byte: positions in s are positions in data)
+    const latin1 = new TextDecoder('latin1')
+    const s = latin1.decode(data) // (a character a byte: positions in s are positions in data)
     const re = /(?<![\d])(\d+)\s+\d+\s+obj\b/g
     const packed: [number, number, number, string][] = [] // object streams: where their data starts and ends, and their dictionary
     for (let m = re.exec(s); m; m = re.exec(s)) {
@@ -62,8 +63,9 @@ export class PdfObjects {
       if (end < 0) break
       const body = s.slice(start, end)
       const st = /\bstream\r?\n/.exec(body)
-      const dict = st ? body.slice(0, st.index) : body
-      objs.set(+m[1], dict.trim())
+      // (each dictionary decoded from its own bytes: a slice of s would keep all of s, the whole PDF, alive)
+      const dict = latin1.decode(data.subarray(start, st ? start + st.index : end)).trim()
+      objs.set(+m[1], dict)
       if (st && /\/Type\s*\/ObjStm\b/.test(dict) && /\/FlateDecode\b/.test(dict)) {
         const from = start + st.index + st[0].length
         const len = /\/Length\s+(\d+)(?!\s+\d+\s+R)/.exec(dict)
@@ -72,9 +74,11 @@ export class PdfObjects {
       }
       re.lastIndex = end
     }
-    for (const [from, until, , dict] of packed) {
-      let text: string
-      try { text = new TextDecoder('latin1').decode(await inflate(data.subarray(from, until))) } catch { continue } // (not one we can read: its objects stay unknown)
+    const texts = await Promise.all(packed.map(([from, until]) =>
+      inflate(data.subarray(from, until)).then((b) => latin1.decode(b), () => null))) // (one we can't read: its objects stay unknown)
+    for (const [k, [, , , dict]] of packed.entries()) {
+      const text = texts[k]
+      if (text == null) continue
       const n = Number(/\/N\s+(\d+)/.exec(dict)?.[1] ?? 0), first = Number(/\/First\s+(\d+)/.exec(dict)?.[1] ?? 0)
       const head = text.slice(0, first).trim().split(/\s+/).map(Number)
       for (let k = 0; k < n && 2 * k + 1 < head.length; k++) {

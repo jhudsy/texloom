@@ -19,7 +19,7 @@ import { SyncTex } from './synctex'
 import { t, tn, locale } from './i18n'
 import { getString, setString } from './store'
 import { assistantReady, onAssistantChange } from './assistant/providers'
-import { isBeamer, presentControls } from './present' // present
+import { presentControls } from './present' // present
 
 export type CompileOut = { ok: boolean; log: string } | null
 type Fail = (msg: (tr: typeof t) => string) => CompileOut
@@ -127,7 +127,6 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
   const present = presentControls({
     project: r.keys.project, pdf: () => lastPdf, synctex: () => syncTex(), text: (f) => r.files.get(f)?.toString() ?? null,
     texFiles: () => allFiles(r).filter((f) => f.endsWith('.tex')),
-    isPresentation: () => isBeamer(r.files.get(showingOther ?? mainFile(r) ?? '')?.toString() ?? null),
     page: () => pdfView.currentPage(), doc: () => showingOther ?? mainFile(r),
     bytes: (f) => { const b = r.bin.get(f); return b ? r.getBlob(b.h) : Promise.resolve(null) },
   }, (msg) => { info.textContent = msg })

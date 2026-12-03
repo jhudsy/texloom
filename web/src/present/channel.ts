@@ -10,7 +10,7 @@ export type Blank = 'black' | 'white' | null
 
 export type Message =
   | { t: 'pdf'; data: Uint8Array; side: Side | null } // presenter: the PDF, and where its notes are (not shown to the audience)
-  | { t: 'show'; page: number; blank: Blank } // presenter: show this
+  | { t: 'show'; page: number; blank: Blank; forward: boolean; next: number | null } // presenter: show this (come on forward or not), and the page after it, to draw ahead
   | { t: 'hello' } // presenter: started (an audience window already open asks for the PDF)
   | { t: 'end' } // presenter: the presentation is over (the window closes)
   | { t: 'ask' } // audience: send me the PDF and the page

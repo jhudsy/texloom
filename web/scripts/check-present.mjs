@@ -92,6 +92,7 @@ const some = notesPages(['1', '2', '3', '3', '4', '5', '5'], [F(0), F(1), F(1), 
 check('notes pages for some frames', same(some, [false, false, true, false, false, false, false]), JSON.stringify(some))
 check('without frames, no notes pages', same(notesPages(['1', '2', '2'], [null, null, null]), [false, false, false]), 'found some')
 check('show notes', showsNotesPages(['\\setbeameroption{show notes}']) && !showsNotesPages(['\\setbeameroption{show notes on second screen}', '%\\setbeameroption{show notes}']), 'wrong')
+check('comments: \\% is a percent sign, \\\\% a line break then a comment', showsNotesPages(['50\\% \\setbeameroption{show notes}']) && !showsNotesPages(['a\\\\% \\setbeameroption{show notes}']), 'wrong')
 
 // notes beside the slides: Beamer's option and the page's shape (the fixture's pages are 363 × 272, and 726 × 272 with notes)
 const opt = '\\usepackage{pgfpages}\n\\setbeameroption{show notes on second screen=left}\n'
@@ -138,4 +139,4 @@ const pdfBits = [
 pdfBits.forEach(([g, w], k) => check(`PDF syntax ${k + 1}`, g === w, JSON.stringify(g)))
 check('a PDF it can\'t read: nothing, no error', same((await PdfObjects.read(new Uint8Array([1, 2, 3]))).page(1), { trans: null, seconds: null, movies: [], links: [] }), 'wrong')
 
-report('present', bad, `present: all ${cases.length + 6 + specs.length + texts.length + 2 + 4 + sides.length + want2.length + pdfBits.length + 1} checks passed`)
+report('present', bad, `present: all ${cases.length + 6 + specs.length + texts.length + 2 + 5 + sides.length + want2.length + pdfBits.length + 1} checks passed`)

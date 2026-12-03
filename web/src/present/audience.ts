@@ -1,12 +1,14 @@
 // The audience window: the slide, as large as the screen allows, on black, and nothing else (but its
-// transition and movies: stage.ts). The presenter view says what to show, and how the movies play. Keys pressed here and clicks are sent back to it, as a clicker
-// sends its keys to whichever window has the focus, which during a talk is often this one.
-import { $, h } from '../dom'
+// transition and movies: stage.ts). The presenter view says what to show, and how the movies play.
+// Keys pressed here and clicks are sent back to it, as a clicker sends its keys to whichever window
+// has the focus, which during a talk is often this one.
+import { $, debounce, h } from '../dom'
 import { t } from '../i18n'
 import { quiet } from '../quiet'
-import { presentChannel, type Blank, type Message } from './channel'
+import { presentChannel, type Message } from './channel'
+import { plainKey } from './keys'
 import { Slides } from './render'
-import { movieUrls, Stage } from './stage'
+import { hidePointerWhenStill, movieUrls, Stage } from './stage'
 
 export function openAudience(project: string) {
   document.title = t('Presentation')
@@ -19,36 +21,29 @@ export function openAudience(project: string) {
   const ch = presentChannel(project)
   const say = (m: Message) => ch.postMessage(m)
   let slides: Slides | null = null
-  let page = 1, blank: Blank = null, gen = 0, forward = true
+  let show: Extract<Message, { t: 'show' }> | null = null // (what the presenter view said to show)
 
   // movies' files come from the presenter view, asked for when a page has one
   const asked = new Map<string, (data: Blob | null) => void>()
   const urls = movieUrls((file) => new Promise((done) => { asked.set(file, done); say({ t: 'file?', file }) }))
-  const stage = new Stage(app, canvas, { src: urls.src, sound: () => true, onClick: (n) => say({ t: 'toggle', n }), onLink: (k) => say({ t: 'link', k }) })
+  const stage = new Stage(app, canvas, { src: urls.src, onClick: (n) => say({ t: 'toggle', n }), onLink: (k) => say({ t: 'link', k }) })
 
+  const failed = (e: unknown) => { wait.hidden = false; wait.textContent = t('PDF error: {{error}}', { error: e }) }
   const draw = async () => {
-    const my = ++gen
-    app.dataset.blank = blank ?? ''
-    if (!slides || blank) return
-    const part = slides.side ? 'slide' : 'whole'
-    if (page !== stage.page) stage.keep(forward)
-    const [, x] = await Promise.all([slides.draw(canvas, page, part, innerWidth, innerHeight), slides.extras(page, part)])
-    if (my !== gen) return
-    stage.shown(page, x)
-    app.dataset.page = String(page) // (for checks: the page on show)
-    slides.warm(page + 1, part, innerWidth, innerHeight)
+    app.dataset.blank = show?.blank ?? ''
+    if (!slides || !show || show.blank) return
+    const s = slides, { page, forward, next } = show
+    if (await stage.show(s, page, innerWidth, innerHeight, forward) && next) s.warm(next, s.part, innerWidth, innerHeight)
   }
-  const redraw = () => { draw().catch((e) => { wait.hidden = false; wait.textContent = t('PDF error: {{error}}', { error: e }) }) }
+  const redraw = () => { draw().catch(failed) }
 
   ch.onmessage = (e: MessageEvent<Message>) => {
     const m = e.data
     if (m.t === 'pdf') {
       slides?.destroy()
-      stage.clear()
-      stage.page = 0 // (a newer PDF: its movies placed again)
-      Slides.open(m.data).then((s) => { s.side = m.side; slides = s; wait.hidden = true; redraw() },
-        (err) => { wait.hidden = false; wait.textContent = t('PDF error: {{error}}', { error: err }) })
-    } else if (m.t === 'show') { forward = m.page > page; page = m.page; blank = m.blank; redraw() }
+      stage.reset() // (a newer PDF: its movies placed again)
+      Slides.open(m.data, () => m.side).then((s) => { slides = s; wait.hidden = true; redraw() }, failed)
+    } else if (m.t === 'show') { show = m; redraw() }
     else if (m.t === 'movie') stage.follow(m.n, m.playing, m.time, m.on)
     else if (m.t === 'file') { asked.get(m.file)?.(m.data); asked.delete(m.file) }
     else if (m.t === 'hello') say({ t: 'ask' })
@@ -63,22 +58,15 @@ export function openAudience(project: string) {
   document.addEventListener('fullscreenchange', () => { hint.hidden = full() })
   setTimeout(() => { hint.classList.add('faded') }, 6000)
   addEventListener('keydown', (e) => {
-    if (e.metaKey || e.ctrlKey || e.altKey) return
-    if (e.key === 'f' || e.key === 'F') { e.preventDefault(); toggleFull(); return }
+    if (!plainKey(e)) return
     e.preventDefault()
-    say({ t: 'key', key: e.key })
+    if (e.key === 'f' || e.key === 'F') toggleFull()
+    else say({ t: 'key', key: e.key })
   })
   // a click: full screen the first time, then the next slide (as in other presentation programs)
   app.addEventListener('click', () => { if (!full()) toggleFull(); else say({ t: 'key', key: 'click' }) })
-  // the pointer hides when it hasn't moved for a while
-  let still: ReturnType<typeof setTimeout> | undefined
-  addEventListener('pointermove', () => {
-    app.classList.remove('still')
-    clearTimeout(still)
-    still = setTimeout(() => app.classList.add('still'), 2000)
-  })
-  let resizing: ReturnType<typeof setTimeout> | undefined
-  addEventListener('resize', () => { clearTimeout(resizing); resizing = setTimeout(redraw, 100) })
+  hidePointerWhenStill(app, window)
+  addEventListener('resize', debounce(redraw, 100))
   addEventListener('pagehide', () => say({ t: 'gone' }))
   say({ t: 'ask' })
 }
