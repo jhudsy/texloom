@@ -809,7 +809,9 @@ decide when to ask you first. `write_file` and `edit_file` are marked destructiv
 The **Assistant** tab next to the PDF is a chat that works on the project like a
 collaborator. It's set up in **Settings ▸ Integrations ▸ Assistant**, for your browser rather than the project,
 and the tab (with **Ask the Assistant** on compile errors and **Ask the assistant** in the editor's right-click
-menu) appears once a provider is set up, in every project you open there:
+menu) appears once a provider is set up, in every project you open there. **Turn off** there hides them again and
+keeps what's set up, for **Turn on**; to forget a key, choose its provider in **Assistant settings…** and **Remove** it.
+It works like this:
 - it can list, read and search files, read the comments and suggestions in the Review tab and reply to or resolve them, make targeted edits, create or delete files,
   compile, and read the compile log;
 - with **Ask before applying edits** (the default), each change appears word by word, like a

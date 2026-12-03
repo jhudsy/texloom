@@ -205,6 +205,8 @@ def panel_and_assistant(s: webcheck.Session) -> None:
     page.locator("button.gearbtn").click()
     settings = page.locator("dialog[open]").last
     settings.locator("button", has_text="Integrations").click()
+    names = settings.locator("details.icard .iname").all_inner_texts()
+    s.check("the integrations are in alphabetical order", names == sorted(names) and names[0] == "Assistant", str(names))
     card = settings.locator("details.icard", has_text="Assistant")
     s.check("Settings ▸ Integrations has the assistant, not set up", "Not set up" in card.locator("summary").inner_text(), card.locator("summary").inner_text())
     card.locator("summary").click()
@@ -224,6 +226,22 @@ def panel_and_assistant(s: webcheck.Session) -> None:
     s.check("the card says which", "Self-hosted" in card.locator("summary").inner_text() and "Assistant settings" in card.inner_text(),
             card.inner_text()[:300])
     s.check("and the Assistant tab is there", ai.is_visible())
+
+    # turned off and on again from the card: the tab goes and comes back, with what was set up kept
+    card.locator("button", has_text="Turn off").click()
+    page.wait_for_timeout(1200)
+    s.check("turned off: the tab goes, and the card says so", ai.is_hidden() and "Turned off" in card.locator("summary").inner_text(),
+            card.locator("summary").inner_text())
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(200)
+    s.check("and Ask the assistant leaves the editor's menu", not ask_in_menu())
+    page.locator("button.gearbtn").click()
+    settings.locator("button", has_text="Integrations").click()
+    card.locator("summary").click()
+    card.locator("button", has_text="Turn on").click()
+    page.wait_for_timeout(1200)
+    s.check("turned on again: the tab is back, set up as it was", ai.is_visible() and "Self-hosted" in card.locator("summary").inner_text(),
+            card.locator("summary").inner_text())
     page.keyboard.press("Escape")
     page.wait_for_timeout(200)
     s.check("and Ask the assistant in the editor's menu", ask_in_menu())

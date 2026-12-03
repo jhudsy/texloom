@@ -55,6 +55,7 @@ export const providerOf = (id: string): string => (WAS_SELFHOSTED.includes(id) ?
 
 type Saved = { active: string; configs: Record<string, Partial<ProviderConfig>> }
 const KEY = 'texloom.ai'
+const OFF_KEY = 'texloom.ai.off'
 
 function load(): Saved {
   const s: Saved = { active: 'anthropic', configs: {}, ...readJson(KEY, {}) }
@@ -82,6 +83,8 @@ export const aiPrefs: {
   keepChats: boolean
   /** The person's own standing instructions, sent to every model with the assistant's. */
   instructions: string
+  /** Turned off in this browser: its tab and the ways to ask it are hidden, and what's set up is kept. */
+  turnedOff: boolean
 } = {
   get activeId(): string { const a = load().active; return a in PRESETS ? a : 'anthropic' },
   set activeId(id: string) { const s = load(); s.active = id; writeJson(KEY, s); assistantChanged() },
@@ -105,21 +108,25 @@ export const aiPrefs: {
   set keepChats(v: boolean) { setString('texloom.ai.keep', v ? 'on' : 'off') },
   get instructions(): string { return getString('texloom.ai.instructions') ?? '' },
   set instructions(v: string) { setString('texloom.ai.instructions', v.trim() ? v : null) },
+  get turnedOff(): boolean { return getString(OFF_KEY) === '1' },
+  set turnedOff(v: boolean) { setString(OFF_KEY, v ? '1' : null); assistantChanged() },
 }
 
 export const MAX_INSTRUCTIONS = 4000 // characters of the person's own instructions
 
 /** The provider in use: the one chosen last, while it's set up, else the first that is. */
 export const inUse = (): string => aiPrefs.setUp(aiPrefs.activeId) ? aiPrefs.activeId : PROVIDERS.find((id) => aiPrefs.setUp(id)) ?? aiPrefs.activeId
-/** Whether an assistant is set up in this browser: only then are its tab and the ways to ask it shown. */
-export const assistantReady = (): boolean => PROVIDERS.some((id) => aiPrefs.setUp(id))
+/** Whether a provider is set up in this browser. */
+export const anySetUp = (): boolean => PROVIDERS.some((id) => aiPrefs.setUp(id))
+/** Whether the assistant is set up and not turned off: only then are its tab and the ways to ask it shown. */
+export const assistantReady = (): boolean => !aiPrefs.turnedOff && anySetUp()
 
 /** Told when the providers change, here or in another tab of this browser; `saved`: the settings were saved
  *  (a conversation then starts afresh, with the new instructions). */
 const listeners = new Set<(saved: boolean) => void>()
 export function onAssistantChange(fn: (saved: boolean) => void): () => void { listeners.add(fn); return () => listeners.delete(fn) }
 export function assistantChanged(saved = false) { for (const fn of listeners) fn(saved) }
-if (typeof window !== 'undefined') window.addEventListener('storage', (e) => { if (e.key === KEY) assistantChanged() })
+if (typeof window !== 'undefined') window.addEventListener('storage', (e) => { if (e.key === KEY || e.key === OFF_KEY) assistantChanged() })
 
 /** A server's address as typed, in full: `gpu-box:11434` is https://gpu-box:11434/v1, `localhost:1234`
  *  http://localhost:1234/v1 (plain http reaches only this computer from this page), and an address

@@ -6,13 +6,13 @@ import { engineCached, clearEngineCache } from './compile'
 import { h, dialog } from './dom'
 import { myName } from './myname'
 import { detectMain } from './projectfiles'
-import { t, LANGUAGES, langPref, setLangPref, type Lang } from './i18n'
+import { locale, t, LANGUAGES, langPref, setLangPref, type Lang } from './i18n'
 import { editorMarkup, type Markup } from './review'
 import { zoteroSection, zoteroStatus } from './zoteroui'
 import { githubSection, gitStatus } from './githubui'
 import { linkOf as gitLink } from './github'
 import { dropboxSection, dropboxStatus } from './dropboxui'
-import { integrationCard } from './integrationcard'
+import { integrationCard, type Status } from './integrationcard'
 import { assistantSection, assistantStatus } from './assistant/setup'
 import { serverInfo } from './servers'
 import { usageBox } from './usage'
@@ -270,10 +270,12 @@ export async function settingsDialog(r: Replica, link: (write: boolean) => strin
     ] },
     integrations: { label: t('Integrations'), body: () => [
       whose(t('Your accounts are yours alone and stay with you; what a project links to is shared with everyone in it.')),
-      integrationCard('Zotero', () => zoteroStatus(r), zoteroSection(r, () => prefs.name, w)),
-      integrationCard(t('Git repositories'), () => gitStatus(r), githubSection(r, () => prefs.name, w)),
-      integrationCard('Dropbox', () => dropboxStatus(r), dropboxSection(r, () => prefs.name, w)),
-      integrationCard(t('Assistant'), assistantStatus, assistantSection({ writable: w, link })),
+      ...([ // in alphabetical order
+        [t('Assistant'), assistantStatus, () => assistantSection({ writable: w, link })],
+        ['Dropbox', () => dropboxStatus(r), () => dropboxSection(r, () => prefs.name, w)],
+        [t('Git repositories'), () => gitStatus(r), () => githubSection(r, () => prefs.name, w)],
+        ['Zotero', () => zoteroStatus(r), () => zoteroSection(r, () => prefs.name, w)],
+      ] as [string, () => Status, () => HTMLElement][]).sort(([a], [b]) => a.localeCompare(b, locale)).map(([name, status, body]) => integrationCard(name, status, body())),
     ] },
     you: { label: t('You'), body: () => [
       whose(t('Yours, in every project in this browser.')),

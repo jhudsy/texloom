@@ -3,7 +3,7 @@
 // the tab is shown only once a provider is.
 import { connectToolDialog } from './connect'
 import { dialog, h } from '../dom'
-import { aiPrefs, assistantChanged, assistantReady, findOnThisComputer, inUse, onAssistantChange, listModels, MAX_INSTRUCTIONS, PRESETS, PROVIDERS, serverAddress } from './providers'
+import { aiPrefs, anySetUp, assistantChanged, findOnThisComputer, inUse, onAssistantChange, listModels, MAX_INSTRUCTIONS, PRESETS, PROVIDERS, serverAddress } from './providers'
 import { createSession, explainError } from './llm'
 import { checkUrl, explainServerError, testServer, toolServers, type ToolServer } from './servers'
 import { locale, t, tn } from '../i18n'
@@ -112,6 +112,7 @@ export function assistantSettings(host: SetupHost) {
         ;({ baseUrl: c.baseUrl, models } = there)
       }
       aiPrefs.save(id, { baseUrl: c.baseUrl, apiKey: c.apiKey, models, on: true })
+      aiPrefs.turnedOff = false // (set up to be used)
       settled()
       fill()
     } catch (e) {
@@ -240,20 +241,24 @@ export const otherWay = (host: SetupHost) => h('div', { class: 'ai-note ai-other
 /** Settings ▸ Integrations: which providers are set up in this browser. */
 export function assistantStatus(): Status {
   const ids = PROVIDERS.filter((id) => aiPrefs.setUp(id))
-  return ids.length ? { text: ids.map((id) => PRESETS[id].label).join(', '), tone: 'ok' } : { text: t('Not set up'), tone: 'off' }
+  return !ids.length ? { text: t('Not set up'), tone: 'off' } : aiPrefs.turnedOff ? { text: t('Turned off'), tone: 'off' }
+    : { text: ids.map((id) => PRESETS[id].label).join(', '), tone: 'ok' }
 }
 
 /** Settings ▸ Integrations: the assistant, to set up or change, and the other way to work with AI. */
 export function assistantSection(host: SetupHost): HTMLElement {
   const box = h('div', {})
   const render = () => {
-    const ready = assistantReady()
-    box.replaceChildren(
-      h('p', { class: 'muted small' }, ready
-        ? t('Set up in this browser: it’s in the Assistant tab beside the PDF, in every project you open here.')
-        : t('An assistant in a tab beside the PDF that reads, searches, edits and compiles the project for you, with a key from Anthropic, OpenAI or OpenRouter, or a model server of your own. It’s set up for this browser only, and its tab appears once it is.')),
-      h('div', { class: 'row' }, h('button', { class: ready ? '' : 'primary', onclick: () => assistantSettings(host) }, ready ? t('Assistant settings…') : t('Set up the assistant…'))),
-      otherWay(host))
+    const settings = (primary: boolean) => h('button', { class: primary ? 'primary' : '', onclick: () => assistantSettings(host) }, t('Assistant settings…'))
+    const toggle = (off: boolean) => h('button', { class: off ? '' : 'primary', onclick: () => { aiPrefs.turnedOff = off } }, off ? t('Turn off') : t('Turn on'))
+    const [say, buttons] = !anySetUp()
+      ? [t('An assistant in a tab beside the PDF that reads, searches, edits and compiles the project for you, with a key from Anthropic, OpenAI or OpenRouter, or a model server of your own. It’s set up for this browser only, and its tab appears once it is.'),
+        [h('button', { class: 'primary', onclick: () => assistantSettings(host) }, t('Set up the assistant…'))]]
+      : aiPrefs.turnedOff
+        ? [t('Turned off in this browser: its tab and its Ask buttons are hidden. What you set up is kept, to turn it on again.'), [toggle(false), settings(false)]]
+        : [t('Set up in this browser: it’s in the Assistant tab beside the PDF, in every project you open here. Turning it off hides it and keeps your keys; to forget a key, remove it in Assistant settings.'),
+          [settings(false), toggle(true)]]
+    box.replaceChildren(h('p', { class: 'muted small' }, say), h('div', { class: 'row' }, ...buttons), otherWay(host))
   }
   render()
   const off = onAssistantChange(() => { if (box.isConnected) render(); else off() })
