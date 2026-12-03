@@ -128,6 +128,96 @@ def after_edits(s: webcheck.Session) -> None:
     page.close()
 
 
+SHOWN = "() => { const v = __texloom.view(), m = v.state.selection.main; return v.state.sliceDoc(m.from, m.to) }"
+MAIN = "() => __texloom.r.files.get('main.tex').toString()"
+
+
+def shows(page) -> str:
+    """What clicking the (first) comment selects in the editor."""
+    page.locator(".review-list .rcard .rhead").first.click()
+    page.wait_for_timeout(300)
+    return page.evaluate(SHOWN)
+
+
+def undo_and_typing(s: webcheck.Session) -> None:
+    """⌘Z is the shared text's undo: what it puts back takes its comments with it, for everyone; text typed
+    inside a comment's text is part of it, at either end it isn't; a collaborator's change isn't undone."""
+    page = s.project(PAPER)
+    add_comments(page, [("main.tex", "MAINMIDDLE")])
+    other = s.page()
+    other.goto(page.link)
+    other.wait_for_selector("dialog[open] button:has-text('Start')", timeout=30000)
+    other.locator("dialog[open] label.radio", has_text="Don’t compile here").last.click()
+    other.click("dialog[open] button:has-text('Start')")
+    other.wait_for_function("() => window.__texloom?.r?.synced", timeout=60000)
+    other.evaluate("() => __texloom.open('main.tex')")
+    other.locator("button.tab", has_text="Review").click()
+    i = PAPER["main.tex"].index("MAINMIDDLE")
+    select(page, "main.tex", i, i + len("MAINMIDDLE"))
+    page.keyboard.press("Backspace")
+    page.wait_for_timeout(700)
+    s.check("its text deleted, the comment selects nothing", shows(page) == "", repr(page.evaluate(SHOWN)))
+    page.evaluate("() => __texloom.view().focus()")
+    page.keyboard.press(f"{MOD}+z")
+    page.wait_for_timeout(700)
+    s.check("⌘Z puts the text back", page.evaluate(MAIN) == PAPER["main.tex"], page.evaluate(MAIN))
+    s.check("and the comment is on it again", shows(page) == "MAINMIDDLE", repr(page.evaluate(SHOWN)))
+    other.wait_for_timeout(500)
+    s.check("for a collaborator too", shows(other) == "MAINMIDDLE", repr(other.evaluate(SHOWN)))
+
+    # typing inside its text makes it part of it; typing at either end doesn't
+    for at, typed in [(i + 4, "XX"), (i, "<"), (i + len("MAINXXMIDDLE"), ">")]:
+        select(page, "main.tex", at + (1 if typed == ">" else 0), at + (1 if typed == ">" else 0))
+        page.keyboard.type(typed)
+        page.wait_for_timeout(200)
+    s.check("text typed inside a comment's text is part of it, at either end it isn't",
+            "<MAINXXMIDDLE>" in page.evaluate(MAIN) and shows(page) == "MAINXXMIDDLE", f"{page.evaluate(SHOWN)!r} in {page.evaluate(MAIN)[50:90]!r}")
+
+    # a comment on text just typed: undoing the typing leaves it where the text was, redoing puts it back on it
+    j = page.evaluate(MAIN).index("MAINEND")
+    select(page, "main.tex", j, j)
+    page.wait_for_timeout(700)  # (its own step to undo)
+    page.keyboard.type("NEWWORDS ")
+    page.wait_for_timeout(700)
+    select(page, "main.tex", j, j + len("NEWWORDS"))
+    page.keyboard.press(f"{MOD}+Alt+m")
+    page.wait_for_selector(".rdraft textarea")
+    page.keyboard.type("on new words")
+    page.keyboard.press(f"{MOD}+Enter")
+    page.wait_for_timeout(400)
+    card = lambda p: p.locator(".review-list .rcard", has_text="on new words").locator(".rhead")
+    page.evaluate("() => __texloom.view().focus()")
+    page.keyboard.press(f"{MOD}+z")
+    page.wait_for_timeout(700)
+    card(page).click()
+    page.wait_for_timeout(300)
+    s.check("undoing the typing leaves its comment, where the text was", "NEWWORDS" not in page.evaluate(MAIN) and page.evaluate(SHOWN) == ""
+            and page.locator(".review-list .rcard", has_text="on new words").count() == 1, page.evaluate(MAIN)[60:110])
+    page.evaluate("() => __texloom.view().focus()")
+    page.keyboard.press(f"{MOD}+Shift+z")
+    page.wait_for_timeout(700)
+    card(page).click()
+    page.wait_for_timeout(300)
+    s.check("redoing it puts the comment back on it", page.evaluate(SHOWN) == "NEWWORDS", repr(page.evaluate(SHOWN)))
+    other.wait_for_timeout(500)
+    card(other).click()
+    other.wait_for_timeout(300)
+    s.check("for a collaborator too", other.evaluate(SHOWN) == "NEWWORDS", repr(other.evaluate(SHOWN)))
+
+    # ⌘Z undoes what was typed here, not what a collaborator typed meanwhile
+    page.evaluate("() => __texloom.view().dispatch({ selection: { anchor: 0 } })")
+    page.wait_for_timeout(700)
+    page.keyboard.type("MINE")
+    other.evaluate("() => __texloom.r.files.get('main.tex').insert(__texloom.r.files.get('main.tex').length, 'THEIRS')")
+    page.wait_for_timeout(1000)
+    page.keyboard.press(f"{MOD}+z")
+    page.wait_for_timeout(700)
+    s.check("⌘Z undoes what was typed here, not a collaborator's change", not page.evaluate(MAIN).startswith("MINE") and page.evaluate(MAIN).endswith("THEIRS"),
+            repr(page.evaluate(MAIN)[:20] + "…" + page.evaluate(MAIN)[-20:]))
+    other.close()
+    page.close()
+
+
 RESOLVE = """([word, on]) => { const r = __texloom.r; const id = [...r.review.keys()].find(k => r.review.get(k).get('quote') === word)
   r.doc.transact(() => r.review.get(id).set('resolved', on)) }"""  # as a collaborator's change arrives
 
@@ -359,6 +449,7 @@ if __name__ == "__main__":
         order(s)
         in_place(s)
         after_edits(s)
+        undo_and_typing(s)
         others_meanwhile(s)
         deleted_meanwhile(s)
         drafts(s)

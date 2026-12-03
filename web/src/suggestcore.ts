@@ -234,13 +234,31 @@ export function refresh(doc: Y.Doc, yt: Y.Text, hunks: readonly Hunk[], shared =
 }
 
 /** [a, b) of a stored item in `yt`, or null if it no longer has a place there. */
-export function placeOf(doc: Y.Doc, yt: Y.Text, m: Y.Map<any>): { a: number; b: number } | null {
+export function placeOf(doc: Y.Doc, yt: Y.Text, m: Y.Map<any>, followUndo = true): { a: number; b: number } | null {
   try {
-    const s = Y.createAbsolutePositionFromRelativePosition(Y.decodeRelativePosition(m.get('start')), doc)
-    const e = Y.createAbsolutePositionFromRelativePosition(Y.decodeRelativePosition(m.get('end')), doc)
+    const s = Y.createAbsolutePositionFromRelativePosition(Y.decodeRelativePosition(m.get('start')), doc, followUndo)
+    const e = Y.createAbsolutePositionFromRelativePosition(Y.decodeRelativePosition(m.get('end')), doc, followUndo)
     if (!s || !e || s.type !== yt || e.type !== yt) return null
     return { a: Math.min(s.index, e.index), b: Math.max(s.index, e.index) }
   } catch { return null }
+}
+
+/** After an undo or redo here put deleted text back: the comments and suggestions on that text
+ *  anchored to it again for everyone. (Yjs follows text put back by an undo only on the computer
+ *  that undid it, and only until the page is reloaded; elsewhere they'd stay where it was deleted.) */
+export function reanchor(doc: Y.Doc, review: Y.Map<any>, yt: Y.Text, file: string) {
+  const moved: [Y.Map<any>, { a: number; b: number }][] = []
+  for (const m of review.values()) {
+    if (!(m instanceof Y.Map) || m.get('file') !== file) continue
+    const now = placeOf(doc, yt, m), was = placeOf(doc, yt, m, false)
+    if (now && was && now.b > now.a && (now.a !== was.a || now.b !== was.b)) moved.push([m, now])
+  }
+  if (moved.length) doc.transact(() => {
+    for (const [m, { a, b }] of moved) {
+      m.set('start', Y.encodeRelativePosition(Y.createRelativePositionFromTypeIndex(yt, a)))
+      m.set('end', Y.encodeRelativePosition(Y.createRelativePositionFromTypeIndex(yt, b, -1)))
+    }
+  })
 }
 
 /** This tab's open typed suggestions in `file`, as hunks, and the ids of any that others' edits

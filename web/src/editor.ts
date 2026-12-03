@@ -7,7 +7,7 @@ import { Decoration, gutter, GutterMarker, ViewPlugin, type DecorationSet, type 
 import { StreamLanguage, indentUnit } from '@codemirror/language'
 import { indentLess, insertTab } from '@codemirror/commands'
 import { stex } from '@codemirror/legacy-modes/mode/stex'
-import { yCollab } from 'y-codemirror.next'
+import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next'
 import { editorText } from './editortext'
 import { oneDark } from '@codemirror/theme-one-dark'
 import type { Replica } from './replica'
@@ -26,6 +26,7 @@ import { keymap } from '@codemirror/view'
 import { Prec, type Extension } from '@codemirror/state'
 import { suggestMode, suggestSession, type SuggestSession } from './suggestmode'
 import type { ReviewMap } from './review'
+import { reanchor } from './suggestcore'
 import { broken, checking, firstDifference, wellFormed } from './invariants'
 import { sharedPos, viewPos, type SharedPos, type ViewPos } from './positions'
 
@@ -102,6 +103,7 @@ export function createEditorPane(r: Replica, writable: boolean, index: ProjectIn
   let authorsOn = false
   let suggesting = suggestMode.on() && writable // what the editor shows now
   let session: SuggestSession | null = null // while suggesting in a text file
+  let undoer: Y.UndoManager | null = null // the shared text's undo, for this view
 
   // how many words are selected, in the corner of the editor while anything is
   const selectionCount = h('div', { class: 'selcount', role: 'status', hidden: true })
@@ -167,11 +169,19 @@ export function createEditorPane(r: Replica, writable: boolean, index: ProjectIn
   const contextChanged = () => contextWatchers.forEach((f) => f())
   function open(path: string | null) { show(path); contextChanged() }
 
+  /** The shared text's undo for a view of `path`; text it puts back takes its comments with it. */
+  function undoerFor(yt: Y.Text, path: string): Y.UndoManager {
+    const u = new Y.UndoManager(yt, { trackedOrigins: new Set() }) // (yCollab adds the editor's own changes)
+    u.on('stack-item-popped', () => reanchor(r.doc, r.review, yt, path))
+    return u
+  }
+
   function show(path: string | null) {
     if (path === current && (view || !path)) return
     current = path
     view?.destroy(); view = null
     session?.destroy(); session = null
+    undoer?.destroy(); undoer = null
     el.replaceChildren(selectionCount)
     selectionCount.hidden = true
     bound = undefined
@@ -191,7 +201,10 @@ export function createEditorPane(r: Replica, writable: boolean, index: ProjectIn
             StreamLanguage.define(stex),
             EditorView.lineWrapping,
             dark ? oneDark : [],
-            s ? s.extension : yCollab(yt, r.awareness, { undoManager: new Y.UndoManager(yt) }),
+            // ⌘Z is the shared text's undo (Yjs's), not CodeMirror's: only what was typed here is undone (not
+            // collaborators' changes), and text put back is the text that was deleted, so the comments on it
+            // come back with it (CodeMirror's typed it in again, as new text)
+            s ? s.extension : [Prec.high(keymap.of(yUndoManagerKeymap)), yCollab(yt, r.awareness, { undoManager: undoer = undoerFor(yt, path) })],
             latexSupport(index, { onCompile: hooks.onCompile, onSync: hooks.onSync, problems: () => sharedToViewLines(current ? hooks.problems(current) : []), addReference: writable ? hooks.addReference : undefined, checks: () => hooks.checks() && isTexFile(current) }),
             imageDropExtension(r, writable),
             spellSlot.of(spellExt()),
