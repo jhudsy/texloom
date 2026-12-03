@@ -546,6 +546,11 @@ if old_csp in site:
     site = site.replace(old_csp, "connect-src 'self' https: wss: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*;")
     open(path, "w").write(site)
     print("    nginx: page policy allows other servers' websockets")
+# movies in presentations (web/src/present/) play from blob: addresses the page makes from the project's files
+if "media-src" not in site and "img-src 'self' blob: data:; " in site:
+    site = site.replace("img-src 'self' blob: data:; ", "img-src 'self' blob: data:; media-src 'self' blob:; ")
+    open(path, "w").write(site)
+    print("    nginx: page policy allows movies from the page's own blob: addresses")
 if "$texloom_html_expires" not in site:  # pages always rechecked (else a stale page loads replaced build files)
     root = f"    root {app_dir}/web/dist;\n"
     if root in site:
