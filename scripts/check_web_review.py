@@ -139,11 +139,8 @@ def shows(page) -> str:
     return page.evaluate(SHOWN)
 
 
-def undo_and_typing(s: webcheck.Session) -> None:
-    """⌘Z is the shared text's undo: what it puts back takes its comments with it, for everyone; text typed
-    inside a comment's text is part of it, at either end it isn't; a collaborator's change isn't undone."""
-    page = s.project(PAPER)
-    add_comments(page, [("main.tex", "MAINMIDDLE")])
+def collaborator(s: webcheck.Session, page):
+    """The project open in a second page, with main.tex and the Review tab."""
     other = s.page()
     other.goto(page.link)
     other.wait_for_selector("dialog[open] button:has-text('Start')", timeout=30000)
@@ -152,6 +149,15 @@ def undo_and_typing(s: webcheck.Session) -> None:
     other.wait_for_function("() => window.__texloom?.r?.synced", timeout=60000)
     other.evaluate("() => __texloom.open('main.tex')")
     other.locator("button.tab", has_text="Review").click()
+    return other
+
+
+def undo_and_typing(s: webcheck.Session) -> None:
+    """⌘Z is the shared text's undo: what it puts back takes its comments with it, for everyone; text typed
+    inside a comment's text is part of it, at either end it isn't; a collaborator's change isn't undone."""
+    page = s.project(PAPER)
+    add_comments(page, [("main.tex", "MAINMIDDLE")])
+    other = collaborator(s, page)
     i = PAPER["main.tex"].index("MAINMIDDLE")
     select(page, "main.tex", i, i + len("MAINMIDDLE"))
     page.keyboard.press("Backspace")
@@ -214,6 +220,31 @@ def undo_and_typing(s: webcheck.Session) -> None:
     page.wait_for_timeout(700)
     s.check("⌘Z undoes what was typed here, not a collaborator's change", not page.evaluate(MAIN).startswith("MINE") and page.evaluate(MAIN).endswith("THEIRS"),
             repr(page.evaluate(MAIN)[:20] + "…" + page.evaluate(MAIN)[-20:]))
+
+    # the Review tab's Undo, after accepting a suggestion that replaced a commented word: the comment is on it again
+    a = page.evaluate(MAIN).index("MAINEND")
+    select(page, "main.tex", a, a + len("MAINEND"))
+    page.keyboard.press(f"{MOD}+Alt+m")
+    page.wait_for_selector(".rdraft textarea")
+    page.keyboard.type("on the end")
+    page.keyboard.press(f"{MOD}+Enter")
+    page.wait_for_timeout(400)
+    page.evaluate("""() => { const r = __texloom.r, c = [...r.review.values()].find(m => m.get('text') === 'on the end'), m = new r.review.constructor()
+      r.doc.transact(() => { for (const [k, v] of c) if (k !== 'replies' && k !== 's') m.set(k, v)
+        m.set('kind', 'suggestion'); m.set('text', 'FINISH'); m.set('replies', new (c.get('replies').constructor)()); r.review.set('sugg', m) }) }""")
+    page.wait_for_timeout(400)
+    page.locator(".review-list .rcard.suggestion .rhead").click(modifiers=[MOD])
+    page.once("dialog", lambda d: d.accept())
+    page.locator(".rbulk button", has_text="Accept 1").click()
+    page.wait_for_timeout(400)
+    s.check("a suggestion accepted with the bar replaces the commented word", "FINISH text." in page.evaluate(MAIN) and "MAINEND" not in page.evaluate(MAIN), page.evaluate(MAIN)[-40:])
+    page.get_by_role("button", name="Undo").click()
+    page.wait_for_timeout(700)
+    s.check("its Undo puts the word back", "MAINEND text." in page.evaluate(MAIN), page.evaluate(MAIN)[-40:])
+    other.wait_for_timeout(500)
+    other.locator(".review-list .rcard", has_text="on the end").locator(".rhead").click()
+    other.wait_for_timeout(300)
+    s.check("with the comment on it, for a collaborator too", other.evaluate(SHOWN) == "MAINEND", repr(other.evaluate(SHOWN)))
     other.close()
     page.close()
 

@@ -9,7 +9,7 @@ import type { Replica } from './replica'
 import { b64d, b64e, signer } from './crypto'
 import { debounce, h } from './dom'
 import { t, tn, locale } from './i18n'
-import { applyChange, placeOf } from './suggestcore'
+import { applyChange, placeOf, reanchor } from './suggestcore'
 import { byReading, readingOrder } from './navigate'
 import { isWordChar, refine, wordDiff, type DiffOp } from './worddiff'
 import { collaborators, mentionPicker, mentionsMe } from './mention'
@@ -116,12 +116,12 @@ export function removeItem(r: Replica, id: string) {
 
 /** An item as stored, to put back after someone deleted it: every field as it was (its signature
  *  still holds: it signs the id and the name), replies as a list. */
-export type Stored = Map<string, unknown>
-export function storedOf(r: Replica, id: string): Stored | null {
+type Stored = Map<string, unknown>
+function storedOf(r: Replica, id: string): Stored | null {
   const m = r.review.get(id)
   return m instanceof Y.Map ? new Map([...m.entries()].map(([k, v]) => [k, v instanceof Y.Array ? v.toArray() : v])) : null
 }
-export function restoreItem(r: Replica, id: string, stored: Stored) {
+function restoreItem(r: Replica, id: string, stored: Stored) {
   if (r.review.has(id)) return
   r.doc.transact(() => {
     const m = new Y.Map<any>()
@@ -276,6 +276,12 @@ const decoField = StateField.define<DecorationSet>({
 type Pending = { file: string; start: Y.RelativePosition; end: Y.RelativePosition }
 const pending = new WeakMap<Replica, Set<Pending>>()
 const pendingWatchers = new Set<() => void>()
+/** Where the text a comment is being written about is now, or null if its file has gone. */
+function placeOfPending(r: Replica, p: Pending): { a: number; b: number } | null {
+  const yt = r.files.get(p.file)
+  const a = Y.createAbsolutePositionFromRelativePosition(p.start, r.doc), b = Y.createAbsolutePositionFromRelativePosition(p.end, r.doc)
+  return yt && a && b && a.type === yt && b.type === yt ? { a: a.index, b: b.index } : null
+}
 function setPending(r: Replica, p: Pending, on: boolean) {
   const all = pending.get(r) ?? new Set<Pending>()
   if (on) all.add(p); else all.delete(p)
@@ -330,8 +336,7 @@ export function reviewExtension(r: Replica, file: string, onPick: (id: string) =
     }
     for (const p of pending.get(r) ?? []) {
       if (p.file !== file) continue
-      const a = Y.createAbsolutePositionFromRelativePosition(p.start, r.doc), b = Y.createAbsolutePositionFromRelativePosition(p.end, r.doc)
-      const pa = a && at(sharedPos(a.index)), pb = b && at(sharedPos(b.index)) // Yjs positions, shown in the view
+      const w = placeOfPending(r, p), pa = w && at(sharedPos(w.a)), pb = w && at(sharedPos(w.b)) // Yjs positions, shown in the view
       if (pa != null && pb != null && pb > pa) ranges.push(Decoration.mark({ class: 'cm-review-pending' }).range(pa, pb))
     }
     view.dispatch({ effects: setDecos.of(Decoration.set(ranges, true)) })
@@ -427,18 +432,19 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
   const list = h('div', { class: 'review-list' })
   type Draft = { box: HTMLElement; area: HTMLTextAreaElement; close: () => void; range: Pending }
   const drafts = new Set<Draft>() // comments being written: each in the list where it will be, kept as the list is redrawn
-  const replies = new Map<string, string>() // half-written replies: the list is redrawn whenever anyone comments
-  /** Resolved (by someone else: this browser's own Resolve, Accept and Reject drop the reply) while a
-   *  reply to it was half-written: it stays, with the reply, until that's sent or discarded. */
-  const interrupted = (it: Item) => it.resolved && !!replies.get(it.id)?.trim()
-  /** What's being replied to, as last seen: if someone deletes it meanwhile, it stays in the list,
-   *  saying so, and sending the reply puts the whole thread back. */
-  const replyingTo = new Map<string, { item: Item; stored: Stored; from: number | null }>()
-  const noteReplyingTo = (id: string) => {
-    const item = itemOf(r, id), stored = storedOf(r, id)
-    if (item && stored) replyingTo.set(id, { item, stored, from: rangeOf(r, id)?.from ?? null })
+  /** Half-written replies (the list is redrawn whenever anyone comments), each with what it replies to
+   *  as last seen: if someone deletes that meanwhile, it stays in the list, saying so, and sending the
+   *  reply puts the whole thread back. This browser's own Resolve, Accept, Reject and Delete drop it. */
+  const replies = new Map<string, { text: string; was?: { item: Item; stored: Stored; from: number | null } }>()
+  const writing = (id: string) => !!replies.get(id)?.text.trim()
+  const see = (id: string) => {
+    const item = itemOf(r, id), stored = storedOf(r, id), reply = replies.get(id)
+    if (item && stored && reply) reply.was = { item, stored, from: rangeOf(r, id)?.from ?? null }
   }
-  const deleted = (id: string) => !r.review.has(id) && replyingTo.has(id) && !!replies.get(id)?.trim()
+  /** Resolved by someone else while a reply to it was half-written: it stays, with the reply, until
+   *  that's sent or discarded. */
+  const interrupted = (it: Item) => it.resolved && writing(it.id)
+  const deleted = (id: string) => !r.review.has(id) && !!replies.get(id)?.was && writing(id)
   const dropReplies = (ids: string[]) => { for (const id of ids) replies.delete(id) }
   const resolvedChk = h('input', { type: 'checkbox', 'aria-label': t('Show resolved'), onchange: (e: any) => { showResolved = e.target.checked; render() } })
   // @name mentions (issue #3): the collaborators to pick from, and a filter for the ones naming you
@@ -451,6 +457,7 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
   let anchor: string | null = null
   let shown: Item[] = []
   const bulkUndo = new Y.UndoManager([r.files, r.review], { trackedOrigins: new Set([BULK]), captureTimeout: 0 })
+  bulkUndo.on('stack-item-popped', () => { for (const [f, yt] of r.files) if (yt instanceof Y.Text) reanchor(r.doc, r.review, yt, f) }) // (text put back keeps its comments)
   const bulkBar = h('div', { class: 'ai-bar rbulk', hidden: true })
   const doneBar = h('div', { class: 'ai-bar rbulk', hidden: true })
   const resolveAllBtn = h('button', { title: t('Resolve every open comment'), onclick: () => resolveAll() }, t('Resolve all…')) as HTMLButtonElement
@@ -522,14 +529,13 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
     if (what === 'accept') {
       const n = ids.filter((id) => itemOf(r, id)?.kind === 'suggestion').length
       if (!confirm(tn(n, 'Accept {{n}} suggestion? This changes the text.', 'Accept {{n}} suggestions? This changes the text.'))) return
-      dropReplies(ids)
       const { applied, left } = acceptMany(r, ids)
       did(tn(applied, '{{n}} suggestion accepted.', '{{n}} suggestions accepted.') + (left ? ' ' + tn(left, '{{n}} wasn’t: its text has changed since, so accept it on its own.', '{{n}} weren’t: their text has changed since, so accept them one at a time.') : ''))
     } else {
-      dropReplies(ids)
       const n = resolveMany(r, ids, what)
       did(what === 'resolve' ? tn(n, '{{n}} comment resolved.', '{{n}} comments resolved.') : tn(n, '{{n}} suggestion rejected.', '{{n}} suggestions rejected.'))
     }
+    dropReplies(ids)
     for (const id of ids) selected.delete(id)
     render()
   }
@@ -589,8 +595,7 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
     const yt = r.files.get(sel.file)
     if (!yt) return
     for (const d of [...drafts]) if (!d.area.value.trim()) d.close()
-    const start = Y.createRelativePositionFromTypeIndex(yt, sel.from), end = Y.createRelativePositionFromTypeIndex(yt, sel.to, -1)
-    const range: Pending = { file: sel.file, start, end }
+    const range: Pending = { file: sel.file, start: Y.createRelativePositionFromTypeIndex(yt, sel.from), end: Y.createRelativePositionFromTypeIndex(yt, sel.to, -1) }
     const area = h('textarea', { class: 'review-write', rows: 4, placeholder: t('Write your comment… (@ to mention someone)'), 'aria-label': t('Add a comment') }) as HTMLTextAreaElement
     mentionPicker(area, names)
     const box = h('div', { class: 'rdraft' })
@@ -601,10 +606,7 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
       setPending(r, range, false)
     }
     const entry: Draft = { box, area, close, range }
-    const where = () => {
-      const a = Y.createAbsolutePositionFromRelativePosition(start, r.doc), b = Y.createAbsolutePositionFromRelativePosition(end, r.doc)
-      return a && b && a.type === yt && b.type === yt ? { a: a.index, b: b.index } : null
-    }
+    const where = () => placeOfPending(r, range)
     // the text it's about deleted meanwhile (by anyone): it says so, and is saved where that text was,
     // as a saved comment stays when its text is deleted
     const goneNote = h('div', { class: 'small rnote', hidden: true }, t('The text this comment is about has been deleted: it will go where that text was.'))
@@ -620,17 +622,14 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
       const w = where()
       close()
       if (!w) { alert(t('The text you selected has since been removed.')); return } // (its file, even)
-      const id = w.b > w.a ? addItem(r, 'comment', sel.file, w.a, w.b, text, host.userName()) : addItem(r, 'comment', sel.file, w.a, w.a, text, host.userName(), sel.text)
+      const id = addItem(r, 'comment', sel.file, w.a, Math.max(w.a, w.b), text, host.userName(), w.b > w.a ? undefined : sel.text) // (its text gone: the quote as it was)
       if (id) focus(id)
     }
     area.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save() }
       else if (e.key === 'Escape' && !area.value.trim()) close()
     })
-    const show = () => {
-      const a = Y.createAbsolutePositionFromRelativePosition(start, r.doc), b = Y.createAbsolutePositionFromRelativePosition(end, r.doc)
-      if (a && b && a.type === yt) host.reveal(sel.file, sharedPos(a.index), sharedPos(b.index)) // Yjs positions
-    }
+    const show = () => { const w = where(); if (w) host.reveal(sel.file, sharedPos(w.a), sharedPos(w.b)) } // Yjs positions
     const quote = sel.text.length > 400 ? `${sel.text.slice(0, 400)}…` : sel.text
     box.append(
       h('b', {}, t('Add a comment')),
@@ -656,97 +655,95 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
 
   const when = (at: number) => new Date(at).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })
 
-  function card(it: Item): HTMLElement {
-    const el = cardOf(it)
+  function card(it: Item, found: boolean): HTMLElement {
+    const el = cardOf(it, found)
     el.addEventListener('click', (e) => { if (pick(e, it.id)) e.stopPropagation() }, true) // before the header's "show in the editor"
     return el
   }
 
-  function cardOf(it: Item): HTMLElement {
-    const rg = rangeOf(r, it.id)
+  /** A comment or suggestion; `found`: its text's place is known (its file is there). */
+  function cardOf(it: Item, found: boolean): HTMLElement {
     const go = () => { const now = rangeOf(r, it.id); if (now) host.reveal(it.file, now.from, now.to) } // where it is now: the list isn't redrawn as the text changes
+    const gone = deleted(it.id), cut = !gone && interrupted(it)
     const grow = () => { replyIn.style.height = 'auto'; replyIn.style.height = `${replyIn.scrollHeight + 2}px` }
     const replyIn = h('textarea', { class: 'rreply-in', rows: 1, placeholder: t('Reply…'), 'aria-label': t('Reply'), title: t('Enter to send, Shift+Enter for a new line'), 'data-reply': it.id,
-      oninput: () => { replies.set(it.id, replyIn.value); if (!replyingTo.has(it.id)) noteReplyingTo(it.id); grow() } }) as HTMLTextAreaElement
-    replyIn.value = replies.get(it.id) ?? ''
+      oninput: () => {
+        if (replies.has(it.id)) replies.get(it.id)!.text = replyIn.value
+        else { replies.set(it.id, { text: replyIn.value }); see(it.id) }
+        grow()
+      } }) as HTMLTextAreaElement
+    replyIn.value = replies.get(it.id)?.text ?? ''
     mentionPicker(replyIn, names) // (its keys come before the reply's own Enter-to-send)
     if (replyIn.value) requestAnimationFrame(grow)
+    /** The reply sent: one deleted meanwhile is put back first, as it was (open), with its replies, and one
+     *  resolved meanwhile reopened (a suggestion accepted or rejected meanwhile just gets the reply). A
+     *  suggestion is deleted only when its author takes it back: that one isn't put back. */
+    const send = () => {
+      const text = replyIn.value, was = replies.get(it.id)?.was
+      if (!text.trim() || (gone && it.kind !== 'comment')) return
+      replies.delete(it.id)
+      if (gone && was) restoreItem(r, it.id, was.stored)
+      reply(r, it.id, text, host.userName())
+      replyIn.value = ''
+      if (gone) focus(it.id)
+      else if (it.resolved && it.kind === 'comment') setResolved(r, it.id, false)
+    }
     replyIn.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return
       e.preventDefault()
-      if (!replyIn.value.trim()) return
-      const reopen = it.resolved && it.kind === 'comment' // resolved while this was written: the reply opens it again
-      if (gone) { if (it.kind === 'comment') putBack(); return }
-      replies.delete(it.id)
-      reply(r, it.id, replyIn.value, host.userName())
-      if (reopen) setResolved(r, it.id, false)
-      replyIn.value = ''
-      if (it.resolved && !reopen) render() // (a suggestion accepted or rejected meanwhile: the reply is added, and it goes)
+      send()
     })
-    const gone = deleted(it.id)
-    const cut = !gone && interrupted(it)
-    /** Deleted while you were replying: the thread back as it was (open), with your reply. */
-    const putBack = () => {
-      const was = replyingTo.get(it.id), text = replyIn.value
-      if (!was || !text.trim()) return
-      replies.delete(it.id); replyingTo.delete(it.id)
-      restoreItem(r, it.id, was.stored)
-      reply(r, it.id, text, host.userName())
-      focus(it.id)
-    }
+    const discard = () => { replies.delete(it.id); render() }
     const mine = (run: () => void) => () => { replies.delete(it.id); run() } // resolving it yourself: the reply goes too
-    return h('div', { class: `rcard ${it.kind}${it.merge ? ' merge' : ''} ${it.resolved && !cut && !gone ? 'resolved' : ''}${cut ? 'interrupted' : ''}${gone ? 'gone' : ''} ${it.id === focused ? 'focused' : ''}${selected.has(it.id) ? ' selected' : ''}${mentionsMe(it, host.userName()) ? ' mentions-me' : ''}`, 'data-id': it.id,
+    const note = gone ? (it.kind === 'comment' ? t('Deleted while you were replying. Sending your reply puts it back, with its replies.') : t('Withdrawn while you were replying.'))
+      : !cut ? null
+      : it.kind === 'comment' ? t('Resolved while you were replying: sending your reply reopens it.')
+      : it.outcome === 'accepted' ? t('Accepted while you were replying: your reply can still be sent.')
+      : it.outcome === 'rejected' ? t('Rejected while you were replying: your reply can still be sent.') : t('Withdrawn while you were replying: your reply can still be sent.')
+    const open = !it.resolved && !gone
+    return h('div', { class: `rcard ${it.kind}${it.merge ? ' merge' : ''} ${gone ? 'gone' : cut ? 'interrupted' : it.resolved ? 'resolved' : ''} ${it.id === focused ? 'focused' : ''}${selected.has(it.id) ? ' selected' : ''}${mentionsMe(it, host.userName()) ? ' mentions-me' : ''}`, 'data-id': it.id,
       'aria-selected': host.writable && !it.resolved ? String(selected.has(it.id)) : null },
-      h('div', { class: 'rhead', onclick: () => { anchor = it.id; go() }, title: rg ? t('Show in the editor') : t('The text it referred to was deleted') },
+      h('div', { class: 'rhead', onclick: () => { anchor = it.id; go() }, title: found ? t('Show in the editor') : t('The text it referred to was deleted') },
         h('span', { class: 'rkind' }, it.merge ? t('⚠ Check merge') : it.kind === 'comment' ? t('💬 Comment') : t('✎ Suggestion')),
         h('span', { class: 'rloc' }, it.file), h('span', { class: 'muted small' }, ' · ', author(it.by, it.signed), ` · ${when(it.at)}`)),
       it.kind === 'comment'
         ? h('div', {}, h('div', { class: 'rquote' }, it.quote.slice(0, 300)), h('div', { class: 'rtext' }, it.merge ? mergeText(it.by, it.merge) : it.text))
         : suggestionDiff(it.quote, it.text),
-      // a comment is deleted only by someone choosing to; a suggestion also goes (or, with replies, closes
-      // without accept or reject) when its author takes it back by typing: that one isn't put back
-      gone ? h('div', { class: 'small rnote' }, it.kind === 'comment' ? t('Deleted while you were replying. Sending your reply puts it back, with its replies.') : t('Withdrawn while you were replying.'))
-        : cut ? h('div', { class: 'small rnote' }, it.kind === 'comment' ? t('Resolved while you were replying: sending your reply reopens it.')
-        : it.outcome === 'accepted' ? t('Accepted while you were replying: your reply can still be sent.')
-        : it.outcome === 'rejected' ? t('Rejected while you were replying: your reply can still be sent.') : t('Withdrawn while you were replying: your reply can still be sent.'))
-        : it.resolved ? h('div', { class: 'muted small' }, it.outcome ? (it.outcome === 'accepted' ? t('Suggestion accepted') : t('Suggestion rejected')) : t('Resolved')) : null,
+      note ? h('div', { class: 'small rnote' }, note)
+        : it.resolved ? h('div', { class: 'muted small' }, it.outcome === 'accepted' ? t('Suggestion accepted') : it.outcome === 'rejected' ? t('Suggestion rejected') : t('Resolved')) : null,
       ...it.replies.map((rp) => h('div', { class: 'rreply' }, h('b', {}, author(String(rp.by).slice(0, 64), rp.signed)), ` ${rp.text}`, h('span', { class: 'muted small' }, ` · ${when(rp.at)}`))),
-      host.writable && gone ? h('div', { class: 'ractions' }, replyIn,
-        it.kind === 'comment' ? h('button', { class: 'primary', onclick: putBack }, t('Put it back')) : null,
-        h('button', { onclick: () => { replies.delete(it.id); render() } }, t('Discard reply')))
-      : host.writable ? h('div', { class: 'ractions' },
-        it.resolved && !cut ? h('button', { onclick: () => setResolved(r, it.id, false) }, t('Reopen')) : replyIn,
-        cut ? h('button', { onclick: () => { replies.delete(it.id); render() } }, t('Discard reply')) : null,
-        !it.resolved && it.kind === 'suggestion' ? h('button', { class: 'primary', onclick: mine(() => { const m = accept(r, it.id); if (m) alert(m) }) }, t('Accept')) : null,
-        !it.resolved && it.kind === 'suggestion' ? h('button', { onclick: mine(() => setResolved(r, it.id, true, 'rejected')) }, t('Reject')) : null,
-        !it.resolved && it.kind === 'comment' ? h('button', { onclick: mine(() => setResolved(r, it.id, true)) }, t('Resolve')) : null,
-        h('button', { class: 'icon', title: t('Delete'), 'aria-label': t('Delete'), onclick: () => { if (confirm(t('Delete this for everyone?'))) { replies.delete(it.id); removeItem(r, it.id) } } }, '✕')) : null)
+      host.writable ? h('div', { class: 'ractions' },
+        it.resolved && !note ? h('button', { onclick: () => setResolved(r, it.id, false) }, t('Reopen')) : replyIn,
+        gone && it.kind === 'comment' ? h('button', { class: 'primary', onclick: send }, t('Put it back')) : null,
+        note ? h('button', { onclick: discard }, t('Discard reply')) : null,
+        open && it.kind === 'suggestion' ? h('button', { class: 'primary', onclick: mine(() => { const m = accept(r, it.id); if (m) alert(m) }) }, t('Accept')) : null,
+        open && it.kind === 'suggestion' ? h('button', { onclick: mine(() => setResolved(r, it.id, true, 'rejected')) }, t('Reject')) : null,
+        open && it.kind === 'comment' ? h('button', { onclick: mine(() => setResolved(r, it.id, true)) }, t('Resolve')) : null,
+        gone ? null : h('button', { class: 'icon', title: t('Delete'), 'aria-label': t('Delete'), onclick: () => { if (confirm(t('Delete this for everyone?'))) { replies.delete(it.id); removeItem(r, it.id) } } }, '✕')) : null)
   }
 
   function render() {
-    for (const id of [...replyingTo.keys()]) {
-      if (!replies.get(id)?.trim()) replyingTo.delete(id)
-      else if (r.review.has(id)) noteReplyingTo(id)
+    for (const [id, reply] of [...replies]) {
+      if (!reply.text.trim()) replies.delete(id)
+      else if (r.review.has(id)) see(id) // (as last seen, for putting it back)
     }
-    const gone = [...replyingTo.keys()].filter(deleted).map((id) => replyingTo.get(id)!.item)
+    const gone = [...replies.keys()].filter(deleted).map((id) => replies.get(id)!.was!.item)
     const items = [...allItems(r).filter((i) => (showResolved || !i.resolved || interrupted(i)) && (!onlyMine || mentionsMe(i, host.userName()))), ...gone]
-    // in the order the document reads (following \\input), not by file name; a comment whose text has
-    // gone, at the end of its file
+    // in the order the document reads (following \\input), not by file name, with the comments being written
+    // among them, where each will be once saved (after any on the same spot); one whose text has gone, at the
+    // end of its file
     const place = readingOrder(r)
-    const at = new Map(items.map((i) => [i.id, place(i.file, (deleted(i.id) ? replyingTo.get(i.id)!.from : rangeOf(r, i.id)?.from) ?? Number.MAX_SAFE_INTEGER)])) // each found once
-    items.sort((a, b) => byReading(at.get(a.id)!, at.get(b.id)!))
-    shown = items
+    const key = (file: string, from: number | null | undefined) => place(file, from ?? Number.MAX_SAFE_INTEGER)
+    const rows = [
+      ...items.map((i) => {
+        const gone = deleted(i.id), rg = gone ? null : rangeOf(r, i.id)
+        return { item: i, key: key(i.file, gone ? replies.get(i.id)!.was!.from : rg?.from), el: () => card(i, !!rg) }
+      }),
+      ...[...drafts].map((d) => ({ item: null, key: key(d.range.file, placeOfPending(r, d.range)?.a), el: () => d.box })),
+    ].sort((a, b) => byReading(a.key, b.key)) // (stable: a draft after the comments on its spot)
+    shown = rows.flatMap((x) => x.item ? [x.item] : [])
     renderBulk()
     resolveAllBtn.disabled = !allItems(r).some((i) => i.kind === 'comment' && !i.resolved)
-    // comments being written go among the others, where each will be once saved (after any on the same spot)
-    const draftAt = (d: Draft) => {
-      const a = Y.createAbsolutePositionFromRelativePosition(d.range.start, r.doc)
-      return place(d.range.file, a && a.type === r.files.get(d.range.file) ? a.index : Number.MAX_SAFE_INTEGER)
-    }
-    const rows: { el: () => HTMLElement; key: number[] }[] = [
-      ...items.map((i) => ({ el: () => card(i), key: at.get(i.id)! })),
-      ...[...drafts].map((d) => ({ el: () => d.box, key: draftAt(d) })),
-    ].sort((a, b) => byReading(a.key, b.key)) // (stable: a draft after the comments on its spot)
     const typing = document.activeElement instanceof HTMLTextAreaElement && list.contains(document.activeElement) ? document.activeElement : null
     const caret = [typing?.selectionStart ?? 0, typing?.selectionEnd ?? 0] as const, typingIn = typing?.getAttribute('data-reply')
     const top = list.scrollTop
@@ -758,10 +755,12 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
         ? t('No open comments or suggestions. Select text in the editor and choose 💬 Comment, or turn on ✎ Suggest mode and type.')
         : t('No open comments or suggestions.'))]))
     list.scrollTop = top
-    const pinned = pin && (pin.id ? list.querySelector<HTMLElement>(`.rcard[data-id="${CSS.escape(pin.id)}"]`) : pin.el)
-    if (pin && pinned?.isConnected) list.scrollTop += pinned.getBoundingClientRect().top - pin.y
-    // carry on where they were: a reply (its box is made again) or a comment being written (moved)
-    const again = typingIn ? list.querySelector<HTMLTextAreaElement>(`[data-reply="${CSS.escape(typingIn)}"]`) : typing?.isConnected ? typing : null
+    // a card is made again (found by its id), a draft moved
+    const same = <T extends Element>(el: T | null, attr: string, id: string | null | undefined) => id ? list.querySelector<T>(`[${attr}="${CSS.escape(id)}"]`) : el?.isConnected ? el : null
+    const pinned = pin && same(pin.el, 'data-id', pin.id)
+    if (pin && pinned) list.scrollTop += pinned.getBoundingClientRect().top - pin.y
+    // carry on where they were: in a reply, or a comment being written
+    const again = same(typing, 'data-reply', typingIn)
     if (again && document.activeElement !== again) {
       again.focus({ preventScroll: true })
       again.setSelectionRange(...caret)

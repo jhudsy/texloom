@@ -255,8 +255,8 @@ export function reanchor(doc: Y.Doc, review: Y.Map<any>, yt: Y.Text, file: strin
   }
   if (moved.length) doc.transact(() => {
     for (const [m, { a, b }] of moved) {
-      m.set('start', Y.encodeRelativePosition(Y.createRelativePositionFromTypeIndex(yt, a)))
-      m.set('end', Y.encodeRelativePosition(Y.createRelativePositionFromTypeIndex(yt, b, -1)))
+      const { start, end } = anchors(yt, a, b) // (as stored by addItem: there's text between them)
+      m.set('start', start); m.set('end', end)
     }
   })
 }
