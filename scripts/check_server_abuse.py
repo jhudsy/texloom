@@ -181,6 +181,32 @@ async def texlive(tmp: Path) -> None:
         check("a format number too long to read is just a miss", r.status == 404, r.status)
 
 
+async def texlive_maps(tmp: Path) -> None:
+    """A package's font maps (execute addMap, as updmap adds them) are named with each of its files; served as v2 too."""
+    record = ("name fonty\nexecute addMap Fonty.map\nexecute addMixedMap FontyMixed.map\nexecute AddFormat name=x\n"
+              "containerchecksum abc\ncontainersize 10\nrunfiles size=1\n RELOC/fonts/tfm/fonty/fonty.tfm\n"
+              "\nname plain\ncontainerchecksum abc\ncontainersize 10\nrunfiles size=1\n RELOC/tex/latex/plain/plain.sty")
+    check("the index reads a package's font maps", [r[4] for r in parse_tlpdb(record)] == [["Fonty.map", "FontyMixed.map"], []])
+    root = tmp / "texlive-maps"
+    root.mkdir()
+    tl = TexLive(root)
+    tl._write_index(record, "https://mirror.example/")
+    for path in ("fonts/tfm/fonty/fonty.tfm", "tex/latex/plain/plain.sty"):
+        (root / "texmf" / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / "texmf" / path).write_bytes(b"x")
+    tl.db.execute("UPDATE pkgs SET installed=1")
+    app = web.Application()
+    app.router.add_get("/texlive/{year}/{fmt}/{name}", tl.handle)
+    app.router.add_get("/texlive/{year}/v2/{fmt}/{name}", tl.handle)
+    async with TestClient(TestServer(app)) as c:
+        r = await c.get(f"/texlive/{YEAR}/v2/3/fonty")
+        check("a font's file names its package's maps", r.status == 200 and r.headers.get("X-TeXLive-Maps") == "Fonty.map FontyMixed.map",
+              (r.status, r.headers.get("X-TeXLive-Maps")))
+        r = await c.get(f"/texlive/{YEAR}/26/plain.sty")
+        check("a package without maps names none (and the path from before still works)", r.status == 200 and "X-TeXLive-Maps" not in r.headers, r.status)
+    check("the endpoint offered is v2", tl.info()["endpoint"] == f"/texlive/{YEAR}/v2")
+
+
 async def texlive_old_index(tmp: Path) -> None:
     """An index of an older layout (before the cache was counted on disk) is dropped with the files cached beside
     it, and the server starts again from nothing, rather than failing to read it."""
@@ -596,7 +622,7 @@ async def addresses(tmp: Path) -> None:
 
 
 async def main() -> int:
-    for name, part in (("Revocations", revocations), ("TeX Live", texlive), ("TeX Live fetches", texlive_fetches), ("TeX Live, an older index", texlive_old_index), ("Ids", ids),
+    for name, part in (("Revocations", revocations), ("TeX Live", texlive), ("TeX Live fetches", texlive_fetches), ("TeX Live, an older index", texlive_old_index), ("TeX Live font maps", texlive_maps), ("Ids", ids),
                        ("Connections", connections), ("Apps too old", too_old), ("Unsigned messages", unsigned), ("Memory", memory),
                        ("Private servers", private), ("Allowances", quota), ("Replays", replays), ("Resends", resends), ("Project lists", lists),
                        ("Request bodies and headers", bodies),

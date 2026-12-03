@@ -6,7 +6,8 @@ miss it remembers. This module answers those requests for the whole of TeX Live 
 installing it: it keeps TeX Live's package index (texlive.tlpdb) in SQLite, and the first
 time a file is asked for it downloads that one package from a mirror, checks it against
 the SHA-512 in the index, and unpacks only that package's run files. Disk grows with what
-people use, within a cap.
+people use, within a cap. Each file served names the font maps its package adds to pdftex.map
+(X-TeXLive-Maps), which the engine puts in its own (deploy/patch-busytex.py, "font maps").
 
 The year must be the engine's (its formats are built from that release's sources), so the
 index comes from that year's repository: the live one while it is current, the historic
@@ -105,8 +106,12 @@ def safe_path(p: str) -> bool:
     return bool(p) and "\\" not in p and "\0" not in p and all(x not in ("", ".", "..") for x in parts)
 
 
+MAP_RE = re.compile(r"^execute add(?:Mixed)?Map ([A-Za-z0-9._+-]{1,255}\.map)$")
+
+
 def parse_tlpdb(text: str):
-    """Yield (package, sha512, size, [run file paths relative to texmf-dist]) per package."""
+    """Yield (package, sha512, size, [run file paths relative to texmf-dist], [font map files]) per package.
+    The maps are the ones TeX Live's updmap would add to pdftex.map when the package is installed."""
     for rec in text.split("\n\n"):
         lines = rec.split("\n")
         if not lines or not lines[0].startswith("name "):
@@ -114,7 +119,7 @@ def parse_tlpdb(text: str):
         name = lines[0][5:].strip()
         if "." in name:  # platform binaries (name.x86_64-linux) and the like
             continue
-        sha, size, run, in_run = None, 0, [], False
+        sha, size, run, maps, in_run = None, 0, [], [], False
         for line in lines[1:]:
             if line.startswith(" "):
                 if in_run:
@@ -128,8 +133,10 @@ def parse_tlpdb(text: str):
                 sha = line.split()[1]
             elif line.startswith("containersize "):
                 size = int(line.split()[1])
+            elif m := MAP_RE.match(line):
+                maps.append(m.group(1))
         if sha and run:
-            yield name, sha, size, run
+            yield name, sha, size, run, maps
 
 
 class TexLive:
@@ -141,6 +148,7 @@ class TexLive:
         self.extra_mirrors = [m.rstrip("/") + "/" for m in (extra_mirrors or [])]
         self.db: sqlite3.Connection | None = None
         self.meta: dict = {}
+        self.maps: dict[str, list[str]] = {}  # package -> the font maps it adds to pdftex.map
         self.locks: dict[str, asyncio.Lock] = {}
         self.jobs: dict[str, asyncio.Task] = {}
         self.slots = asyncio.Semaphore(3)  # packages downloading at once
@@ -185,6 +193,10 @@ class TexLive:
             for (pkg,) in self.db.execute("SELECT name FROM pkgs WHERE installed=1 AND bytes=0").fetchall():
                 self.db.execute("UPDATE pkgs SET bytes=? WHERE name=?", (self._on_disk(pkg), pkg))
         self.used = self.db.execute("SELECT COALESCE(SUM(bytes), 0) FROM pkgs WHERE installed=1").fetchone()[0]
+        self.maps = defaultdict(list)  # an index from before the maps were kept has none until the next --texlive-init
+        if self.db.execute("SELECT 1 FROM sqlite_master WHERE name='maps'").fetchone():
+            for pkg, name in self.db.execute("SELECT pkg, name FROM maps"):
+                self.maps[pkg].append(name)
         self.last_used = dict(self.db.execute("SELECT name, used FROM pkgs WHERE installed=1"))
 
     def _on_disk(self, pkg: str) -> int:
@@ -285,17 +297,20 @@ class TexLive:
                                bytes INTEGER NOT NULL DEFAULT 0,  -- its files on disk, once installed
                                used REAL NOT NULL DEFAULT 0);     -- when last served (for eviction)
             CREATE TABLE files (base TEXT NOT NULL, path TEXT NOT NULL, pkg TEXT NOT NULL);
+            CREATE TABLE maps (pkg TEXT NOT NULL, name TEXT NOT NULL);  -- font maps updmap would add (execute addMap)
         """)
         old: dict[str, tuple[int, float]] = {}
         if self.db is not None:  # keep what is installed already
             old = {r[0]: (r[1], r[2]) for r in self.db.execute("SELECT name, bytes, used FROM pkgs WHERE installed=1")}
         n = 0
-        for name, sha, size, run in parse_tlpdb(text):
+        for name, sha, size, run, maps in parse_tlpdb(text):
             had = old.get(name)
             db.execute("INSERT INTO pkgs VALUES (?,?,?,?,?,?)", (name, sha, size, int(had is not None), *(had or (0, 0.0))))
             db.executemany("INSERT INTO files VALUES (?,?,?)", [(p.rsplit("/", 1)[-1], p, name) for p in run])
+            db.executemany("INSERT INTO maps VALUES (?,?)", [(name, m) for m in maps])
             n += len(run)
         db.execute("CREATE INDEX files_base ON files(base)")
+        db.execute("CREATE INDEX maps_pkg ON maps(pkg)")
         db.commit()
         db.close()
         new.replace(self.root / "index.db")
@@ -502,14 +517,23 @@ class TexLive:
             if not f.is_file():
                 return self._miss()
         self._touch(pkg)
-        return web.FileResponse(f, headers={
+        headers = {
             "Cache-Control": "public, max-age=31536000, immutable",  # the URL names the release
             "Content-Type": "application/octet-stream",
-        })
+        }
+        if maps := self.maps.get(pkg):
+            # The engine's pdftex.map was made from the release's first image, so it lacks fonts added or renamed
+            # by later updates (Source Sans 3, in sourcesans 3.2): pdfTeX then knows a font's metrics but not its
+            # Type 1 file, and stops. The engine fetches these maps and puts them in (deploy/patch-busytex.py).
+            headers["X-TeXLive-Maps"] = " ".join(maps)
+        return web.FileResponse(f, headers=headers)
 
     @staticmethod
     def _miss() -> web.Response:
         return web.Response(status=404, headers={"Cache-Control": "public, max-age=86400"})
 
     def info(self) -> dict | None:
-        return {"endpoint": f"/texlive/{YEAR}", "year": YEAR} if self.ready else None
+        # v2: responses name their package's font maps (X-TeXLive-Maps). A new path, since browsers keep the files
+        # they fetched (the URL names the release): those from before would be used without it. /texlive/<year>/… is
+        # still served, to open copies of the app from before.
+        return {"endpoint": f"/texlive/{YEAR}/v2", "year": YEAR} if self.ready else None

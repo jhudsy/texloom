@@ -91,12 +91,66 @@ ENV_DOTDIR = """            TEXLIVE_REMOTE_ENDPOINT: '',
         };
 """
 
+# The engine's pdftex.map (which XeLaTeX's xdvipdfmx reads too) was made with updmap from the release's first image,
+# but files fetched from the server come from TeX Live as it is now: a font package updated since (sourcesans 3.2,
+# whose fonts are now SourceSans3-…) has metrics pdfTeX finds and no map line for them, so pdfTeX looks for a bitmap
+# font, can't make one ("mktexpk … fork(): Function not implemented") and stops. The server names the font maps a file's package adds
+# (X-TeXLive-Maps, from TeX Live's index); fetch each once and put its lines in pdftex.map, in place of any for the same
+# fonts. The bundled tree can't be written to, so the new pdftex.map is a copy in /tmp/texloom_maps, which kpathsea
+# looks in first (TEXFONTMAPS, below). pdfTeX looks fonts up in it as it writes them out, at the end, so even a package
+# first used on the last page is in time.
+SAVED = """              if (xhr.status === 200 && xhr.response && xhr.response.byteLength > 0)
+                  return KPSE_REMOTE.register(name, format, new Uint8Array(xhr.response));
+"""
+SAVED_MAPS = """              if (xhr.status === 200 && xhr.response && xhr.response.byteLength > 0) {
+                  var saved = KPSE_REMOTE.register(name, format, new Uint8Array(xhr.response));
+                  // texloom patch: font maps (a package's current maps put in pdftex.map)
+                  var mapsDone = KPSE_REMOTE.texloomMaps = KPSE_REMOTE.texloomMaps || {};
+                  var bundledMap = '/texlive/texmf-dist/texmf-var/fonts/map/pdftex/updmap/pdftex.map', pdftexMap = '/tmp/texloom_maps/pdftex.map';
+                  var firstField = function (line) { var f = line.trim().split(/\\s+/)[0]; return f && !/^[%#*;]/.test(f) ? f : null; };
+                  var toBytes = function (text) { var out = new Uint8Array(text.length); for (var i = 0; i < text.length; i++) out[i] = text.charCodeAt(i) & 255; return out; };
+                  var toText = function (bytes) { var text = ''; for (var i = 0; i < bytes.length; i += 8192) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192)); return text; };
+                  (xhr.getResponseHeader('X-TeXLive-Maps') || '').split(/\\s+/).forEach(function (map) {
+                      if (!/^[A-Za-z0-9._+-]+\\.map$/.test(map) || mapsDone[map]) return;
+                      mapsDone[map] = 1;
+                      var req = new XMLHttpRequest();
+                      req.open('GET', endpoint + (endpoint.endsWith('/') ? '' : '/') + '11/' + encodeURIComponent(map), false);
+                      req.timeout = 30000;
+                      req.overrideMimeType('text/plain; charset=x-user-defined');
+                      try { req.send(); } catch (e) { return; }
+                      if (req.status !== 200 || !req.responseText) return;
+                      var lines = req.responseText.split('\\n'), fonts = {};
+                      lines.forEach(function (line) { var f = firstField(line); if (f) fonts[f] = 1; });
+                      try {
+                          if (!FS.analyzePath(pdftexMap).exists) { try { FS.mkdir('/tmp/texloom_maps'); } catch (e) { } FS.writeFile(pdftexMap, FS.readFile(bundledMap)); }
+                          var old = toText(FS.readFile(pdftexMap)).split('\\n');
+                          var kept = old.filter(function (line) { var f = firstField(line); return !f || !(f in fonts); });
+                          FS.writeFile(pdftexMap, toBytes(kept.join('\\n') + '\\n% ' + map + ' (texloom: as TeX Live has it now)\\n' + lines.join('\\n') + '\\n'));
+                      } catch (e) { }
+                  });
+                  return saved;
+              }
+"""
+
+# Where kpathsea looks for font maps: the updated pdftex.map above first, then as before (the trailing ":" stands for
+# texmf.cnf's TEXFONTMAPS).
+ENV_MAPS = """            TEXMFDOTDIR: '.:' + this.project_dir
+        };
+"""
+ENV_MAPS_PATH = """            TEXMFDOTDIR: '.:' + this.project_dir,
+            // texloom patch: font maps path (the updated pdftex.map first)
+            TEXFONTMAPS: '/tmp/texloom_maps:'
+        };
+"""
+
 PATCHES = [
     # (file, name, [texts it replaces], new text)
     ("busytex/busytex_biber.js", "bib files in folders v2", [ORIGINAL], V2),
     ("busytex/busytex_biber.js", "biber accents", [ARGV], ARGV_NODECODE),
     ("busytex/busytex.js", "fetch notice", [FETCH], FETCH_NOTICE),
+    ("busytex/busytex.js", "font maps", [SAVED], SAVED_MAPS),
     ("busytex/busytex_pipeline.js", "project top searched", [ENV], ENV_DOTDIR),
+    ("busytex/busytex_pipeline.js", "font maps path", [ENV_MAPS], ENV_MAPS_PATH),
 ] + [(f"busytex/texlive-{level}.js", "download size", [TOTAL], TOTAL_PACKAGE) for level in ("basic", "recommended", "extra")]
 
 

@@ -859,7 +859,7 @@ them (and a third as a plain collaborator); with `TEXLOOM_NO_TURNS=1` it shows t
    Worker. The engine is about 32 MB plus the 93 MB basic package set, preloaded and cached
    in IndexedDB per site (downloaded once per browser). **Everything else in TeX Live comes
    on demand** (`server/texlive.py`): the engine asks for any file it lacks as
-   `GET /texlive/<year>/<kpathsea format>/<name>` (200 = the file, 404 = a miss it
+   `GET /texlive/<year>/v2/<kpathsea format>/<name>` (200 = the file, 404 = a miss it
    remembers). The server keeps TeX Live's package index (`texlive.tlpdb`, ~187,000 run
    files) in SQLite, maps the request to a path the way kpathsea would (per-format folders
    and suffixes), and the first time a file is wanted downloads its package from a mirror,
@@ -874,7 +874,13 @@ them (and a third as a plain collaborator); with `TEXLOOM_NO_TURNS=1` it shows t
    404 as a miss. Files are served with a one-year immutable cache (the URL names the
    release), and the service worker keeps them for offline use. The year must be the engine's: its formats are built from that release, so
    the index comes from that year's repository (the live tlnet while current, the
-   historic `tlnet-final` afterwards). **Mirrors:** one is pinned when the index is built;
+   historic `tlnet-final` afterwards). **Font maps:** the engine's `pdftex.map` comes from the
+   release's first image, so a font package updated since (Source Sans 3) has fonts it doesn't
+   list, and pdfTeX looks for bitmap versions instead and stops. Each file served names the font maps
+   its package adds (`X-TeXLive-Maps`, from the index's `execute addMap` lines); the engine
+   (`deploy/patch-busytex.py`) fetches each once and puts its lines in a copy of `pdftex.map`
+   that kpathsea looks in first. (`v2` in the path is for this: files cached before it lacked
+   the header.) **Mirrors:** one is pinned when the index is built;
    if it fails or holds another version of a package (checksum mismatch), the CTAN
    redirector is tried (three times, a different mirror each), then any `--texlive-mirror`;
    if all differ, the index is refreshed from another mirror (at most every 10 minutes).
