@@ -237,8 +237,9 @@ project's `\newcommand`, `\def` and `\DeclareMathOperator` macros (Settings turn
 - **Left panel:** **Files**, **Search** (match case, whole words, regular expressions with
   `$1`), and **Outline** (sections in document order through `\input`/`\include`, with word
   counts: see **Word counts** below).
-- **Right panel:** **PDF**, **Assistant**, **Review** (comments and suggestions: reply,
-  resolve, accept, reject) and **History** (versions, compare, restore, "who wrote this").
+- **Right panel:** **PDF**, **Assistant** (once one is set up: see [Assistant](#assistant)), **Review** (comments
+  and suggestions: reply, resolve, accept, reject) and **History** (versions, compare, restore, "who wrote this").
+  A project always opens on the PDF.
 - **Files:** the tree has folders. **New** (file, folder, reference, import) and **Upload** work in the selected folder,
   you can drag to move, and dropping files or whole folders from your computer onto a folder uploads them
   there (you're asked first if files would be replaced, or if it's a very large amount).
@@ -806,7 +807,9 @@ decide when to ask you first. `write_file` and `edit_file` are marked destructiv
 ## Assistant
 
 The **Assistant** tab next to the PDF is a chat that works on the project like a
-collaborator:
+collaborator. It's set up in **Settings ▸ Integrations ▸ Assistant**, for your browser rather than the project,
+and the tab (with **Ask the Assistant** on compile errors and **Ask the assistant** in the editor's right-click
+menu) appears once a provider is set up, in every project you open there:
 - it can list, read and search files, read the comments and suggestions in the Review tab and reply to or resolve them, make targeted edits, create or delete files,
   compile, and read the compile log;
 - with **Ask before applying edits** (the default), each change appears word by word, like a
@@ -817,7 +820,8 @@ collaborator:
 
 ### Providers
 
-Set providers up under ⚙ (a key, or a server of your own); the tab's picker then offers the
+Set providers up in Settings ▸ Integrations or, once the tab is there, under its ⚙ (a key, or a server of your
+own); the tab's picker then offers the
 models of every provider that's set up, grouped by provider, and choosing one switches to it.
 The models are the provider's own list, asked for when it's set up and whenever the panel opens;
 ⟳ asks again.
@@ -868,7 +872,7 @@ edits** is on, each call shows the tool and its arguments and waits for **Allow*
 **Trusted**. Its tools are named after the server, so they can't stand in for the built-in ones, and
 **What the assistant is sent…** lists them with their size.
 
-**Use an AI agent on your computer…** in the tab shows how to connect a tool you already use through
+**Use an AI agent on your computer…** (in Settings ▸ Integrations ▸ Assistant, and in the tab) shows how to connect a tool you already use through
 [MCP](#agents-mcp) instead, such as Claude Code. It runs under your own account with that tool, so it
 needs no API key here. It's separate from the tab: you talk to the tool in its own window, and its work
 shows up in the project under its name.

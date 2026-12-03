@@ -13,6 +13,7 @@ import { githubSection, gitStatus } from './githubui'
 import { linkOf as gitLink } from './github'
 import { dropboxSection, dropboxStatus } from './dropboxui'
 import { integrationCard } from './integrationcard'
+import { assistantSection, assistantStatus } from './assistant/setup'
 import { serverInfo } from './servers'
 import { usageBox } from './usage'
 import { moveCodeDialog } from './movecode'
@@ -132,7 +133,7 @@ const TAB_KEY = 'texloom.settingsTab'
 export interface FolderSync { name: () => string | null; choose: () => Promise<void>; stop: () => Promise<void> }
 
 /** Project (shared) + device (local) + your own settings, in tabs; `open` picks the tab (else the last one used). */
-export async function settingsDialog(r: Replica, link: string, onDevice: (d: Device) => void, folderSync: FolderSync | null, onRemove: () => Promise<void>, open?: SettingsTab) {
+export async function settingsDialog(r: Replica, link: (write: boolean) => string, onDevice: (d: Device) => void, folderSync: FolderSync | null, onRemove: () => Promise<void>, open?: SettingsTab) {
   const d = prefs.device(r.keys.project)
   const w = r.keys.writable
   const texFiles = [...r.files.keys()].filter((p) => p.endsWith('.tex')).sort()
@@ -265,13 +266,14 @@ export async function settingsDialog(r: Replica, link: string, onDevice: (d: Dev
       folderSync ? null : h('p', { class: 'muted small' }, !w
         ? t('This link is read-only, so this browser doesn’t keep a folder in sync.')
         : t('This browser can’t keep a folder in sync itself: only Chrome, Edge and other Chromium browsers on a computer can, not Safari or Firefox (in Brave, turn on “File System Access API” in brave://flags). The TeXLoom app works whichever browser you use:')),
-      folderHelp(r, link),
+      folderHelp(r, link(w)),
     ] },
     integrations: { label: t('Integrations'), body: () => [
       whose(t('Your accounts are yours alone and stay with you; what a project links to is shared with everyone in it.')),
       integrationCard('Zotero', () => zoteroStatus(r), zoteroSection(r, () => prefs.name, w)),
       integrationCard(t('Git repositories'), () => gitStatus(r), githubSection(r, () => prefs.name, w)),
       integrationCard('Dropbox', () => dropboxStatus(r), dropboxSection(r, () => prefs.name, w)),
+      integrationCard(t('Assistant'), assistantStatus, assistantSection({ writable: w, link })),
     ] },
     you: { label: t('You'), body: () => [
       whose(t('Yours, in every project in this browser.')),

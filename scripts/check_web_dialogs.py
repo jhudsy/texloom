@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """The arXiv / journal download's dialog (web/src/submitdialog.ts) and the keyboard shortcuts list
-(web/src/shortcuts.ts), in headless Chromium (issue 21); and a project's first-time setup closing only with Start.
+(web/src/shortcuts.ts), in headless Chromium (issue 21); a project's first-time setup closing only with Start; and the
+right-hand panel: a project opens on the PDF, and the Assistant tab is there only once an assistant is set up in this
+browser (in Settings ▸ Integrations), as are the ways to ask it.
 
 What goes in the .zip is checked by `npm run check-submission`; this is the dialog around it: it lists
 what goes in and what's left out, and changes the list as its boxes are ticked; the .zip it downloads
@@ -169,7 +171,72 @@ def main() -> None:
         fresh.wait_for_timeout(500)
         s.check("Enter in the name starts the project, with the name kept", setup.count() == 0 and fresh.evaluate("() => localStorage.getItem('texloom.name')") == "Ada",
                 str(fresh.evaluate("() => localStorage.getItem('texloom.name')")))
+
+        panel_and_assistant(s)
         s.done()
+
+
+def panel_and_assistant(s: webcheck.Session) -> None:
+    page = s.project(FILES)
+    tab = lambda name: page.locator("section.right button.tab", has_text=name)
+    active = lambda: page.locator("section.right button.tab.active").inner_text()
+    ai = tab("Assistant")
+    s.check("a project opens on the PDF", active() == "PDF", active())
+    s.check("with no assistant set up, there's no Assistant tab", ai.is_hidden())
+
+    def ask_in_menu() -> bool:
+        page.locator(".cm-content").click()
+        page.keyboard.press(f"{MOD}+a")
+        page.locator(".cm-content").click(button="right", position={"x": 20, "y": 8})
+        page.locator(".ctxmenu").wait_for(timeout=3000)
+        there = page.locator(".ctxmenu [role=menuitem]", has_text="Ask the assistant").count() == 1
+        page.keyboard.press("Escape")
+        return there
+    s.check("nor Ask the assistant in the editor's menu", not ask_in_menu())
+
+    tab("History").click()
+    page.reload()
+    page.wait_for_function("() => window.__texloom?.r?.synced", timeout=60000)
+    s.check("opened again after another tab was left showing, it's on the PDF again", active() == "PDF", active())
+
+    # set up in Settings ▸ Integrations: a model server of one's own (answered here)
+    page.route("https://models.test/**", lambda route: route.fulfill(
+        json={"data": [{"id": "tiny-model"}]}, headers={"Access-Control-Allow-Origin": "*"}))
+    page.locator("button.gearbtn").click()
+    settings = page.locator("dialog[open]").last
+    settings.locator("button", has_text="Integrations").click()
+    card = settings.locator("details.icard", has_text="Assistant")
+    s.check("Settings ▸ Integrations has the assistant, not set up", "Not set up" in card.locator("summary").inner_text(), card.locator("summary").inner_text())
+    card.locator("summary").click()
+    card.locator("button", has_text="Set up the assistant").click()
+    dlg = page.locator("dialog[open]:not(.tabbed)", has_text="Assistant settings")
+    dlg.wait_for(timeout=3000)
+    dlg.locator("select[aria-label=Provider]").select_option("selfhosted")
+    dlg.locator(".provider-box input").first.fill("https://models.test/v1")
+    dlg.locator("button", has_text="Connect").click()
+    try:
+        dlg.locator(".provider-box", has_text="Set up: 1 model").wait_for(timeout=5000)
+    except Exception:  # noqa: BLE001
+        pass
+    s.check("set up there", "Set up: 1 model" in dlg.inner_text(), dlg.inner_text()[:400])
+    dlg.locator("button", has_text="Save").click()
+    page.wait_for_timeout(1200)  # (a card's status line is asked again each second)
+    s.check("the card says which", "Self-hosted" in card.locator("summary").inner_text() and "Assistant settings" in card.inner_text(),
+            card.inner_text()[:300])
+    s.check("and the Assistant tab is there", ai.is_visible())
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(200)
+    s.check("and Ask the assistant in the editor's menu", ask_in_menu())
+    ai.click()
+    s.check("the tab offers its model", "tiny-model" in page.locator("select.model").inner_text())
+
+    # removed from the tab's own ⚙: the tab goes, and the PDF shows
+    page.locator("button[aria-label='Assistant settings']").click()
+    dlg.wait_for(timeout=3000)
+    dlg.locator("button", has_text="Remove").click()
+    page.wait_for_timeout(200)
+    s.check("removing the only one set up takes the tab away, back to the PDF", ai.is_hidden() and active() == "PDF", active())
+    dlg.locator("button", has_text="Cancel").last.click()
 
 
 if __name__ == "__main__":

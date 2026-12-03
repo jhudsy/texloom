@@ -4,6 +4,7 @@
 import { EditorSelection, type SelectionRange, type Extension } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { menuItems, openContextMenu, type MenuItem } from './contextmenu'
+import { assistantReady } from './assistant/providers'
 import { t } from './i18n'
 import { CITE_CMDS, REF_CMDS, type ProjectIndex } from './latex'
 import { allFiles, isTexFile } from './projectfiles'
@@ -74,7 +75,7 @@ function selectionItems(host: EditorMenuHost, text: string, canShow: boolean): M
     host.writable && [t('Suggest changes (suggest mode)'), () => host.review('suggestion')],
     !text.includes('\n') && [t('Search the project'), () => host.search(text)],
     host.writable && isTexFile(host.file()) && [t('Insert a symbol…'), host.symbols],
-    [t('Ask the assistant'), host.ask],
+    assistantReady() && [t('Ask the assistant'), host.ask],
   )
 }
 

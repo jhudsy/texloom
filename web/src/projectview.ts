@@ -9,6 +9,7 @@ import { projects, projectCode, latexTitle } from './projects'
 import { removeDialog } from './remove'
 import { prefs, setupDialog, settingsDialog, type Device, type SettingsTab } from './settings'
 import { createAssistantPanel, type AssistantStatus } from './assistant/panel'
+import { assistantReady, onAssistantChange } from './assistant/providers'
 import { setupLayout } from './layout'
 import { riskBanner } from './storagenotice'
 import { $, debounce, errorText, h, saveFile, sleep } from './dom'
@@ -300,8 +301,14 @@ export async function openProject(keys: Keys, server: string) {
     currentTab = t
     markAssistant()
     showInPanel(showingFile)
-    setString('texloom.tab', t)
   }
+  // the Assistant tab is there once an assistant is set up in this browser (Settings ▸ Integrations)
+  const showAssistantTab = () => {
+    tabBtns.ai.hidden = !assistantReady()
+    if (tabBtns.ai.hidden && currentTab === 'ai') showTab('pdf')
+  }
+  showAssistantTab()
+  onAssistantChange(showAssistantTab)
 
   // left-hand tabs: files, search across files, outline with word count, symbols
   type LeftTab = 'files' | 'search' | 'outline' | 'symbols'
@@ -538,8 +545,6 @@ export async function openProject(keys: Keys, server: string) {
   updateLooking()
   const savedLeft = getString('texloom.ltab') as LeftTab | null
   if (savedLeft === 'outline' || (savedLeft === 'symbols' && writable)) showLeft(savedLeft)
-  const savedTab = getString('texloom.tab') as Tab | null
-  if (savedTab && savedTab in panes && savedTab !== 'pdf') showTab(savedTab)
   // the desktop app's "Review in browser" and mention notices (?tab=review, &mentions=1 for just yours)
   const asked = new URLSearchParams(location.search)
   if (asked.get('tab') === 'review') {
@@ -578,7 +583,7 @@ export async function openProject(keys: Keys, server: string) {
   app.addEventListener('drop', (e) => e.preventDefault())
 
   function openSettings(tab?: SettingsTab) {
-    settingsDialog(r, keys.link(server, writable), applyDevice, folderSyncSupported() && writable ? folderSync : null, async () => {
+    settingsDialog(r, (write) => keys.link(server, write && writable), applyDevice, folderSyncSupported() && writable ? folderSync : null, async () => {
       removeDialog({ name: projects.list().find((p) => p.project === keys.project)?.nick || r.meta.get('name') || t('Untitled project'), code: projectCode(keys.project),
         owner: keys.owner && !r.deletedAt, onServer: r.storage !== 'relay' && !r.deletedAt, pending: r.pending, folder: folder?.name ?? null },
         async (scope) => {

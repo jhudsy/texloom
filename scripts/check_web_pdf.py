@@ -6,7 +6,7 @@ output is these files"); what costs bandwidth is each browser then fetching the 
 fetches it only while it is showing the PDF panel (or has the PDF popped out), and only the newest:
 
 - showing the PDF: a new compile is fetched once, and shown;
-- another tab (the Assistant), or the panel closed: the new compile's log is read (the editor marks its
+- another tab (History), or the panel closed: the new compile's log is read (the editor marks its
   problems) but not its PDF; coming back to the PDF fetches the newest, once;
 - several compiles meanwhile: only the last one is fetched;
 - popped out into its own window: the PDF is fetched for that window, wherever the main window is.
@@ -95,7 +95,7 @@ def main() -> None:
         s.check("and it is on screen", wait("() => document.querySelectorAll('.pane.output canvas').length > 0") and "Compiler" in viewer.locator(".pdfinfo").inner_text())
 
         # on another tab
-        tab("Assistant").click()
+        tab("History").click()
         two, two_log = compile_as(owner, "TWO")
         settle()
         s.check("with another tab showing, the compile's PDF is not fetched", count(two) == 0, f"fetched {count(two)} times")
@@ -106,7 +106,7 @@ def main() -> None:
         s.check("and nothing again for the one it has", count(one) == 1)
 
         # several while away: only the last
-        tab("Assistant").click()
+        tab("History").click()
         three, _ = compile_as(owner, "THREE")
         four, _ = compile_as(owner, "FOUR")
         five, _ = compile_as(owner, "FIVE")
@@ -130,7 +130,7 @@ def main() -> None:
             viewer.locator("button.to-window").click()
         win = popup.value
         win.wait_for_load_state()
-        tab("Assistant").click()
+        tab("History").click()
         seven, _ = compile_as(owner, "SEVEN")
         settle()
         s.check("a PDF popped out into its own window is fetched for it, even with another tab showing", count(seven) == 1, f"fetched {count(seven)} times")

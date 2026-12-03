@@ -18,6 +18,7 @@ import { parseLog, type Problem } from './latexlog'
 import { SyncTex } from './synctex'
 import { t, tn, locale } from './i18n'
 import { getString, setString } from './store'
+import { assistantReady, onAssistantChange } from './assistant/providers'
 
 export type CompileOut = { ok: boolean; log: string } | null
 type Fail = (msg: (tr: typeof t) => string) => CompileOut
@@ -237,7 +238,7 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
     }, h('span', { class: 'sev' }, p.severity === 'error' ? '✗' : p.severity === 'warning' ? '⚠' : '▭'),
       h('span', { class: 'msg' }, p.message),
       p.file ? h('span', { class: 'loc' }, `${p.file}${p.line ? `:${p.line}` : ''}`) : null,
-      ask ? h('button', { class: 'small ask', title: t('Ask the Assistant to fix this: the message goes into its box, for you to add to and send'),
+      ask && assistantReady() ? h('button', { class: 'small ask', title: t('Ask the Assistant to fix this: the message goes into its box, for you to add to and send'),
         onclick: (e: Event) => { e.stopPropagation(); ask(p) } }, t('Ask the Assistant')) : null))
       : [h('li', { class: 'muted' }, lastLog ? t('No errors or warnings.') : t('No compile log yet.'))]))
     for (const fn of onProblems) fn()
@@ -482,5 +483,6 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
   const syncBtn = h('button', { class: 'narrow-only', title: t('Show the editor’s line in the PDF (⌘⌥→ / Ctrl+Alt+→)'), 'aria-label': t('Show in PDF'), onclick: () => out.syncRequest?.() }, '⇥')
   dlBtn.before(backBtn, syncBtn) // small windows only: the arrows on the divider aren't shown there
   renderProblems()
+  if (ask) onAssistantChange(renderProblems) // its Ask buttons come and go with an assistant set up
   return out
 }

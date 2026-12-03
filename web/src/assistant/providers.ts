@@ -84,7 +84,7 @@ export const aiPrefs: {
   instructions: string
 } = {
   get activeId(): string { const a = load().active; return a in PRESETS ? a : 'anthropic' },
-  set activeId(id: string) { const s = load(); s.active = id; writeJson(KEY, s) },
+  set activeId(id: string) { const s = load(); s.active = id; writeJson(KEY, s); assistantChanged() },
   get(id = aiPrefs.activeId): ProviderConfig {
     const saved = load().configs[id] ?? {}
     return { ...PRESETS[id], ...saved, models: saved.models ?? [] }
@@ -97,6 +97,7 @@ export const aiPrefs: {
     const s = load()
     s.configs[id] = { ...s.configs[id], ...cfg }
     writeJson(KEY, s)
+    assistantChanged()
   },
   get reviewEdits(): boolean { return getString('texloom.ai.review') !== 'off' },
   set reviewEdits(v: boolean) { setString('texloom.ai.review', v ? 'on' : 'off') },
@@ -105,6 +106,20 @@ export const aiPrefs: {
   get instructions(): string { return getString('texloom.ai.instructions') ?? '' },
   set instructions(v: string) { setString('texloom.ai.instructions', v.trim() ? v : null) },
 }
+
+export const MAX_INSTRUCTIONS = 4000 // characters of the person's own instructions
+
+/** The provider in use: the one chosen last, while it's set up, else the first that is. */
+export const inUse = (): string => aiPrefs.setUp(aiPrefs.activeId) ? aiPrefs.activeId : PROVIDERS.find((id) => aiPrefs.setUp(id)) ?? aiPrefs.activeId
+/** Whether an assistant is set up in this browser: only then are its tab and the ways to ask it shown. */
+export const assistantReady = (): boolean => PROVIDERS.some((id) => aiPrefs.setUp(id))
+
+/** Told when the providers change, here or in another tab of this browser; `saved`: the settings were saved
+ *  (a conversation then starts afresh, with the new instructions). */
+const listeners = new Set<(saved: boolean) => void>()
+export function onAssistantChange(fn: (saved: boolean) => void): () => void { listeners.add(fn); return () => listeners.delete(fn) }
+export function assistantChanged(saved = false) { for (const fn of listeners) fn(saved) }
+if (typeof window !== 'undefined') window.addEventListener('storage', (e) => { if (e.key === KEY) assistantChanged() })
 
 /** A server's address as typed, in full: `gpu-box:11434` is https://gpu-box:11434/v1, `localhost:1234`
  *  http://localhost:1234/v1 (plain http reaches only this computer from this page), and an address
