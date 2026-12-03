@@ -106,6 +106,28 @@ def in_place(s: webcheck.Session) -> None:
     page.close()
 
 
+def after_edits(s: webcheck.Session) -> None:
+    """Clicking a comment shows its text as it is now: the list isn't redrawn as the text changes."""
+    page = s.project(PAPER)
+    add_comments(page, [("main.tex", "MAINMIDDLE")])
+    page.evaluate("() => __texloom.open('main.tex')")
+    shown = """() => { const v = __texloom.view(), m = v.state.selection.main; return [m.from, m.to, v.state.sliceDoc(m.from, m.to)] }"""
+    cut = """(word) => { const t = __texloom.r.files.get('main.tex'), i = t.toString().indexOf(word); t.delete(i, word.length) }"""
+    page.evaluate(cut, "MAINSTART text.\n")  # text before it goes
+    page.wait_for_timeout(300)
+    page.locator(".review-list .rcard .rhead").first.click()
+    page.wait_for_timeout(300)
+    got = page.evaluate(shown)
+    s.check("text deleted before a comment: clicking it selects its text where it is now", got[2] == "MAINMIDDLE", str(got))
+    page.evaluate(cut, "MAINMIDDLE")  # its own text goes
+    page.wait_for_timeout(300)
+    page.locator(".review-list .rcard .rhead").first.click()
+    page.wait_for_timeout(300)
+    got, at = page.evaluate(shown), page.evaluate("() => __texloom.r.files.get('main.tex').toString().indexOf(' text.\\n\\\\input{appendix}')")
+    s.check("its text deleted: clicking it puts the cursor where that text was, selecting nothing", got[0] == got[1] == at, f"{got}, text was at {at}")
+    page.close()
+
+
 RESOLVE = """([word, on]) => { const r = __texloom.r; const id = [...r.review.keys()].find(k => r.review.get(k).get('quote') === word)
   r.doc.transact(() => r.review.get(id).set('resolved', on)) }"""  # as a collaborator's change arrives
 
@@ -336,6 +358,7 @@ if __name__ == "__main__":
     with webcheck.Session() as s:
         order(s)
         in_place(s)
+        after_edits(s)
         others_meanwhile(s)
         deleted_meanwhile(s)
         drafts(s)

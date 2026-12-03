@@ -664,7 +664,7 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
 
   function cardOf(it: Item): HTMLElement {
     const rg = rangeOf(r, it.id)
-    const go = () => { if (rg) host.reveal(it.file, rg.from, rg.to) }
+    const go = () => { const now = rangeOf(r, it.id); if (now) host.reveal(it.file, now.from, now.to) } // where it is now: the list isn't redrawn as the text changes
     const grow = () => { replyIn.style.height = 'auto'; replyIn.style.height = `${replyIn.scrollHeight + 2}px` }
     const replyIn = h('textarea', { class: 'rreply-in', rows: 1, placeholder: t('Reply…'), 'aria-label': t('Reply'), title: t('Enter to send, Shift+Enter for a new line'), 'data-reply': it.id,
       oninput: () => { replies.set(it.id, replyIn.value); if (!replyingTo.has(it.id)) noteReplyingTo(it.id); grow() } }) as HTMLTextAreaElement
