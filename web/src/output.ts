@@ -6,7 +6,7 @@ import { h, saveFile, sleep, verticalResizer } from './dom'
 import { icon } from './icons'
 import { quiet } from './quiet'
 import { PdfView, type CommentTarget, type PdfSelection } from './pdfview'
-import { anchorInSource, findAnywhere } from './pdfanchor'
+import { anchorInSource, clickInSource, environmentEnding, findAnywhere, wordsAt } from './pdfanchor'
 import { addItem, allItems, rangeOf, reply, setResolved } from './review'
 import type { PdfNote } from './pdfnotes'
 import { openContextMenu } from './contextmenu'
@@ -45,7 +45,7 @@ export interface Output {
 }
 
 export function createOutput(r: Replica, writable: boolean, device: () => Device, userName: () => string,
-  goto: (file: string, line: number, flash?: boolean) => void, selected: () => string | null,
+  goto: (file: string, line: number, flash?: boolean, col?: number) => void, selected: () => string | null,
   ask?: (p: Problem) => void): Output {
   const pdfView = new PdfView()
   const pdfWindow = pdfWindowLink(r.keys.project, () => String(r.meta.get('name') ?? ''), (at) => pdfView.onPick?.(at.page, at.x, at.y),
@@ -141,8 +141,19 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
   pdfView.onPick = async (page, x, y) => {
     const st = await syncTex()
     const hit = st?.toSource(page, x, y)
-    if (hit) goto(hit.file, hit.line, true)
-    else info.textContent = st ? t('No source line for that spot.') : t('Compile first: the PDF has no SyncTeX data yet.')
+    if (hit) {
+      // a line that ends an environment, as SyncTeX gives for everything in a Beamer frame: the
+      // clicked words are looked for in its body
+      const src = r.files.get(hit.file)?.toString()
+      const body = src != null ? environmentEnding(src, hit.line) : null
+      const clicked = body && wordsAt(await pdfView.notes.pageText(page), x, y)
+      const at = clicked && clickInSource(src!, body, clicked.words, clicked.at)
+      if (at == null) goto(hit.file, hit.line, true)
+      else {
+        const before = src!.slice(0, at)
+        goto(hit.file, before.split('\n').length, true, at - (before.lastIndexOf('\n') + 1))
+      }
+    } else info.textContent = st ? t('No source line for that spot.') : t('Compile first: the PDF has no SyncTeX data yet.')
   }
   if (writable) pdfView.onComment = (sel) => commentTarget(sel)
 

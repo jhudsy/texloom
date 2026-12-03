@@ -10,7 +10,9 @@ web address; CI has no TeX, so they are kept built) is shown as a collaborator's
   project's key), and Back returns; a web address opens in a new tab, never in place of the app;
 - Copy in the right-click menu copies the selected text;
 - text selected in the PDF and C: the comment box finds the words in the source (through SyncTeX), and
-  the comment is made on them.
+  the comment is made on them;
+- a double-click on a word in a Beamer frame (scripts/pdfview-fixture/slides.tex) goes to that word in the
+  source, not to the frame's \\end{frame}, which is all SyncTeX says for anything in a frame.
 
     cd web && npm run build && cd ..
     uv run --extra server --with playwright python scripts/check_web_pdfview.py
@@ -46,15 +48,39 @@ SELECT = """([phrase, n]) => {
 }"""
 
 
+# Where word `w` is (its middle) in the text layer of page `n` (0-based), in the page's coordinates.
+WORD = """([w, n]) => {
+  const layer = document.querySelectorAll('.pane.output .page')[n]?.querySelector('.textLayer')
+  if (!layer) return null
+  const walk = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT)
+  while (walk.nextNode()) {
+    const node = walk.currentNode, m = new RegExp('(^|[^A-Za-z])' + w + '(?![A-Za-z])').exec(node.data)
+    if (!m) continue
+    const range = document.createRange(), i = m.index + m[1].length
+    range.setStart(node, i); range.setEnd(node, i + w.length)
+    const r = range.getBoundingClientRect()
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  }
+  return { text: layer.textContent }
+}"""
+# The editor's cursor: its line (1-based) and the text from there on that line.
+CURSOR = "() => { const v = __texloom.view(), p = v.state.selection.main.head, l = v.state.doc.lineAt(p); return [l.number, v.state.sliceDoc(p, l.to)] }"
+
+
+def show(page, name: str) -> None:
+    """`name`.pdf and its SyncTeX from the fixture, as a collaborator's compile."""
+    page.evaluate("""async ([name, pdf, stx]) => {
+      const r = __texloom.r
+      const [p, x, l] = await Promise.all([r.putBlob(new Uint8Array(pdf), 'output'), r.putBlob(new Uint8Array(stx), 'output'),
+        r.putBlob(new TextEncoder().encode('This is a log.'), 'output')])
+      r.out.set('latest', { pdf: p, synctex: x, log: l, ok: true, by: 'Compiler', at: Date.now() / 1000, main: name + '.tex' })
+    }""", [name, list((FIXTURE / f"{name}.pdf").read_bytes()), list((FIXTURE / f"{name}.synctex.gz").read_bytes())])
+
+
 def main() -> None:
     with webcheck.Session() as s:
         page = s.project(FILES, permissions=["clipboard-read", "clipboard-write"])
-        page.evaluate("""async ([pdf, stx]) => {
-          const r = __texloom.r
-          const [p, x, l] = await Promise.all([r.putBlob(new Uint8Array(pdf), 'output'), r.putBlob(new Uint8Array(stx), 'output'),
-            r.putBlob(new TextEncoder().encode('This is a log.'), 'output')])
-          r.out.set('latest', { pdf: p, synctex: x, log: l, ok: true, by: 'Compiler', at: Date.now() / 1000, main: 'main.tex' })
-        }""", [list((FIXTURE / "main.pdf").read_bytes()), list((FIXTURE / "main.synctex.gz").read_bytes())])
+        show(page, "main")
         page.locator("button.tab", has_text="PDF").click()
         out = page.locator(".pane.output")
         view, pages, box = out.locator(".pdf"), out.locator(".page"), out.locator(".pagebox")
@@ -163,6 +189,27 @@ def main() -> None:
         rq = page.locator(".review-list .rcard .rquote")
         rq.first.wait_for(timeout=5000)
         s.check("and the Review tab shows it on those words", rq.first.inner_text().strip() == "quick brown fox jumps", rq.first.inner_text())
+
+        # Beamer: SyncTeX gives a frame's \end{frame} line for everything in it; a double-click finds the word
+        slides = s.project({"slides.tex": (FIXTURE / "slides.tex").read_text()})
+        show(slides, "slides")
+        slides.locator("button.tab", has_text="PDF").click()
+        slides.wait_for_function("() => document.querySelector('.pane.output .textLayer')?.textContent.includes('second')", timeout=30000)
+        lines = (FIXTURE / "slides.tex").read_text().split("\n")
+        for word, n, line, rest in [("second", 0, "\\item The \\alert{second}", "second} point"),
+                                    ("Closing", 0, "Closing words", "Closing words: the point."),
+                                    ("first", 0, "{A first frame}", "first frame}"),
+                                    ("Plain", 1, "Plain text", "Plain text here.")]:
+            slides.locator(".pane.output .page").nth(n).scroll_into_view_if_needed()
+            slides.wait_for_function("n => document.querySelectorAll('.pane.output .page')[n]?.querySelector('.textLayer')?.textContent", arg=n, timeout=10000)
+            at = slides.evaluate(WORD, [word, n])
+            if not s.check(f"a double-click on {word!r} on slide {n + 1}", at is not None and "x" in at, f"not in the text layer: {at}"):
+                continue
+            slides.mouse.dblclick(at["x"], at["y"])
+            slides.wait_for_timeout(600)
+            got = slides.evaluate(CURSOR)
+            want = next(i + 1 for i, text in enumerate(lines) if line in text)
+            s.check(f"  goes to that word in the source, line {want}", got == [want, rest], f"at line {got[0]}: {got[1]!r}")
         s.done()
 
 

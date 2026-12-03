@@ -97,7 +97,7 @@ export async function openProject(keys: Keys, server: string) {
 
   // ---- components ----
   const index = new ProjectIndex(r)
-  const gotoSource = (file: string, line: number, flash = false) => { layout.showEditor(); tree.open(file); setTimeout(() => editor.goto(line, 0, flash), 0) }
+  const gotoSource = (file: string, line: number, flash = false, col = 0) => { layout.showEditor(); tree.open(file); setTimeout(() => editor.goto(line, col, flash), 0) }
   // a compile problem, given to the Assistant: its box gets the problem, to add to and send
   let askAssistant: ((text: string) => void) | null = null
   const askAbout = (p: Problem) => {

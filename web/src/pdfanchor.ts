@@ -101,7 +101,7 @@ function lineSpan(src: string, first: number, last: number): [number, number] {
  *  Matching words score; a word only one side has costs a little. The first and last selected
  *  words may be cut short (a selection can start or end inside a word). `near` breaks ties: the
  *  source offset to stay closest to. Null when too few words match. */
-function fit(want: string[], have: Word[], near: number, loose = true): { lo: number; hi: number; matched: number } | null {
+function fit(want: string[], have: Word[], near: number, loose = true): { lo: number; hi: number; matched: number; pairs: number[] } | null {
   const n = want.length, m = have.length
   if (!n || !m) return null
   const MATCH = 2, SKIP_PDF = -1, SKIP_SRC = -0.5
@@ -130,15 +130,16 @@ function fit(want: string[], have: Word[], near: number, loose = true): { lo: nu
     if (s > top || (s === top && dist(j) < dist(endJ))) { top = s; endJ = j }
   }
   let i = n, j = endJ, matched = 0, lo = -1, hi = -1
+  const pairs = new Array<number>(n).fill(-1) // which source word each PDF word matched
   while (i > 0 && j > 0) {
     const h = how[i * W + j]
-    if (h === 1) { matched++; if (hi < 0) hi = j - 1; lo = j - 1; i--; j-- }
+    if (h === 1) { matched++; pairs[i - 1] = j - 1; if (hi < 0) hi = j - 1; lo = j - 1; i--; j-- }
     else if (h === 2) i--
     else j--
   }
   // enough of the selection found, in about as many source words as it has
   if (lo < 0 || matched < Math.max(1, Math.ceil(n * 0.6)) || hi - lo + 1 > n * 3 + 10) return null
-  return { lo, hi, matched }
+  return { lo, hi, matched, pairs }
 }
 
 /** Where `selected` (text from the PDF) is in `src`, near lines `first` to `last` (from SyncTeX). */
@@ -163,6 +164,63 @@ export function anchorInSource(src: string, first: number, last: number, selecte
     if (f) return { from: have[f.lo].from, to: have[f.hi].to, exact: true }
   }
   return fallback()
+}
+
+// ---- a click: the word clicked, in an environment SyncTeX names only the end of ----------------
+
+/** The line of text through (x, y) on a page (from `runs`, as pdfnotes.ts reads them), as words,
+ *  and which of them is at x (else the nearest). */
+export function wordsAt(runs: TextRun[], x: number, y: number): { words: string[]; at: number } | null {
+  const vdist = (r: TextRun) => (y < r.y ? r.y - y : y > r.y + r.h ? y - r.y - r.h : 0)
+  const near = runs.filter((r) => r.str.trim())
+  if (!near.length) return null
+  const min = Math.min(...near.map(vdist))
+  if (min > 12) return null // nowhere near text
+  const line = near.filter((r) => vdist(r) <= min + 0.5).sort((a, b) => a.x - b.x)
+  // the line's text, each character knowing where it is across the page
+  let text = ''
+  const xs: number[] = []
+  for (const r of line) {
+    for (let i = 0; i < r.str.length; i++) xs.push(r.x + (r.w * (i + 0.5)) / r.str.length)
+    text += r.str + ' '; xs.push(r.x + r.w)
+  }
+  const found = [...text.matchAll(WORD)]
+  if (!found.length) return null
+  const gap = (m: RegExpMatchArray) => { const a = xs[m.index!], b = xs[m.index! + m[0].length - 1]; return x < a ? a - x : x > b ? x - b : 0 }
+  let at = 0
+  found.forEach((m, k) => { if (gap(m) < gap(found[at])) at = k })
+  return { words: found.map((m) => word(m[0])), at }
+}
+
+/** The body of the environment whose \end is on `line` (1-based), if one is: TeX sets the body of an
+ *  environment that reads it whole first (a Beamer frame, amsmath's align, tabularx) once it reaches
+ *  the \end, so SyncTeX gives that line for all of it. Null if `line` ends no environment. */
+export function environmentEnding(src: string, line: number): { from: number; to: number } | null {
+  const [a, b] = lineSpan(src, line, line)
+  const end = /\\end\s*\{([^}]+)\}/.exec(src.slice(a, b))
+  if (!end) return null
+  const to = a + end.index, name = end[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  // its \begin: the nearest before it that no \end of the same name closes (a nested one)
+  const marks = [...src.slice(0, to).matchAll(new RegExp(`\\\\(begin|end)\\s*\\{${name}\\}`, 'g'))]
+  let depth = 0
+  for (let k = marks.length - 1; k >= 0; k--) {
+    if (marks[k][1] === 'end') depth++
+    else if (depth) depth--
+    else return { from: marks[k].index! + marks[k][0].length, to }
+  }
+  return null
+}
+
+/** Where the clicked word (`at` in `words`, the line clicked: wordsAt) is in `body` of src: the
+ *  source offset of that word, or of the nearest word of the line found. Null if the line isn't there. */
+export function clickInSource(src: string, body: { from: number; to: number }, words: string[], at: number): number | null {
+  const have = sourceWords(src, body.from, body.to)
+  const f = fit(words.slice(0, 200), have, body.from)
+  if (!f) return null
+  for (let d = 0; d < words.length; d++) {
+    for (const k of [at - d, at + d]) if (k >= 0 && k < f.pairs.length && f.pairs[k] >= 0) return have[f.pairs[k]].from
+  }
+  return have[f.lo].from
 }
 
 /** Text SyncTeX can't place (a bibliography made from a .bib file, say): the file that has it, if

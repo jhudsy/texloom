@@ -139,8 +139,8 @@ export class PdfNotes {
     this.draw()
   }
 
-  /** A page's runs of text, in PDF points from its top-left. */
-  private pageText(n: number): Promise<TextRun[]> {
+  /** A page's runs of text, in PDF points from its top-left (read once per PDF; also what a click in it is matched by). */
+  pageText(n: number): Promise<TextRun[]> {
     let got = this.texts.get(n)
     if (!got) {
       const doc = this.host.doc()

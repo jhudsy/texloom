@@ -1,9 +1,10 @@
 // Checks src/pdfanchor.ts: text selected in a PDF must be found in its LaTeX source, near the
 // lines SyncTeX names, despite commands, accents, comments, hyphenation and ligatures; text that
 // isn't in the source must fall back to those lines; a bibliography entry must be found in the .bib.
+// A click in a Beamer frame (SyncTeX names its \end{frame} for all of it) must find the word clicked.
 import { load, report } from './lib.mjs'
 
-const [{ anchorInSource, findAnywhere, anchorInPdf }] = await load('src/pdfanchor.ts')
+const [{ anchorInSource, findAnywhere, anchorInPdf, wordsAt, environmentEnding, clickInSource }] = await load('src/pdfanchor.ts')
 
 const src = `\\section{Intro}\\label{sec:intro}
 % a comment that is not in the PDF: quick brown fox
@@ -69,4 +70,58 @@ for (const [source, near, want] of pdfCases) {
   const got = covered(boxes(source, near))
   check(`in the PDF: ${JSON.stringify(source)}`, got === want, `got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`)
 }
-report('pdfanchor', bad, `pdfanchor: all ${cases.length + 2 + pdfCases.length} cases found where they should be`)
+// A double-click in a Beamer frame: SyncTeX gives the \end{frame} line for everything in it (what
+// pdfLaTeX writes: see output.ts), so the clicked word is looked for in the frame's body.
+const slides = `\\documentclass{beamer}
+\\begin{document}
+\\begin{frame}{A first frame}
+  Some opening words here, the point.
+  \\begin{itemize}
+    \\item The first point
+    \\item<2-> The \\alert{second} point
+  \\end{itemize}
+  Closing words: the point.
+\\end{frame}
+\\begin{frame}[fragile]{Verbatim}
+  Plain text here.
+\\begin{verbatim}
+code
+\\end{verbatim}
+\\end{frame}
+\\end{document}
+`
+const sLine = (s) => slides.split('\n').findIndex((l) => l.includes(s)) + 1
+const slide = [
+  run('A first frame', 20, 10, true),
+  run('Some opening words here, the point.', 20, 40, true),
+  run('▶', 25, 55), run('The first point', 35, 55, true),
+  run('▶', 25, 70), run('The second point', 35, 70, true),
+  run('Closing words: the point.', 20, 90, true),
+]
+const clickCases = [
+  // [where (x, y), the line SyncTeX gives, the source line expected and the text there]
+  ['"second"', 35 + 5 * 6, 75, '\\end{frame}', 'The \\alert{second}', 'second'],
+  ['"point" of the first item', 35 + 5 * 12, 60, '\\end{frame}', '\\item The first', 'point'],
+  ['"point" in the closing words', 20 + 5 * 21, 95, '\\end{frame}', 'Closing', 'point'],
+  ['the title', 30, 15, '\\end{frame}', 'A first frame', 'first'],
+  ['beside the text, on its line', 400, 45, '\\end{frame}', 'Some opening', 'point'],
+  ['the bullet', 26, 75, '\\end{frame}', 'The \\alert{second}', 'The'],
+]
+for (const [what, x, y, said, line, text] of clickCases) {
+  const body = environmentEnding(slides, sLine(said))
+  const w = wordsAt(slide, x, y)
+  const at = body && w ? clickInSource(slides, body, w.words, w.at) : null
+  const l = at == null ? 0 : slides.slice(0, at).split('\n').length
+  check(`a click on ${what}`, at != null && l === sLine(line) && slides.startsWith(text, at), `got line ${l}: ${JSON.stringify(at == null ? null : slides.slice(at, at + 12))}`)
+}
+// the second frame's text is in its body (in the PDF it comes from a .vrb file SyncTeX names instead)
+const frag = environmentEnding(slides, sLine('\\end{frame}') + 6)
+check('a [fragile] frame', frag && clickInSource(slides, frag, ['plain', 'text', 'here'], 1) === slides.indexOf('text here'), JSON.stringify(frag))
+check('a line that ends no environment', environmentEnding(slides, sLine('Closing')) === null, 'found one')
+const nested = 'a\n\\begin{x}\nouter\n\\begin{x}\ninner\n\\end{x}\nafter\n\\end{x}\n'
+const nb = environmentEnding(nested, 8)
+check('a nested environment of the same name', nb && nested.slice(nb.from, nb.to).includes('outer') && nested.slice(nb.from, nb.to).includes('after'), JSON.stringify(nb))
+check('words not in the frame', clickInSource(slides, environmentEnding(slides, 10), ['nothing', 'like', 'this'], 1) === null, 'found')
+check('a click far from any text', wordsAt(slide, 20, 300) === null, 'found words')
+
+report('pdfanchor', bad, `pdfanchor: all ${cases.length + 2 + pdfCases.length + clickCases.length + 6} cases found where they should be`)
