@@ -1,0 +1,40 @@
+// Presenting (web/src/present/).
+import type { Catalog } from '../../i18n'
+
+const es: Catalog = {
+  'Present': 'Presentar',
+  'Present…': 'Presentar…',
+  'Present these slides: a presenter view here, with the next slide, your notes and a timer, and the slides full screen in a window for the projector': 'Presentar estas diapositivas: aquí una vista del presentador, con la siguiente diapositiva, tus notas y un cronómetro, y las diapositivas a pantalla completa en una ventana para el proyector',
+  'Presentation': 'Presentación',
+  'Presenter view': 'Vista del presentador',
+  'Waiting for the presenter view…': 'Esperando la vista del presentador…',
+  'Press F or click for full screen.': 'Pulsa F o haz clic para pantalla completa.',
+  'Pause or go on with the timer': 'Pausar o seguir con el cronómetro',
+  'Reset': 'Reiniciar',
+  'Start the timer again from 0:00': 'Empezar el cronómetro de nuevo desde 0:00',
+  'All the frames, to go to one (O)': 'Todos los marcos, para ir a uno (O)',
+  'Overview': 'Vista general',
+  'Black out the audience’s screen, and back (B)': 'Poner en negro la pantalla del público, y volver (B)',
+  'Black': 'Negro',
+  'The slides for the audience, in a window of their own: move it to the projector and press F there for full screen': 'Las diapositivas para el público, en una ventana propia: muévela al proyector y pulsa F allí para pantalla completa',
+  'Audience window': 'Ventana del público',
+  'Stop presenting (Esc)': 'Dejar de presentar (Esc)',
+  'End': 'Terminar',
+  'No audience window: open it with “Audience window”, move it to the projector and press F there for full screen.': 'No hay ventana del público: ábrela con «Ventana del público», muévela al proyector y pulsa F allí para pantalla completa.',
+  'Notes': 'Notas',
+  'Smaller notes': 'Notas más pequeñas',
+  'Larger notes': 'Notas más grandes',
+  'Frame {{n}} of {{of}}': 'Marco {{n}} de {{of}}',
+  'step {{n}} of {{of}}': 'paso {{n}} de {{of}}',
+  'Slide {{n}} of {{of}}': 'Diapositiva {{n}} de {{of}}',
+  'Frame {{n}}': 'Marco {{n}}',
+  'The audience sees a white screen (W)': 'El público ve una pantalla blanca (W)',
+  'The audience sees a black screen (B)': 'El público ve una pantalla negra (B)',
+  'End of the slides': 'Fin de las diapositivas',
+  'Next: the frame’s next step': 'Siguiente: el próximo paso del marco',
+  'Next slide': 'Siguiente diapositiva',
+  'Notes come from the \\note commands in each frame, found through SyncTeX: compile again to have them.': 'Las notas salen de los comandos \\note de cada marco, encontrados mediante SyncTeX: vuelve a compilar para tenerlas.',
+  'No notes for this slide. Add them in its frame with \\note{…}.': 'No hay notas para esta diapositiva. Añádelas en su marco con \\note{…}.',
+}
+
+export default es

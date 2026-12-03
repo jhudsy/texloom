@@ -1,0 +1,40 @@
+// Presenting (web/src/present/).
+import type { Catalog } from '../../i18n'
+
+const pt: Catalog = {
+  'Present': 'Apresentar',
+  'Present…': 'Apresentar…',
+  'Present these slides: a presenter view here, with the next slide, your notes and a timer, and the slides full screen in a window for the projector': 'Apresentar estes slides: aqui uma vista do apresentador, com o slide seguinte, as suas notas e um cronómetro, e os slides em ecrã inteiro numa janela para o projetor',
+  'Presentation': 'Apresentação',
+  'Presenter view': 'Vista do apresentador',
+  'Waiting for the presenter view…': 'À espera da vista do apresentador…',
+  'Press F or click for full screen.': 'Prima F ou clique para ecrã inteiro.',
+  'Pause or go on with the timer': 'Pausar ou continuar o cronómetro',
+  'Reset': 'Repor',
+  'Start the timer again from 0:00': 'Recomeçar o cronómetro em 0:00',
+  'All the frames, to go to one (O)': 'Todos os frames, para ir a um (O)',
+  'Overview': 'Visão geral',
+  'Black out the audience’s screen, and back (B)': 'Pôr o ecrã do público a preto, e voltar (B)',
+  'Black': 'Preto',
+  'The slides for the audience, in a window of their own: move it to the projector and press F there for full screen': 'Os slides para o público, numa janela própria: mova-a para o projetor e prima F lá para ecrã inteiro',
+  'Audience window': 'Janela do público',
+  'Stop presenting (Esc)': 'Parar de apresentar (Esc)',
+  'End': 'Terminar',
+  'No audience window: open it with “Audience window”, move it to the projector and press F there for full screen.': 'Sem janela do público: abra-a com «Janela do público», mova-a para o projetor e prima F lá para ecrã inteiro.',
+  'Notes': 'Notas',
+  'Smaller notes': 'Notas mais pequenas',
+  'Larger notes': 'Notas maiores',
+  'Frame {{n}} of {{of}}': 'Frame {{n}} de {{of}}',
+  'step {{n}} of {{of}}': 'passo {{n}} de {{of}}',
+  'Slide {{n}} of {{of}}': 'Slide {{n}} de {{of}}',
+  'Frame {{n}}': 'Frame {{n}}',
+  'The audience sees a white screen (W)': 'O público vê um ecrã branco (W)',
+  'The audience sees a black screen (B)': 'O público vê um ecrã preto (B)',
+  'End of the slides': 'Fim dos slides',
+  'Next: the frame’s next step': 'A seguir: o próximo passo do frame',
+  'Next slide': 'Slide seguinte',
+  'Notes come from the \\note commands in each frame, found through SyncTeX: compile again to have them.': 'As notas vêm dos comandos \\note de cada frame, encontrados através do SyncTeX: compile de novo para as ter.',
+  'No notes for this slide. Add them in its frame with \\note{…}.': 'Sem notas para este slide. Acrescente-as no seu frame com \\note{…}.',
+}
+
+export default pt

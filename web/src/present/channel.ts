@@ -1,0 +1,31 @@
+// How the presenter view (in the editor's tab) and the audience window (on the projector) talk: a
+// channel inside the browser, named after the project, as for the pop-out PDF window (pdfwindow.ts).
+// The presenter is in charge: it sends the PDF once, then which page to show; the audience window
+// sends back the keys and clicks it gets (a clicker sends them to whichever window has the focus).
+import type { Side } from './deck'
+
+/** What the audience sees in place of the slide: nothing (the slide), or a black or white screen. */
+export type Blank = 'black' | 'white' | null
+
+export type Message =
+  | { t: 'pdf'; data: Uint8Array; side: Side | null } // presenter: the PDF, and where its notes are (not shown to the audience)
+  | { t: 'show'; page: number; blank: Blank } // presenter: show this
+  | { t: 'hello' } // presenter: started (an audience window already open asks for the PDF)
+  | { t: 'end' } // presenter: the presentation is over (the window closes)
+  | { t: 'ask' } // audience: send me the PDF and the page
+  | { t: 'key'; key: string } // audience: a key pressed there ('click' for a click)
+  | { t: 'gone' } // audience: the window closed
+
+const HASH = '#present='
+
+export const presentChannel = (project: string) => new BroadcastChannel(`texloom-present-${project}`)
+
+/** The address of a project's audience window: its id only, never its keys (the PDF comes over the channel). */
+export const audienceAddress = (project: string) => `/${HASH}${project}`
+
+/** The project this page is the audience window of, if that's what it is. */
+export function presentWindowProject(): string | null {
+  if (!location.hash.startsWith(HASH)) return null
+  const project = location.hash.slice(HASH.length)
+  return /^[\w-]+$/.test(project) ? project : null
+}

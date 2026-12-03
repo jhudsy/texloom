@@ -1,0 +1,40 @@
+// Presenting (web/src/present/).
+import type { Catalog } from '../../i18n'
+
+const fr: Catalog = {
+  'Present': 'Présenter',
+  'Present…': 'Présenter…',
+  'Present these slides: a presenter view here, with the next slide, your notes and a timer, and the slides full screen in a window for the projector': 'Présenter ces diapositives : ici une vue présentateur, avec la diapositive suivante, vos notes et un chronomètre, et les diapositives en plein écran dans une fenêtre pour le projecteur',
+  'Presentation': 'Présentation',
+  'Presenter view': 'Vue présentateur',
+  'Waiting for the presenter view…': 'En attente de la vue présentateur…',
+  'Press F or click for full screen.': 'Appuyez sur F ou cliquez pour le plein écran.',
+  'Pause or go on with the timer': 'Mettre en pause ou reprendre le chronomètre',
+  'Reset': 'Remettre à zéro',
+  'Start the timer again from 0:00': 'Relancer le chronomètre à 0:00',
+  'All the frames, to go to one (O)': 'Tous les cadres, pour aller à l’un d’eux (O)',
+  'Overview': 'Vue d’ensemble',
+  'Black out the audience’s screen, and back (B)': 'Mettre l’écran du public au noir, et revenir (B)',
+  'Black': 'Noir',
+  'The slides for the audience, in a window of their own: move it to the projector and press F there for full screen': 'Les diapositives pour le public, dans une fenêtre à part : déplacez-la sur le projecteur et appuyez sur F pour le plein écran',
+  'Audience window': 'Fenêtre du public',
+  'Stop presenting (Esc)': 'Arrêter la présentation (Échap)',
+  'End': 'Terminer',
+  'No audience window: open it with “Audience window”, move it to the projector and press F there for full screen.': 'Pas de fenêtre du public : ouvrez-la avec « Fenêtre du public », déplacez-la sur le projecteur et appuyez sur F pour le plein écran.',
+  'Notes': 'Notes',
+  'Smaller notes': 'Notes plus petites',
+  'Larger notes': 'Notes plus grandes',
+  'Frame {{n}} of {{of}}': 'Cadre {{n}} sur {{of}}',
+  'step {{n}} of {{of}}': 'étape {{n}} sur {{of}}',
+  'Slide {{n}} of {{of}}': 'Diapositive {{n}} sur {{of}}',
+  'Frame {{n}}': 'Cadre {{n}}',
+  'The audience sees a white screen (W)': 'Le public voit un écran blanc (W)',
+  'The audience sees a black screen (B)': 'Le public voit un écran noir (B)',
+  'End of the slides': 'Fin des diapositives',
+  'Next: the frame’s next step': 'Ensuite : l’étape suivante du cadre',
+  'Next slide': 'Diapositive suivante',
+  'Notes come from the \\note commands in each frame, found through SyncTeX: compile again to have them.': 'Les notes viennent des commandes \\note de chaque cadre, trouvées grâce à SyncTeX : compilez à nouveau pour les avoir.',
+  'No notes for this slide. Add them in its frame with \\note{…}.': 'Pas de notes pour cette diapositive. Ajoutez-les dans son cadre avec \\note{…}.',
+}
+
+export default fr

@@ -6,6 +6,7 @@ import { handleListHash, takeListHash } from './listdialog'
 import { startListSync } from './listsync'
 import { watchForNewVersion } from './updatenotice'
 import { openPdfWindow, pdfWindowProject } from './pdfwindow'
+import { openAudience, presentWindowProject } from './present' // present
 import { refreshProjects } from './appinfo'
 import { landing } from './startpage'
 import { openProject } from './projectview'
@@ -16,18 +17,20 @@ import { getString } from './store'
 const noSW = getString('texloom.nosw') === '1' // debugging switch
 if ('serviceWorker' in navigator && !noSW && (location.protocol === 'https:' || location.hostname === 'localhost')) {
   const hadController = !!navigator.serviceWorker.controller
-  navigator.serviceWorker.register('/sw.js').then((reg) => { if (!pdfWindowProject()) watchForNewVersion(reg, hadController) }, (e) => console.warn('service worker:', e))
+  navigator.serviceWorker.register('/sw.js').then((reg) => { if (!pdfWindowProject() && !presentWindowProject() /* present */) watchForNewVersion(reg, hadController) }, (e) => console.warn('service worker:', e))
 }
 
 window.addEventListener('hashchange', () => location.reload())
 const pdfWindowFor = pdfWindowProject() // this page is only a window showing a project's PDF
-const listHash = pdfWindowFor ? null : takeListHash()
-const template = pdfWindowFor ? null : (() => { try { return templateFromAddress() } catch (e) { alert(e); return null } })()
+const audienceFor = presentWindowProject() // present: this page is only the slides, for the audience
+const listHash = pdfWindowFor || audienceFor ? null : takeListHash()
+const template = pdfWindowFor || audienceFor ? null : (() => { try { return templateFromAddress() } catch (e) { alert(e); return null } })()
 const opened = template ? null : (() => { try { return projectFromAddress() } catch (e) { alert(e); return null } })()
 const openedProject = opened === 'no-key' ? null : opened
 
 // Last, so that everything above is defined by the time the page is built.
-if (pdfWindowFor) openPdfWindow(pdfWindowFor)
+if (audienceFor) openAudience(audienceFor) // present
+else if (pdfWindowFor) openPdfWindow(pdfWindowFor)
 else {
   if (openedProject) openProject(openedProject.keys, openedProject.server)
   else landing()

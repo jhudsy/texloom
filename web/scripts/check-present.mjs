@@ -1,0 +1,80 @@
+// Checks src/present/deck.ts (presenting): each frame's \note text found from the line SyncTeX names
+// (its \end{frame}), with notes after the frame given to it; notes as plain text; overlays grouped
+// into frames by Beamer's page labels; and slides with their notes beside them told by the option and
+// the page's shape. The browser end is scripts/check_web_present.py.
+import { readFileSync } from 'node:fs'
+import { load, report } from './lib.mjs'
+
+const [{ frameNotes, pageNotes, noteText, steps, notesSide }] = await load('src/present/deck.ts')
+const bad = []
+const check = (name, ok, detail) => { if (!ok) bad.push(`${name}: ${detail}`) }
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+
+// the fixture the browser check presents (as pdfLaTeX compiled it: SyncTeX names lines 7, 16 and 19)
+const talk = readFileSync(new URL('../../scripts/pdfview-fixture/talkbody.tex', import.meta.url), 'utf8')
+const line = (s) => talk.split('\n').findIndex((l) => l.includes(s)) + 1
+const ends = talk.split('\n').flatMap((l, i) => (l.trim() === '\\end{frame}' ? [i + 1] : []))
+const cases = [
+  ['the title frame', ends[0], [{ text: 'Welcome everyone, and say who you are.', item: false }]],
+  ['\\note[item]s, \\emph and all', ends[1], [{ text: 'Pause after each point.', item: true }, { text: 'Ask about the second one.', item: true }]],
+  ['a \\note after its frame', ends[2], [{ text: 'Stop the timer, then take questions.', item: false }]],
+  ['a line that ends no frame', line('\\end{itemize}'), null],
+  ['a line inside a frame', line('First point'), null],
+]
+for (const [what, l, want] of cases) {
+  const got = frameNotes(talk, l)
+  check(what, same(got, want), JSON.stringify(got))
+}
+// a page: SyncTeX's lines for it, in any order, with other files' too
+const files = { 'talkbody.tex': talk, 'talk.tex': '\\documentclass{beamer}\n\\input{talkbody}\n' }
+const notes = pageNotes([{ file: 'talk.tex', line: 2 }, { file: 'talkbody.tex', line: ends[1] }], (f) => files[f] ?? null)
+check('a page finds its frame among its lines', notes?.length === 2, JSON.stringify(notes))
+check('a page with no frame has none', pageNotes([{ file: 'talk.tex', line: 1 }], (f) => files[f] ?? null) === null, 'found some')
+
+// harder source: comments, overlay specs and options either way round, nested braces, a \note in a comment
+const tricky = `\\begin{frame}{T}
+  Text % \\note{not this one}
+  \\note<2>[item]{Second step only}
+  \\note[item]<3->{Third {\\bfseries step}}
+\\end{frame}
+\\section{Next part}
+\\note{After a section, still this frame's}
+\\begin{frame}{U}
+\\end{frame}
+\\note{The next frame's}
+`
+const got = frameNotes(tricky, 5)
+check('overlay specs, options, comments, a \\section between', same(got, [
+  { text: 'Second step only', item: true }, { text: 'Third step', item: true }, { text: "After a section, still this frame's", item: false }]), JSON.stringify(got))
+
+const texts = [
+  ['\\emph{a} \\textbf{b}~c', 'a b c'],
+  ['one\\\\two\n\nthree', 'one\ntwo\nthree'],
+  ['\\begin{itemize}\\item x \\item[--] y\\end{itemize}', '• x\n• y'],
+  ['50\\% of \\$5 \\& more\\ldots', '50% of $5 & more…'],
+  ['$x^{2}$ stays', '$x^2$ stays'],
+]
+for (const [latex, want] of texts) {
+  const g = noteText(latex)
+  check(`as text: ${JSON.stringify(latex)}`, g === want, JSON.stringify(g))
+}
+
+// overlays: pdfLaTeX's labels for the fixture, 1 2 2 2 3
+const s = steps(['1', '2', '2', '2', '3'], 5)
+check('frames and steps from the page labels', same(s.map((x) => `${x.frame}/${x.frames}:${x.step}/${x.steps}`), ['1/3:1/1', '2/3:1/3', '2/3:2/3', '2/3:3/3', '3/3:1/1']), JSON.stringify(s))
+check('no labels: a page a frame', same(steps(null, 2).map((x) => x.frame), [1, 2]), 'wrong')
+
+// notes beside the slides: Beamer's option and the page's shape (the fixture's pages are 363 × 272, and 726 × 272 with notes)
+const opt = '\\usepackage{pgfpages}\n\\setbeameroption{show notes on second screen=left}\n'
+const sides = [
+  ['the option, the page twice as wide', [opt], 726, 272, 'left'],
+  ['the option with no side: right', ['\\setbeameroption{show notes on second screen}'], 726, 272, 'right'],
+  ['the option, but slides alone (an old PDF)', [opt], 363, 272, null],
+  ['the option commented out', ['% \\setbeameroption{show notes on second screen}'], 363, 272, null],
+  ['no option, a page twice as wide', ['\\documentclass{beamer}'], 726, 272, 'right'],
+  ['no option, an A4 page', ['\\documentclass{article}'], 595, 842, null],
+  ['the option at the bottom, twice as tall', ['\\setbeameroption{show notes on second screen=bottom}'], 363, 544, 'bottom'],
+]
+for (const [what, src, w, h, want] of sides) check(what, notesSide(src, w, h) === want, String(notesSide(src, w, h)))
+
+report('present', bad, `present: all ${cases.length + 3 + texts.length + 2 + sides.length} checks passed`)

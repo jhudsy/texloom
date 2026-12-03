@@ -19,6 +19,7 @@ import { SyncTex } from './synctex'
 import { t, tn, locale } from './i18n'
 import { getString, setString } from './store'
 import { assistantReady, onAssistantChange } from './assistant/providers'
+import { isBeamer, presentControls } from './present' // present
 
 export type CompileOut = { ok: boolean; log: string } | null
 type Fail = (msg: (tr: typeof t) => string) => CompileOut
@@ -122,6 +123,12 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
   const popOut = () => {
     if (!pdfWindow.open()) info.textContent = t('Your browser blocked the new window: allow pop-ups for this site and try again.')
   }
+  // present: presenting the PDF (web/src/present/)
+  const present = presentControls({
+    project: r.keys.project, pdf: () => lastPdf, synctex: () => syncTex(), text: (f) => r.files.get(f)?.toString() ?? null,
+    texFiles: () => allFiles(r).filter((f) => f.endsWith('.tex')),
+    isPresentation: () => isBeamer(r.files.get(showingOther ?? mainFile(r) ?? '')?.toString() ?? null),
+  }, (msg) => { info.textContent = msg })
   compileBtn.addEventListener('pointerenter', () => { // says which file, when it isn't the main one
     if (stopRunning || device().compile === 'local') return
     const file = target()
@@ -131,13 +138,13 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
 
   const pane = h('div', { class: 'pane output' },
     h('div', { class: 'pdfbar' }, info, newer, summary, h('span', { class: 'spacer' }),
-      h('span', { class: 'pdftools' }, pdfView.controls, windowBtn, dlBtn, logBtn)),
+      h('span', { class: 'pdftools' }, pdfView.controls, present.button /* present */, windowBtn, dlBtn, logBtn)),
     progress, pdfView.el, logBox)
   verticalResizer(logSplit, logBox, 'texloom.logHeight', 60, 180)
   setLogOpen(getString(LOG_KEY) === '1')
 
   // double-click or right-click → “Go to source” in the PDF: jump to the source line
-  pdfView.menuExtras = () => [[t('Open the PDF in a separate window'), popOut], [t('Download the PDF'), () => dlBtn.click()], [t('Compile'), () => { compile() }]]
+  pdfView.menuExtras = () => [[t('Open the PDF in a separate window'), popOut], ...(lastPdf ? [present.menuItem] : []) /* present */, [t('Download the PDF'), () => dlBtn.click()], [t('Compile'), () => { compile() }]]
   pdfView.onPick = async (page, x, y) => {
     const st = await syncTex()
     const hit = st?.toSource(page, x, y)
@@ -276,6 +283,7 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
       dlBtn.removeAttribute('disabled')
       pdfView.show(pdf).catch((e) => { console.error('PDF render failed', e); pdfError = t('PDF error: {{error}}', { error: e }); info.textContent = pdfError })
       pdfWindow.pdf(pdf)
+      present.refresh() // present
     }
     if (pdf || stx !== undefined) showNotes() // (SyncTeX's boxes are this PDF's)
     logPre.textContent = log

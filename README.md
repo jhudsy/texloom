@@ -288,6 +288,12 @@ download, rename, delete), and so does the PDF (go to source, download, compile)
 - **PDF in its own window:** **Pop out** above the PDF (or right-click the PDF) opens it in a separate window, for example
   on another screen. It updates when you compile, double-clicking it jumps to the source, and it
   stays in step if you reload the editor.
+- **Presenting slides:** **Present** above a Beamer presentation's PDF (or right-click any PDF) opens a presenter view:
+  the current and next slide (or the frame's next overlay step), your notes, a timer and the time. The slides go full
+  screen in a window of their own for the projector (Chrome and Edge put it on the second screen; elsewhere move it and
+  press F). Notes are each frame's `\note{…}` from the source, or, with Beamer's `show notes on second screen`, the notes
+  half of each page. The arrows, Page Up/Down and space (a clicker's keys) move the slides, B or W blanks the projector, O
+  shows every frame, Esc ends. It works offline once the PDF has been opened. All of it is in `web/src/present/`.
 - **Text and links in the PDF:** its text can be selected and copied, and with `hyperref` its links work: citations,
   references and the table of contents scroll to their place (**↩ Back** returns), and web links open in a new tab.
 - **PDF zoom and pages:** − and + above the PDF change its size (⌘ or Ctrl + scroll, or pinching on a

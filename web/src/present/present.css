@@ -1,0 +1,51 @@
+/* Presenting (web/src/present/): the presenter view, over the editor's tab, and the audience window.
+   Dark whatever the app's theme, as rooms for talks are dim. */
+
+.present { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; background: #121212; color: #e8e8e8;
+  font-size: 14px; }
+.present button { background: #262626; color: #e8e8e8; border-color: #3a3a3a; }
+.present button:hover { border-color: #777; }
+.present button.on { border-color: #6fb39d; color: #6fb39d; }
+.present-bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid #2a2a2a; flex-wrap: wrap; }
+.present-bar .spacer { flex: 1; }
+.present .present-timer { font-size: 22px; font-variant-numeric: tabular-nums; min-width: 4.5em; padding: 2px 10px; }
+.present .present-timer.paused { color: #e6b450; border-color: #e6b450; }
+.present-clock { font-size: 18px; font-variant-numeric: tabular-nums; color: #aaa; }
+.present-where { color: #aaa; }
+.present-status { flex: none; padding: 0 12px; color: #e6b450; }
+.present-status:empty { display: none; }
+.present-main { flex: 1; min-height: 0; display: flex; gap: 12px; padding: 12px; }
+.present-current { flex: 62; min-width: 0; position: relative; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.present-side { flex: 38; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.present-label { flex: none; display: flex; align-items: center; gap: 8px; color: #aaa; text-transform: uppercase; font-size: 11px; letter-spacing: .06em; }
+.present-sizes { margin-left: auto; display: flex; gap: 4px; }
+.present-slot { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
+.present-next { flex: 5; cursor: pointer; }
+.present-notes-area { flex: 5; align-items: stretch; justify-content: stretch; }
+.present-notes { flex: 1; overflow: auto; line-height: 1.4; padding-right: 4px; }
+.present-notes p { margin: 0 0 .5em; }
+.present-notes ul { margin: 0 0 .5em; padding-left: 1.2em; }
+.present-none { color: #888; font-size: 14px; }
+.present canvas { display: block; box-shadow: 0 0 0 1px #2a2a2a; background: #fff; }
+.present-blanked { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgb(0 0 0 / .7);
+  font-size: 18px; text-align: center; padding: 16px; }
+.present [hidden], .present-audience [hidden] { display: none; }
+.present-overview { position: absolute; inset: 52px 0 0; overflow: auto; background: #121212; padding: 16px; }
+.present-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px; }
+.present .present-thumb { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px; background: transparent; border-color: transparent; }
+.present .present-thumb:hover { border-color: #6fb39d; }
+html.narrow .present-main { flex-direction: column; }
+
+/* the audience window: the slide alone, on black */
+.present-audience { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #000; cursor: default; }
+.present-audience.still { cursor: none; }
+.present-audience canvas { display: block; }
+.present-audience[data-blank="black"] canvas { visibility: hidden; }
+.present-audience[data-blank="white"] { background: #fff; }
+.present-audience[data-blank="white"] canvas { visibility: hidden; }
+.present-wait, .present-hint { position: absolute; left: 50%; transform: translateX(-50%); margin: 0; padding: 6px 12px; border-radius: 6px;
+  background: rgb(40 40 40 / .85); color: #eee; font: 14px system-ui, sans-serif; }
+.present-wait { top: 45%; }
+.present-hint { bottom: 24px; transition: opacity 1s; }
+.present-hint.faded { opacity: 0; }
+.present-audience:hover .present-hint.faded { opacity: 1; }

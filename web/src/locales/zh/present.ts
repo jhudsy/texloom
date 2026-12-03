@@ -1,0 +1,40 @@
+// Presenting (web/src/present/).
+import type { Catalog } from '../../i18n'
+
+const zh: Catalog = {
+  'Present': '演示',
+  'Present…': '演示…',
+  'Present these slides: a presenter view here, with the next slide, your notes and a timer, and the slides full screen in a window for the projector': '演示这些幻灯片：此处显示演讲者视图，包括下一张幻灯片、您的备注和计时器；幻灯片在单独窗口中全屏显示，供投影仪使用',
+  'Presentation': '演示',
+  'Presenter view': '演讲者视图',
+  'Waiting for the presenter view…': '正在等待演讲者视图…',
+  'Press F or click for full screen.': '按 F 或点击进入全屏。',
+  'Pause or go on with the timer': '暂停或继续计时',
+  'Reset': '重置',
+  'Start the timer again from 0:00': '从 0:00 重新开始计时',
+  'All the frames, to go to one (O)': '所有帧，可跳转到其中之一（O）',
+  'Overview': '概览',
+  'Black out the audience’s screen, and back (B)': '将观众屏幕变黑，再按恢复（B）',
+  'Black': '黑屏',
+  'The slides for the audience, in a window of their own: move it to the projector and press F there for full screen': '供观众观看的幻灯片，在单独的窗口中：将其移到投影仪上，并在那里按 F 进入全屏',
+  'Audience window': '观众窗口',
+  'Stop presenting (Esc)': '停止演示（Esc）',
+  'End': '结束',
+  'No audience window: open it with “Audience window”, move it to the projector and press F there for full screen.': '没有观众窗口：用“观众窗口”打开它，将其移到投影仪上，并在那里按 F 进入全屏。',
+  'Notes': '备注',
+  'Smaller notes': '缩小备注',
+  'Larger notes': '放大备注',
+  'Frame {{n}} of {{of}}': '第 {{n}} 帧，共 {{of}} 帧',
+  'step {{n}} of {{of}}': '第 {{n}} 步，共 {{of}} 步',
+  'Slide {{n}} of {{of}}': '第 {{n}} 张，共 {{of}} 张',
+  'Frame {{n}}': '第 {{n}} 帧',
+  'The audience sees a white screen (W)': '观众看到白屏（W）',
+  'The audience sees a black screen (B)': '观众看到黑屏（B）',
+  'End of the slides': '幻灯片结束',
+  'Next: the frame’s next step': '下一步：本帧的下一步',
+  'Next slide': '下一张幻灯片',
+  'Notes come from the \\note commands in each frame, found through SyncTeX: compile again to have them.': '备注来自每一帧中的 \\note 命令，通过 SyncTeX 找到：请重新编译以获得备注。',
+  'No notes for this slide. Add them in its frame with \\note{…}.': '此幻灯片没有备注。可在其帧中用 \\note{…} 添加。',
+}
+
+export default zh

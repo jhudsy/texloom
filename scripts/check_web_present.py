@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Presenting (web/src/present/), in headless Chromium, with real pdfLaTeX Beamer PDFs and their SyncTeX
+(scripts/pdfview-fixture/talk*.tex: three frames, one with three overlay steps, \\note's in a frame and
+after one; CI has no TeX, so they are kept built):
+
+- a Beamer PDF has a Present button; the presenter view shows the current and next slide, where the talk
+  is (frame and step), and each frame's notes from the source, found through SyncTeX;
+- the audience window shows what the presenter view says; keys pressed in either move both; B blacks out
+  the audience's screen; the overview goes to a frame; Esc ends it all, and the keys never reach the editor;
+- a PDF made with `show notes on second screen`: the audience and the presenter see the slide half, and
+  the presenter the notes half beside it;
+- offline (the page reloaded with no network, through the service worker): presenting still works.
+
+    cd web && npm run build && cd ..
+    uv run --extra server --with playwright python scripts/check_web_present.py
+"""
+
+from __future__ import annotations
+
+import webcheck
+from webcheck import ROOT
+
+FIXTURE = ROOT / "scripts" / "pdfview-fixture"
+BODY = (FIXTURE / "talkbody.tex").read_text()
+
+
+def show(page, name: str) -> None:
+    """`name`.pdf and its SyncTeX from the fixture, as a collaborator's compile of `name`.tex."""
+    page.evaluate("""async ([name, pdf, stx]) => {
+      const r = __texloom.r
+      const [p, x, l] = await Promise.all([r.putBlob(new Uint8Array(pdf), 'output'), r.putBlob(new Uint8Array(stx), 'output'),
+        r.putBlob(new TextEncoder().encode('This is a log.'), 'output')])
+      r.out.set('latest', { pdf: p, synctex: x, log: l, ok: true, by: 'Compiler', at: Date.now() / 1000, main: name + '.tex' })
+    }""", [name, list((FIXTURE / f"{name}.pdf").read_bytes()), list((FIXTURE / f"{name}.synctex.gz").read_bytes())])
+
+
+def shape(page, selector: str) -> float:
+    """Width over height of a canvas as shown."""
+    return page.evaluate("s => { const c = document.querySelector(s); return parseFloat(c.style.width) / parseFloat(c.style.height) }", selector)
+
+
+def start(s: webcheck.Session, page, name: str):
+    show(page, name)
+    page.locator("button.tab", has_text="PDF").click()
+    button = page.locator(".pane.output button.present-btn")
+    button.wait_for(timeout=30000)
+    s.check(f"{name}: a Beamer PDF has a Present button", button.is_visible())
+    button.click()
+    view = page.locator(".present")
+    view.wait_for(timeout=10000)
+    page.wait_for_function("() => document.querySelector('.present')?.dataset.page === '1'", timeout=10000)
+    return view
+
+
+def main() -> None:
+    with webcheck.Session() as s:
+        s.urls["texloom"] = s.urls["texloom"].replace("127.0.0.1", "localhost")  # (where the service worker runs: the offline part)
+        files = {"talk.tex": (FIXTURE / "talk.tex").read_text(), "talkbody.tex": BODY}
+        page = s.project(files)
+        view = start(s, page, "talk")
+        notes, where, label = view.locator(".present-notes"), view.locator(".present-where"), view.locator(".present-side .present-label").first
+        page.wait_for_timeout(300)
+        s.check("the presenter view: the title frame's note, from the source", notes.inner_text().strip() == "Welcome everyone, and say who you are.", notes.inner_text())
+        s.check("  where the talk is", where.inner_text() == "Frame 1 of 3", where.inner_text())
+        s.check("  the slide drawn, a slide's shape", abs(shape(page, ".present-current canvas") - 363 / 272) < 0.02, str(shape(page, ".present-current canvas")))
+        s.check("  with no second screen, no audience window yet, and it says how to open one", "Audience window" in view.locator(".present-status").inner_text(),
+                view.locator(".present-status").inner_text())
+
+        with page.context.expect_page() as opened:
+            view.locator("button", has_text="Audience window").click()
+        audience = opened.value
+        audience.wait_for_function("() => document.querySelector('#app').dataset.page === '1'", timeout=15000)
+        s.check("the audience window shows the first slide", abs(shape(audience, "#app canvas") - 363 / 272) < 0.02, str(shape(audience, "#app canvas")))
+        s.check("  and the presenter view knows it's there", "on" in (view.locator("button", has_text="Audience window").get_attribute("class") or ""))
+
+        page.keyboard.press("ArrowRight")
+        audience.wait_for_function("() => document.querySelector('#app').dataset.page === '2'", timeout=5000)
+        s.check("→ in the presenter view: the next slide, in both", page.evaluate("() => document.querySelector('.present').dataset.page") == "2")
+        s.check("  where: the frame and its step", where.inner_text() == "Frame 2 of 3 · step 1 of 3", where.inner_text())
+        s.check("  the next is the frame's next step", label.inner_text().lower() == "next: the frame’s next step", label.inner_text())
+        items = notes.locator("li").all_inner_texts()
+        s.check("  its notes: the \\note[item]s as a list", items == ["Pause after each point.", "Ask about the second one."], str(items))
+        audience.keyboard.press("PageDown")  # a clicker, with the audience window in front
+        page.wait_for_function("() => document.querySelector('.present').dataset.page === '3'", timeout=5000)
+        audience.wait_for_function("() => document.querySelector('#app').dataset.page === '3'", timeout=5000)
+        s.check("Page Down in the audience window moves both", True)
+        page.keyboard.press("b")
+        audience.wait_for_function("() => document.querySelector('#app').dataset.blank === 'black'", timeout=5000)
+        s.check("B: the audience's screen goes black, and the presenter is told", view.locator(".present-blanked").is_visible())
+        page.keyboard.press("b")
+        audience.wait_for_function("() => document.querySelector('#app').dataset.blank === ''", timeout=5000)
+        s.check("  B again: the slide is back", view.locator(".present-blanked").is_hidden())
+        page.keyboard.press("End")
+        audience.wait_for_function("() => document.querySelector('#app').dataset.page === '5'", timeout=5000)
+        s.check("End: the last slide, and a \\note after its frame is its note", notes.inner_text().strip() == "Stop the timer, then take questions.", notes.inner_text())
+        s.check("  nothing next", label.inner_text().lower() == "end of the slides", label.inner_text())
+
+        page.keyboard.press("o")
+        thumbs = view.locator(".present-thumb")
+        s.check("O: the overview, a frame each", thumbs.count() == 3, str(thumbs.count()))
+        thumbs.nth(1).click()
+        audience.wait_for_function("() => document.querySelector('#app').dataset.page === '2'", timeout=5000)
+        s.check("  choosing a frame goes to its first step", view.locator(".present-overview").is_hidden())
+
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(500)
+        s.check("Esc ends it: the presenter view goes, and the audience window closes", view.count() == 0 and audience.is_closed(),
+                f"view {view.count()}, audience closed {audience.is_closed()}")
+        text = page.evaluate("() => __texloom.r.files.get('talk.tex').toString()")
+        s.check("the keys never reached the editor", text == files["talk.tex"], repr(text))
+
+        # notes beside the slides (show notes on second screen)
+        split = s.project({"talk-split.tex": (FIXTURE / "talk-split.tex").read_text(), "talkbody.tex": BODY})
+        view2 = start(s, split, "talk-split")
+        split.wait_for_timeout(300)
+        s.check("notes beside the slides: the presenter sees the slide half", abs(shape(split, ".present-current canvas") - 363 / 272) < 0.02, str(shape(split, ".present-current canvas")))
+        s.check("  and the notes half, beside it", view2.locator(".present-notes-area canvas").count() == 1
+                and abs(shape(split, ".present-notes-area canvas") - 363 / 272) < 0.02)
+        split.keyboard.press("Escape")
+
+        # offline: reload the first project's page with no network
+        page.wait_for_function("() => !!navigator.serviceWorker.controller", timeout=30000)
+        page.wait_for_timeout(1000)
+        page.context.set_offline(True)
+        try:
+            page.reload()
+            page.wait_for_function("() => window.__texloom?.r", timeout=30000)
+            view = start(s, page, "talk")
+            page.wait_for_timeout(300)
+            s.check("offline: presenting works, notes and all", view.locator(".present-notes").inner_text().strip() == "Welcome everyone, and say who you are.",
+                    view.locator(".present-notes").inner_text())
+        finally:
+            page.context.set_offline(False)
+        s.done()
+
+
+if __name__ == "__main__":
+    main()
