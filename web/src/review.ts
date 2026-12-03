@@ -432,20 +432,49 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
   const list = h('div', { class: 'review-list' })
   type Draft = { box: HTMLElement; area: HTMLTextAreaElement; close: () => void; range: Pending }
   const drafts = new Set<Draft>() // comments being written: each in the list where it will be, kept as the list is redrawn
-  /** Half-written replies (the list is redrawn whenever anyone comments), each with what it replies to
-   *  as last seen: if someone deletes that meanwhile, it stays in the list, saying so, and sending the
-   *  reply puts the whole thread back. This browser's own Resolve, Accept, Reject and Delete drop it. */
-  const replies = new Map<string, { text: string; was?: { item: Item; stored: Stored; from: number | null } }>()
-  const writing = (id: string) => !!replies.get(id)?.text.trim()
+  /** Each card's reply box, made once and kept as the list is redrawn (so what's typed in it, its undo
+   *  and a word being composed in it carry on), with what it replies to as last seen while a reply is
+   *  half-written: if someone deletes that meanwhile, it stays in the list, saying so, and sending the
+   *  reply puts the whole thread back. Resolving or deleting it here drops the reply (the observer below). */
+  const replies = new Map<string, { area: HTMLTextAreaElement; was?: { item: Item; stored: Stored; from: number | null } }>()
+  const writing = (id: string) => !!replies.get(id)?.area.value.trim()
   const see = (id: string) => {
-    const item = itemOf(r, id), stored = storedOf(r, id), reply = replies.get(id)
-    if (item && stored && reply) reply.was = { item, stored, from: rangeOf(r, id)?.from ?? null }
+    const item = itemOf(r, id), stored = storedOf(r, id), rp = replies.get(id)
+    if (item && stored && rp) rp.was = { item, stored, from: rangeOf(r, id)?.from ?? null }
+  }
+  const drop = (id: string) => { const rp = replies.get(id); if (rp) { rp.area.value = ''; rp.was = undefined } }
+  const grow = (area: HTMLTextAreaElement) => { area.style.height = 'auto'; area.style.height = `${area.scrollHeight + 2}px` }
+  function replyBox(id: string): HTMLTextAreaElement {
+    const had = replies.get(id)
+    if (had) return had.area
+    const area = h('textarea', { class: 'rreply-in', rows: 1, placeholder: t('Reply…'), 'aria-label': t('Reply'), title: t('Enter to send, Shift+Enter for a new line'), 'data-reply': id,
+      oninput: () => { if (!replies.get(id)?.was) see(id); grow(area) } }) as HTMLTextAreaElement
+    mentionPicker(area, names) // (its keys come before the reply's own Enter-to-send)
+    area.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return
+      e.preventDefault()
+      send(id)
+    })
+    replies.set(id, { area })
+    return area
+  }
+  /** The reply sent: one deleted meanwhile is put back first, as it was (open), with its replies, and one
+   *  resolved meanwhile reopened (a suggestion accepted or rejected meanwhile just gets the reply). A
+   *  suggestion is deleted only when its author takes it back: that one isn't put back. */
+  function send(id: string) {
+    const rp = replies.get(id), gone = deleted(id), it = gone ? rp?.was?.item : itemOf(r, id)
+    const text = rp?.area.value ?? '', was = rp?.was
+    if (!it || !text.trim() || (gone && it.kind !== 'comment')) return
+    drop(id)
+    if (gone && was) restoreItem(r, id, was.stored)
+    reply(r, id, text, host.userName())
+    if (gone) focus(id)
+    else if (it.resolved && it.kind === 'comment') setResolved(r, id, false)
   }
   /** Resolved by someone else while a reply to it was half-written: it stays, with the reply, until
    *  that's sent or discarded. */
   const interrupted = (it: Item) => it.resolved && writing(it.id)
   const deleted = (id: string) => !r.review.has(id) && !!replies.get(id)?.was && writing(id)
-  const dropReplies = (ids: string[]) => { for (const id of ids) replies.delete(id) }
   const resolvedChk = h('input', { type: 'checkbox', 'aria-label': t('Show resolved'), onchange: (e: any) => { showResolved = e.target.checked; render() } })
   // @name mentions (issue #3): the collaborators to pick from, and a filter for the ones naming you
   let onlyMine = false
@@ -504,7 +533,6 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
     if (!open.length) return alert(t('No open comments.'))
     if (!confirm(tn(open.length, 'Resolve {{n}} open comment?', 'Resolve all {{n}} open comments?'))) return
     bulkUndo.stopCapturing()
-    dropReplies(open.map((i) => i.id))
     const n = resolveMany(r, open.map((i) => i.id), 'resolve')
     selected.clear()
     did(tn(n, '{{n}} comment resolved.', '{{n}} comments resolved.'))
@@ -535,7 +563,6 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
       const n = resolveMany(r, ids, what)
       did(what === 'resolve' ? tn(n, '{{n}} comment resolved.', '{{n}} comments resolved.') : tn(n, '{{n}} suggestion rejected.', '{{n}} suggestions rejected.'))
     }
-    dropReplies(ids)
     for (const id of ids) selected.delete(id)
     render()
   }
@@ -655,46 +682,18 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
 
   const when = (at: number) => new Date(at).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })
 
-  function card(it: Item, found: boolean): HTMLElement {
-    const el = cardOf(it, found)
+  function card(it: Item, found: boolean, replyIn: HTMLElement): HTMLElement {
+    const el = cardOf(it, found, replyIn)
     el.addEventListener('click', (e) => { if (pick(e, it.id)) e.stopPropagation() }, true) // before the header's "show in the editor"
     return el
   }
 
-  /** A comment or suggestion; `found`: its text's place is known (its file is there). */
-  function cardOf(it: Item, found: boolean): HTMLElement {
+  /** A comment or suggestion; `found`: its text's place is known (its file is there); `replyIn`: where its
+   *  reply box goes (the box, or a stand-in for it while it's typed in: see render). */
+  function cardOf(it: Item, found: boolean, replyIn: HTMLElement): HTMLElement {
     const go = () => { const now = rangeOf(r, it.id); if (now) host.reveal(it.file, now.from, now.to) } // where it is now: the list isn't redrawn as the text changes
     const gone = deleted(it.id), cut = !gone && interrupted(it)
-    const grow = () => { replyIn.style.height = 'auto'; replyIn.style.height = `${replyIn.scrollHeight + 2}px` }
-    const replyIn = h('textarea', { class: 'rreply-in', rows: 1, placeholder: t('Reply…'), 'aria-label': t('Reply'), title: t('Enter to send, Shift+Enter for a new line'), 'data-reply': it.id,
-      oninput: () => {
-        if (replies.has(it.id)) replies.get(it.id)!.text = replyIn.value
-        else { replies.set(it.id, { text: replyIn.value }); see(it.id) }
-        grow()
-      } }) as HTMLTextAreaElement
-    replyIn.value = replies.get(it.id)?.text ?? ''
-    mentionPicker(replyIn, names) // (its keys come before the reply's own Enter-to-send)
-    if (replyIn.value) requestAnimationFrame(grow)
-    /** The reply sent: one deleted meanwhile is put back first, as it was (open), with its replies, and one
-     *  resolved meanwhile reopened (a suggestion accepted or rejected meanwhile just gets the reply). A
-     *  suggestion is deleted only when its author takes it back: that one isn't put back. */
-    const send = () => {
-      const text = replyIn.value, was = replies.get(it.id)?.was
-      if (!text.trim() || (gone && it.kind !== 'comment')) return
-      replies.delete(it.id)
-      if (gone && was) restoreItem(r, it.id, was.stored)
-      reply(r, it.id, text, host.userName())
-      replyIn.value = ''
-      if (gone) focus(it.id)
-      else if (it.resolved && it.kind === 'comment') setResolved(r, it.id, false)
-    }
-    replyIn.addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return
-      e.preventDefault()
-      send()
-    })
-    const discard = () => { replies.delete(it.id); render() }
-    const mine = (run: () => void) => () => { replies.delete(it.id); run() } // resolving it yourself: the reply goes too
+    const discard = () => { drop(it.id); render() }
     const note = gone ? (it.kind === 'comment' ? t('Deleted while you were replying. Sending your reply puts it back, with its replies.') : t('Withdrawn while you were replying.'))
       : !cut ? null
       : it.kind === 'comment' ? t('Resolved while you were replying: sending your reply reopens it.')
@@ -714,17 +713,17 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
       ...it.replies.map((rp) => h('div', { class: 'rreply' }, h('b', {}, author(String(rp.by).slice(0, 64), rp.signed)), ` ${rp.text}`, h('span', { class: 'muted small' }, ` · ${when(rp.at)}`))),
       host.writable ? h('div', { class: 'ractions' },
         it.resolved && !note ? h('button', { onclick: () => setResolved(r, it.id, false) }, t('Reopen')) : replyIn,
-        gone && it.kind === 'comment' ? h('button', { class: 'primary', onclick: send }, t('Put it back')) : null,
+        gone && it.kind === 'comment' ? h('button', { class: 'primary', onclick: () => send(it.id) }, t('Put it back')) : null,
         note ? h('button', { onclick: discard }, t('Discard reply')) : null,
-        open && it.kind === 'suggestion' ? h('button', { class: 'primary', onclick: mine(() => { const m = accept(r, it.id); if (m) alert(m) }) }, t('Accept')) : null,
-        open && it.kind === 'suggestion' ? h('button', { onclick: mine(() => setResolved(r, it.id, true, 'rejected')) }, t('Reject')) : null,
-        open && it.kind === 'comment' ? h('button', { onclick: mine(() => setResolved(r, it.id, true)) }, t('Resolve')) : null,
-        gone ? null : h('button', { class: 'icon', title: t('Delete'), 'aria-label': t('Delete'), onclick: () => { if (confirm(t('Delete this for everyone?'))) { replies.delete(it.id); removeItem(r, it.id) } } }, '✕')) : null)
+        open && it.kind === 'suggestion' ? h('button', { class: 'primary', onclick: () => { const m = accept(r, it.id); if (m) alert(m) } }, t('Accept')) : null,
+        open && it.kind === 'suggestion' ? h('button', { onclick: () => setResolved(r, it.id, true, 'rejected') }, t('Reject')) : null,
+        open && it.kind === 'comment' ? h('button', { onclick: () => setResolved(r, it.id, true) }, t('Resolve')) : null,
+        gone ? null : h('button', { class: 'icon', title: t('Delete'), 'aria-label': t('Delete'), onclick: () => { if (confirm(t('Delete this for everyone?'))) removeItem(r, it.id) } }, '✕')) : null)
   }
 
   function render() {
-    for (const [id, reply] of [...replies]) {
-      if (!reply.text.trim()) replies.delete(id)
+    for (const [id, rp] of replies) {
+      if (!rp.area.value.trim()) rp.was = undefined
       else if (r.review.has(id)) see(id) // (as last seen, for putting it back)
     }
     const gone = [...replies.keys()].filter(deleted).map((id) => replies.get(id)!.was!.item)
@@ -734,41 +733,82 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
     // end of its file
     const place = readingOrder(r)
     const key = (file: string, from: number | null | undefined) => place(file, from ?? Number.MAX_SAFE_INTEGER)
+    // What's being typed in (a reply or a comment) is never taken out of the page, so it keeps the focus,
+    // the cursor, its undo and a word being composed: its card is brought up to date around it, the other
+    // rows are placed around that, and it stays where it is on screen as cards come and go above it.
+    const typing = document.activeElement instanceof HTMLTextAreaElement && list.contains(document.activeElement) ? document.activeElement : null
+    const typingIn = typing?.getAttribute('data-reply')
     const rows = [
       ...items.map((i) => {
         const gone = deleted(i.id), rg = gone ? null : rangeOf(r, i.id)
-        return { item: i, key: key(i.file, gone ? replies.get(i.id)!.was!.from : rg?.from), el: () => card(i, !!rg) }
+        const el = () => {
+          if (i.id !== typingIn || !typing) return card(i, !!rg, replyBox(i.id))
+          const stand = h('span'), fresh = card(i, !!rg, stand)
+          return fresh.contains(stand) ? keepIn(typing, stand, fresh) : fresh // (no reply box now: resolved by you, say)
+        }
+        return { item: i, key: key(i.file, gone ? replies.get(i.id)!.was!.from : rg?.from), el }
       }),
       ...[...drafts].map((d) => ({ item: null, key: key(d.range.file, placeOfPending(r, d.range)?.a), el: () => d.box })),
     ].sort((a, b) => byReading(a.key, b.key)) // (stable: a draft after the comments on its spot)
     shown = rows.flatMap((x) => x.item ? [x.item] : [])
+    for (const id of [...replies.keys()]) if (!writing(id) && !shown.some((i) => i.id === id)) replies.delete(id) // (boxes no longer shown)
     renderBulk()
     resolveAllBtn.disabled = !allItems(r).some((i) => i.kind === 'comment' && !i.resolved)
-    const typing = document.activeElement instanceof HTMLTextAreaElement && list.contains(document.activeElement) ? document.activeElement : null
-    const caret = [typing?.selectionStart ?? 0, typing?.selectionEnd ?? 0] as const, typingIn = typing?.getAttribute('data-reply')
     const top = list.scrollTop
-    // what's being typed in stays where it is on screen as cards come and go above it
     const pinEl = (typing?.closest('.rdraft, .rcard') as HTMLElement | null) ?? [...drafts].find((d) => d.box.isConnected)?.box ?? null
-    const pin = pinEl && list.contains(pinEl) ? { id: pinEl.dataset.id, el: pinEl, y: pinEl.getBoundingClientRect().top } : null
-    list.replaceChildren(...(rows.length ? rows.map((x) => x.el())
+    const pin = pinEl && list.contains(pinEl) ? { el: pinEl, y: pinEl.getBoundingClientRect().top } : null
+    arrange(list, rows.length ? rows.map((x) => x.el())
       : [h('p', { class: 'muted small', style: 'padding: 8px 10px' }, host.writable
         ? t('No open comments or suggestions. Select text in the editor and choose 💬 Comment, or turn on ✎ Suggest mode and type.')
-        : t('No open comments or suggestions.'))]))
+        : t('No open comments or suggestions.'))], typing?.closest('.rdraft, .rcard') ?? null)
     list.scrollTop = top
-    // a card is made again (found by its id), a draft moved
-    const same = <T extends Element>(el: T | null, attr: string, id: string | null | undefined) => id ? list.querySelector<T>(`[${attr}="${CSS.escape(id)}"]`) : el?.isConnected ? el : null
-    const pinned = pin && same(pin.el, 'data-id', pin.id)
-    if (pin && pinned) list.scrollTop += pinned.getBoundingClientRect().top - pin.y
-    // carry on where they were: in a reply, or a comment being written
-    const again = same(typing, 'data-reply', typingIn)
-    if (again && document.activeElement !== again) {
-      again.focus({ preventScroll: true })
-      again.setSelectionRange(...caret)
-    }
+    if (pin?.el.isConnected) list.scrollTop += pin.el.getBoundingClientRect().top - pin.y
+    for (const { area } of replies.values()) if (area.value && area.isConnected) grow(area)
   }
 
   let frame = 0 // many changes at once (a collaborator's save, a reply) draw the list once
-  r.review.observeDeep(() => { frame ||= requestAnimationFrame(() => { frame = 0; render() }) })
+  r.review.observeDeep((events, tx) => {
+    // resolved or deleted here (in this tab, the PDF's notes, …): a reply half-written to it goes too, as it
+    // stays when someone else does it. Not by suggest mode's own saves: a suggestion taken back by typing
+    // keeps a reply to it, saying so
+    if (r.isLocal(tx.origin) && !(tx.origin as { suggestMode?: boolean } | null)?.suggestMode) {
+      for (const e of events) {
+        if (!(e instanceof Y.YMapEvent)) continue // (a reply added)
+        if (e.target === r.review) { for (const id of e.keysChanged) if (!r.review.has(id)) drop(id) }
+        else if (e.path.length === 1 && e.keysChanged.has('resolved') && (e.target as Y.Map<unknown>).get('resolved')) drop(String(e.path[0]))
+      }
+    }
+    frame ||= requestAnimationFrame(() => { frame = 0; render() })
+  })
   render()
   return { el, addComment, focus, showMentions: () => { onlyMine = mineChk.checked = true; render() } }
+}
+
+/** Make `fresh` (a card just drawn, with `stand` where `keep` goes) out of the card `keep` is in, without
+ *  taking `keep` out of the page: its ancestors are kept, given `fresh`'s attributes and, around it, its
+ *  children. Returns that card. */
+function keepIn(keep: Element, stand: Element, fresh: Element): Element {
+  let k = keep, s = stand
+  while (s !== fresh && k.parentElement && s.parentElement) {
+    const kp: Element = k.parentElement, sp: Element = s.parentElement
+    for (const a of [...kp.attributes]) if (!sp.hasAttribute(a.name)) kp.removeAttribute(a.name)
+    for (const a of [...sp.attributes]) kp.setAttribute(a.name, a.value)
+    for (const c of [...kp.childNodes]) if (c !== k) c.remove()
+    const kids = [...sp.childNodes], at = kids.indexOf(s)
+    kp.prepend(...kids.slice(0, at))
+    kp.append(...kids.slice(at + 1))
+    k = kp; s = sp
+  }
+  return k
+}
+
+/** Put `rows` in `list`, in order, without taking `fixed` (one of them) out of the page: the others go
+ *  around it. */
+function arrange(list: Element, rows: Element[], fixed: Element | null) {
+  const at = fixed ? rows.indexOf(fixed) : -1
+  if (at < 0) { list.replaceChildren(...rows); return }
+  const keep = new Set(rows)
+  for (const c of [...list.childNodes]) if (!keep.has(c as Element)) c.remove()
+  for (const c of rows.slice(0, at)) list.insertBefore(c, fixed)
+  for (const c of rows.slice(at + 1)) list.append(c)
 }

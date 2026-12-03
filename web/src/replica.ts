@@ -230,6 +230,16 @@ export class Replica {
     this.meta.observe(() => this.noteStorage()) // every value that comes, even one replaced in the same catch-up
   }
 
+  /** Checks only (projectview.ts's hooks): a change made in a copy of the document, applied here as if
+   *  a collaborator's had arrived (it isn't sent on). */
+  receivedForCheck(change: (doc: Y.Doc) => void) {
+    const copy = new Y.Doc({ gc: false })
+    Y.applyUpdate(copy, Y.encodeStateAsUpdate(this.doc))
+    const before = Y.encodeStateVector(copy)
+    copy.transact(() => change(copy))
+    Y.applyUpdate(this.doc, Y.encodeStateAsUpdate(copy, before), REMOTE)
+  }
+
   /** A transaction applied changes received from others. */
   isRemote(origin: unknown): boolean { return origin === REMOTE }
 

@@ -84,6 +84,11 @@ def drafts(s: webcheck.Session) -> None:
     page.close()
 
 
+RESOLVE = """([word, on]) => __texloom.elsewhere((doc) => { const review = doc.getMap('review')
+  review.get([...review.keys()].find(k => review.get(k).get('quote') === word)).set('resolved', on) })"""  # a collaborator's change, arriving
+DELETE = "(id) => __texloom.elsewhere((doc) => doc.getMap('review').delete(id))"  # the same
+
+
 def in_place(s: webcheck.Session) -> None:
     page = s.project(PAPER)
     add_comments(page, [("main.tex", "MAINSTART"), ("zintro.tex", "INTROTWO"), ("main.tex", "MAINEND")])
@@ -94,7 +99,7 @@ def in_place(s: webcheck.Session) -> None:
     page.keyboard.type("half wr")
     page.keyboard.press("ArrowLeft")
     # someone else resolves a comment meanwhile: the list is drawn again
-    page.evaluate("() => { const r = __texloom.r; const id = [...r.review.keys()].find(k => r.review.get(k).get('quote') === 'MAINEND'); r.doc.transact(() => r.review.get(id).set('resolved', true)) }")
+    page.evaluate(RESOLVE, ["MAINEND", True])
     page.wait_for_timeout(400)
     s.check("the list is redrawn around it", page.evaluate(rows) == ["MAINSTART", "DRAFT", "INTROTWO"], str(page.evaluate(rows)))
     page.keyboard.type("itten")
@@ -249,8 +254,38 @@ def undo_and_typing(s: webcheck.Session) -> None:
     page.close()
 
 
-RESOLVE = """([word, on]) => { const r = __texloom.r; const id = [...r.review.keys()].find(k => r.review.get(k).get('quote') === word)
-  r.doc.transact(() => r.review.get(id).set('resolved', on)) }"""  # as a collaborator's change arrives
+
+def typing_stays(s: webcheck.Session) -> None:
+    """What's being typed in is never taken out of the page as others' changes redraw the list: it keeps the
+    focus, the browser's undo and a word being composed (Chinese, Japanese…), in a reply or a comment."""
+    page = s.project(PAPER)
+    add_comments(page, [("main.tex", "MAINSTART"), ("main.tex", "MAINMIDDLE"), ("main.tex", "MAINEND")])
+    events = """() => { window.__ime = []; for (const k of ['compositionstart', 'compositionend']) document.addEventListener(k, (e) => __ime.push(k), true) }"""
+    page.evaluate(events)
+    cdp = page.context.new_cdp_session(page)
+    same = "() => document.activeElement?.__mark === 1"
+    for what, start in [("a reply", lambda: page.locator(".rcard", has=page.locator(".rquote", has_text="MAINEND")).locator("textarea.rreply-in").click()),
+                        ("a comment being written", lambda: (comment_on(page, "zintro.tex", "INTROONE"), page.wait_for_selector(".rdraft textarea")))]:
+        start()
+        page.evaluate("() => { document.activeElement.__mark = 1 }")
+        page.keyboard.type("first words")
+        page.evaluate(RESOLVE, ["MAINSTART", True])  # a collaborator's change: the list is drawn again
+        page.wait_for_timeout(400)
+        s.check(f"{what}: the same box, still typed in, as others' changes redraw the list", page.evaluate(same), page.evaluate("() => document.activeElement?.outerHTML.slice(0, 80)"))
+        page.keyboard.press(f"{MOD}+z")
+        s.check(f"{what}: the browser's undo in it still works", page.evaluate("() => document.activeElement.value") != "first words", page.evaluate("() => document.activeElement.value"))
+        page.evaluate("() => { document.activeElement.value = '' }")
+        cdp.send("Input.imeSetComposition", {"text": "に", "selectionStart": 1, "selectionEnd": 1})
+        page.evaluate(RESOLVE, ["MAINSTART", False])
+        page.wait_for_timeout(400)
+        cdp.send("Input.imeSetComposition", {"text": "にほん", "selectionStart": 3, "selectionEnd": 3})
+        cdp.send("Input.insertText", {"text": "日本"})
+        page.wait_for_timeout(200)
+        got = [page.evaluate("() => document.activeElement.value"), page.evaluate("() => __ime.splice(0)")]
+        s.check(f"{what}: a word being composed isn't interrupted by a redraw", got == ["日本", ["compositionstart", "compositionend"]], str(got))
+        page.keyboard.press("Escape")
+        page.evaluate("() => { document.activeElement.value = ''; document.activeElement.blur() }")
+    page.close()
 
 
 def others_meanwhile(s: webcheck.Session) -> None:
@@ -302,6 +337,18 @@ def others_meanwhile(s: webcheck.Session) -> None:
     card.locator("button", has_text="Resolve").click()
     page.wait_for_timeout(400)
     s.check("resolving it yourself, with a reply half-written: it goes", card.count() == 0)
+
+    # resolved in this browser but not from its card (the PDF's notes do this): the reply goes too
+    card = page.locator(".rcard", has=page.locator(".rquote", has_text="MAINMIDDLE"))
+    card.locator("textarea.rreply-in").click()
+    page.keyboard.type("half")
+    page.evaluate("""() => { const r = __texloom.r; r.doc.transact(() => [...r.review.values()].find(m => m.get('quote') === 'MAINMIDDLE').set('resolved', true)) }""")
+    page.wait_for_timeout(400)
+    s.check("resolved elsewhere in this browser (the PDF's notes), with a reply half-written: it goes too", card.count() == 0)
+    page.locator("label.check", has_text="Show resolved").locator("input").check()
+    page.wait_for_timeout(300)
+    s.check("and its reply with it", card.count() == 1 and card.locator("textarea.rreply-in").count() == 0 or card.locator("textarea.rreply-in").input_value() == "",
+            card.all_inner_texts())
     page.close()
 
 
@@ -321,7 +368,7 @@ def deleted_meanwhile(s: webcheck.Session) -> None:
     before = page.evaluate(ITEM, "INTROTWO")
     card.locator("textarea.rreply-in").click()
     page.keyboard.type("hold on")
-    page.evaluate("(id) => __texloom.r.review.delete(id)", before["id"])  # someone else deletes it
+    page.evaluate(DELETE, before["id"])  # someone else deletes it
     page.wait_for_timeout(400)
     s.check("deleted by someone else while you reply: the card stays, saying so",
             card.count() == 1 and "Deleted while you were replying" in card.inner_text() and "gone" in (card.get_attribute("class") or ""), card.all_inner_texts())
@@ -338,7 +385,7 @@ def deleted_meanwhile(s: webcheck.Session) -> None:
     card = page.locator(".rcard", has=page.locator(".rquote", has_text="APPENDIXONE"))
     card.locator("textarea.rreply-in").click()
     page.keyboard.type("never mind")
-    page.evaluate("(id) => __texloom.r.review.delete(id)", page.evaluate(ITEM, "APPENDIXONE")["id"])
+    page.evaluate(DELETE, page.evaluate(ITEM, "APPENDIXONE")["id"])
     page.wait_for_timeout(400)
     card.locator("button", has_text="Discard reply").click()
     page.wait_for_timeout(300)
@@ -360,7 +407,7 @@ def deleted_meanwhile(s: webcheck.Session) -> None:
     card = page.locator(".rcard[data-id='sugg-1']")
     card.locator("textarea.rreply-in").click()
     page.keyboard.type("hmm")
-    page.evaluate("() => __texloom.r.review.delete('sugg-1')")
+    page.evaluate(DELETE, "sugg-1")
     page.wait_for_timeout(400)
     s.check("a suggestion withdrawn while you reply says so, with no Put it back",
             card.count() == 1 and "Withdrawn while you were replying" in card.inner_text() and card.locator("button", has_text="Put it back").count() == 0, card.all_inner_texts())
@@ -482,6 +529,7 @@ if __name__ == "__main__":
         after_edits(s)
         undo_and_typing(s)
         others_meanwhile(s)
+        typing_stays(s)
         deleted_meanwhile(s)
         drafts(s)
         several(s)

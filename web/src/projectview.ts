@@ -696,7 +696,8 @@ export async function openProject(keys: Keys, server: string) {
   // End-to-end checks (scripts/check_synconly.py) type into the editor for real and read the shared
   // text back: only on this computer's own addresses, and only when a check turns it on.
   if (checking()) {
-    (window as any).__texloom = { r, view: () => editor.view(), open: (p: string) => { layout.showEditor(); tree.open(p) } }
+    (window as any).__texloom = { r, view: () => editor.view(), open: (p: string) => { layout.showEditor(); tree.open(p) },
+      elsewhere: (change: (doc: unknown) => void) => r.receivedForCheck(change) } // a collaborator's change, arriving
     // every shared text stays well formed once changes settle (invariants.ts)
     r.files.observeDeep(debounce(() => r.files.forEach((yt, p) => wellFormed(`the shared ${p}`, yt.toString())), 200))
   }
