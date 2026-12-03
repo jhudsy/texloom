@@ -32,6 +32,35 @@ CHANGED = "/cmaps/78-H.bcmap"
 VERSION = "check-sw-0001"
 
 
+def old_texlive(s: webcheck.Session) -> None:
+    """TeX Live files cached from another address (before /v2, an earlier release) go once the server says where its
+    files are now, when a project that compiles in this browser is opened; those from the current address stay."""
+    from texloom.crypto import Keys
+    p = s.page(service_workers="block")  # (the server's info is answered here, as one serving TeX Live would)
+
+    def info(route):
+        r = route.fetch()
+        route.fulfill(response=r, json={**r.json(), "texlive": {"endpoint": "/texlive/2026/v2", "year": 2026}})
+    p.route("**/api/info", info)
+    p.goto(s.urls["texloom"] + "/")
+    paths = ["/texlive/2026/26/old.sty", "/texlive/2025/3/older.tfm", "/texlive/2026/v2/26/now.sty", "/texlive/2026/v2/11/now.map"]
+    p.evaluate("""async (paths) => { const c = await caches.open('texloom-texlive')
+      for (const path of paths) await c.put(path, new Response('x')) }""", paths)
+    p.goto(Keys.generate().link(s.urls["texloom"]))
+    p.wait_for_selector("dialog[open] button:has-text('Start')", timeout=30000)
+    p.fill("dialog[open] input[placeholder='Shown to collaborators']", "Tester")
+    p.locator("dialog[open] label.radio", has_text="In this browser").last.click()
+    p.click("dialog[open] button:has-text('Start')")
+    left = None
+    for _ in range(40):
+        p.wait_for_timeout(250)
+        left = p.evaluate("""async () => (await (await caches.open('texloom-texlive')).keys()).map((r) => new URL(r.url).pathname).sort()""")
+        if len(left) < len(paths):
+            break
+    s.check("TeX Live files cached from an old address are deleted, the current ones kept", left == sorted(paths[2:]), str(left))
+    p.close()
+
+
 def main() -> None:
     sw, file = SW.read_text(), DIST / CHANGED[1:]
     data, stat = file.read_bytes(), file.stat()
@@ -70,6 +99,7 @@ def main() -> None:
             s.check("the files that didn't change aren't downloaded again", not again, f"{len(again)} were: {again[:8]}")
             keys = page.evaluate("async () => (await caches.keys()).sort()")
             s.check("the old version's cache is gone", [k for k in keys if k not in ("texloom-tex", "texloom-texlive")] == [f"texloom-{VERSION}"], str(keys))
+            old_texlive(s)
             s.done()
     finally:
         SW.write_text(sw)

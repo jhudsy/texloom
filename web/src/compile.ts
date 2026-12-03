@@ -55,8 +55,23 @@ export function texliveEndpoint(): Promise<string | null> {
     if (!j) return getString(ENDPOINT_KEY) // offline: as last heard
     const e = typeof j.texlive?.endpoint === 'string' && j.texlive.endpoint.startsWith('/') && !j.texlive.endpoint.startsWith('//') ? new URL(j.texlive.endpoint, location.origin).href : null
     setString(ENDPOINT_KEY, e)
+    if (e) void forgetOtherTexLive(e)
     return e
   }))
+}
+
+/** The service worker keeps every TeX Live file fetched, across versions (web/sw-template.js, texloom-texlive). Those
+ *  from another address (an engine's earlier release, or /texlive/2026/ before v2) are never asked for again: they
+ *  go once the server has said where its files are now. */
+async function forgetOtherTexLive(current: string) {
+  try {
+    if (!('caches' in self) || !(await caches.has('texloom-texlive'))) return
+    const cache = await caches.open('texloom-texlive')
+    const keep = new URL(current).pathname.replace(/\/*$/, '/')
+    for (const req of await cache.keys()) if (!new URL(req.url).pathname.startsWith(keep)) await cache.delete(req)
+  } catch (e) {
+    quiet('the old TeX Live files stay cached until the next time', e)
+  }
 }
 
 // The TeX bundles are nested: basic ⊂ recommended ⊂ extra, and each carries its own file

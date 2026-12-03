@@ -1,5 +1,5 @@
 // A project, open: the editor, the PDF, the panels beside them, and keeping it in step.
-import { warmUp } from './compile'
+import { texliveEndpoint, warmUp } from './compile'
 import type { Problem } from './latexlog'
 import { listenForShortcutsKey } from './shortcuts'
 import * as Y from 'yjs'
@@ -721,7 +721,11 @@ export async function openProject(keys: Keys, server: string) {
   r.meta.observe(() => renderStatus()) // storage mode can change from Settings or a collaborator
   applyDevice(device)
   // Ready the in-browser engine while the project is open, so the first Compile starts sooner.
-  setTimeout(() => { if (device.compile === 'browser') r.snapshotFiles().then(warmUp).catch((e) => quiet('the engine is readied at the first Compile instead', e)) }, 4000)
+  setTimeout(() => {
+    if (device.compile !== 'browser') return
+    void texliveEndpoint() // (and the TeX Live files cached from an old address go: see compile.ts)
+    r.snapshotFiles().then(warmUp).catch((e) => quiet('the engine is readied at the first Compile instead', e))
+  }, 4000)
 
   // One button per collaborator, kept while they're here: awareness changes with every move of
   // their cursor, and a button rebuilt each time would lose the hover before its tooltip shows.
