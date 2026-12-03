@@ -13,7 +13,12 @@
   \movie[width=4cm,height=3cm,autostart,loop]{\fbox{The poster}}{clip.webm}
 \end{frame}
 \begin{frame}{Click to play}
-  \movie[width=4cm,height=3cm]{\fbox{Click me}}{clip.webm}
+  \movie[label=clip2,width=4cm,height=3cm]{\fbox{Click me}}{clip.webm}
+
+  \hyperlinkmovie{clip2}{\beamerbutton{Play}}
+  \hyperlinkmovie[pause]{clip2}{\beamerbutton{Pause}}
+  \hyperlinkmovie[stop]{clip2}{\beamerbutton{Stop}}
+  \hyperlinkmovie[start=1s,duration=1s]{clip2}{\beamerbutton{1 s from 1 s}}
 \end{frame}
 \begin{frame}{By itself}
   \transdissolve[duration=0.3]

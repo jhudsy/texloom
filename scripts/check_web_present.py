@@ -18,7 +18,7 @@ after one; CI has no TeX, so they are kept built):
   of clip.webm): going forward, the audience window and full screen animate each page on as the PDF says, and
   not going back; a movie that starts by itself plays in both windows (without its sound in the presenter
   view), pausing it in the presenter view pauses it for the audience, and one clicked in the audience window
-  plays in both; a page with a time on show (\\transduration) moves on by itself, the presenter seeing a countdown
+  plays in both, as do its \\hyperlinkmovie links (play, pause, stop, a part of it); a page with a time on show (\\transduration) moves on by itself, the presenter seeing a countdown
   that a click holds;
 - any PDF (scripts/pdfview-fixture/main.pdf, an article) has Full screen, and no Present button: its pages one at a
   time from the page on show, the arrows moving them, Esc or leaving full screen ending it;
@@ -245,6 +245,27 @@ def main() -> None:
         audience.wait_for_function(played, timeout=10000)
         film.wait_for_function(played, timeout=10000)
         s.check("  clicked in the audience window: it plays there and in the presenter view", True)
+        # \hyperlinkmovie: links that play, pause and stop it, in either window
+        links, alinks = film.locator(".present-current .present-movie-link"), audience.locator(".present-movie-link")
+        s.check("\\hyperlinkmovie: its four links, clickable in both windows", links.count() == 4 and alinks.count() == 4, f"{links.count()}, {alinks.count()}")
+        links.nth(1).click()  # Pause, in the presenter view
+        audience.wait_for_function("() => document.querySelector('video.present-movie').paused", timeout=5000)
+        s.check("  [pause] in the presenter view: paused for the audience", True)
+        alinks.nth(2).click()  # Stop, in the audience window
+        stopped = "() => { const v = document.querySelector('video.present-movie'); return v.paused && !v.classList.contains('on') && v.currentTime < 0.1 }"
+        film.wait_for_function(stopped, timeout=5000)
+        audience.wait_for_function(stopped, timeout=5000)
+        s.check("  [stop] in the audience window: stopped in both, back to the start, the poster showing", True)
+        links.nth(3).click()  # a second from 1 s
+        audience.wait_for_function(played, timeout=5000)
+        part = "() => { const v = document.querySelector('video.present-movie'); return v.paused && v.currentTime > 1.8 && v.currentTime < 2.5 }"
+        film.wait_for_function(part, timeout=5000)
+        audience.wait_for_function(part, timeout=5000)
+        s.check("  [start=1s,duration=1s]: a second of it from 1 s, in both", True)
+        alinks.nth(0).click()  # Play, in the audience window
+        film.wait_for_function(played, timeout=5000)
+        audience.wait_for_function(played, timeout=5000)
+        s.check("  and plain \\hyperlinkmovie in the audience window: playing in both", True)
         film.keyboard.press("ArrowRight")
         audience.wait_for_function("() => document.querySelector('#app').dataset.page === '5'", timeout=5000)
         got = audience.evaluate(moving)

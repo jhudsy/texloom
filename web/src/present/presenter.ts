@@ -92,7 +92,7 @@ export async function startPresenting(host: PresentHost): Promise<void> {
   const urls = movieUrls(host.file)
   const stage = new Stage(curBox, current, {
     src: urls.src, sound: () => !connected,
-    onChange: (n, v) => say({ t: 'movie', n, playing: !v.paused, time: v.currentTime }),
+    onChange: (n, v) => say({ t: 'movie', n, playing: !v.paused, time: v.currentTime, on: v.classList.contains('on') }),
   })
   const before = document.activeElement as HTMLElement | null
   before?.blur?.() // (keys go to the presentation, not to the editor underneath)
@@ -126,6 +126,7 @@ export async function startPresenting(host: PresentHost): Promise<void> {
     else if (m.t === 'gone') { connected = false; showConnected() }
     else if (m.t === 'key') key(m.key)
     else if (m.t === 'toggle') stage.toggle(m.n)
+    else if (m.t === 'link') stage.act(m.k)
     else if (m.t === 'file?') host.file(m.file).then((d) => say({ t: 'file', file: m.file, data: d }), (e) => { quiet('a movie\'s file not read', e); say({ t: 'file', file: m.file, data: null }) })
   }
   showConnected()

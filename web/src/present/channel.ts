@@ -16,8 +16,9 @@ export type Message =
   | { t: 'ask' } // audience: send me the PDF and the page
   | { t: 'key'; key: string } // audience: a key pressed there ('click' for a click)
   | { t: 'gone' } // audience: the window closed
-  | { t: 'movie'; n: number; playing: boolean; time: number } // presenter: the page's nth movie is playing (or not), at this time
+  | { t: 'movie'; n: number; playing: boolean; time: number; on: boolean } // presenter: the page's nth movie is playing (or not), at this time, shown (or stopped)
   | { t: 'toggle'; n: number } // audience: the nth movie clicked
+  | { t: 'link'; k: number } // audience: the page's kth link to a movie clicked
   | { t: 'file?'; file: string } // audience: a movie's file, please
   | { t: 'file'; file: string; data: Blob | null } // presenter: here it is (null: the project hasn't it)
 

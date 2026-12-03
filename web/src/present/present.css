@@ -74,6 +74,7 @@ html.narrow .present-main { flex-direction: column; }
 .present-before { position: absolute; pointer-events: none; }
 .present-movie { position: absolute; object-fit: contain; background: transparent; opacity: 0; cursor: pointer; z-index: 1; }
 .present-movie.on { opacity: 1; background: #000; }
+.present-movie-link { position: absolute; z-index: 1; cursor: pointer; }
 [data-blank="black"] > .present-movie, [data-blank="white"] > .present-movie { visibility: hidden; }
 .present-show .present-show-exit { z-index: 2; }
 

@@ -4,16 +4,19 @@
 import { pdfjs } from '../pdfview'
 import { quiet } from '../quiet'
 import type { Side } from './deck'
-import { PdfObjects, type Movie, type Trans } from './pdfobjects'
+import { PdfObjects, type Movie, type MovieLink, type Trans } from './pdfobjects'
 
 /** What of a page: all of it, the slide half, or the notes half (when it has its notes beside it). */
 export type Part = 'whole' | 'slide' | 'notes'
 
 const KEEP = 16 // pages drawn and kept, at their sizes
 
+/** A box as fractions of the part of a page shown: left, top, width, height. */
+export type Box = [number, number, number, number]
+
 /** What comes with a page: how it comes on, how many seconds it stays (then the next comes by itself),
- *  and its movies, each with its box as fractions of the part of the page shown (left, top, width, height). */
-export interface Extras { trans: Trans | null; seconds: number | null; movies: (Movie & { box: [number, number, number, number] })[] }
+ *  its movies and the links that play them, each with its box. */
+export interface Extras { trans: Trans | null; seconds: number | null; movies: (Movie & { box: Box })[]; links: (MovieLink & { box: Box })[] }
 
 export class Slides {
   /** Where the notes are on each page, if they're beside the slide. */
@@ -66,7 +69,7 @@ export class Slides {
     const objs = await this.objects
     const p = await this.doc.getPage(page)
     const x = objs && p.ref ? objs.page(p.ref.num) : null
-    if (!x) return { trans: null, seconds: null, movies: [] }
+    if (!x) return { trans: null, seconds: null, movies: [], links: [] }
     // the part's box, in the page's units (origin bottom left)
     let [x0, y0, x1, y1] = p.view
     if (part !== 'whole' && this.side) {
@@ -75,11 +78,12 @@ export class Slides {
       else { const mid = (y0 + y1) / 2; if (second) y1 = mid; else y0 = mid } // (the lower half is the second)
     }
     const w = x1 - x0, h = y1 - y0
-    const movies = x.movies.flatMap((m) => {
+    // (those on this part of the page only)
+    const boxed = <T extends { rect: [number, number, number, number] }>(list: T[]) => list.flatMap((m) => {
       const [a, b, c, d] = m.rect, cx = (a + c) / 2, cy = (b + d) / 2
-      return cx < x0 || cx > x1 || cy < y0 || cy > y1 ? [] : [{ ...m, box: [(a - x0) / w, (y1 - d) / h, (c - a) / w, (d - b) / h] as [number, number, number, number] }]
+      return cx < x0 || cx > x1 || cy < y0 || cy > y1 ? [] : [{ ...m, box: [(a - x0) / w, (y1 - d) / h, (c - a) / w, (d - b) / h] as Box }]
     })
-    return { trans: x.trans, seconds: x.seconds, movies }
+    return { trans: x.trans, seconds: x.seconds, movies: boxed(x.movies), links: boxed(x.links) }
   }
 
   destroy() { this.drawn.clear(); void this.task.destroy() } // (each document keeps a worker until then)

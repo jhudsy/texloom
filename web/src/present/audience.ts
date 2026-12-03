@@ -24,7 +24,7 @@ export function openAudience(project: string) {
   // movies' files come from the presenter view, asked for when a page has one
   const asked = new Map<string, (data: Blob | null) => void>()
   const urls = movieUrls((file) => new Promise((done) => { asked.set(file, done); say({ t: 'file?', file }) }))
-  const stage = new Stage(app, canvas, { src: urls.src, sound: () => true, onClick: (n) => say({ t: 'toggle', n }) })
+  const stage = new Stage(app, canvas, { src: urls.src, sound: () => true, onClick: (n) => say({ t: 'toggle', n }), onLink: (k) => say({ t: 'link', k }) })
 
   const draw = async () => {
     const my = ++gen
@@ -49,7 +49,7 @@ export function openAudience(project: string) {
       Slides.open(m.data).then((s) => { s.side = m.side; slides = s; wait.hidden = true; redraw() },
         (err) => { wait.hidden = false; wait.textContent = t('PDF error: {{error}}', { error: err }) })
     } else if (m.t === 'show') { forward = m.page > page; page = m.page; blank = m.blank; redraw() }
-    else if (m.t === 'movie') stage.follow(m.n, m.playing, m.time)
+    else if (m.t === 'movie') stage.follow(m.n, m.playing, m.time, m.on)
     else if (m.t === 'file') { asked.get(m.file)?.(m.data); asked.delete(m.file) }
     else if (m.t === 'hello') say({ t: 'ask' })
     else if (m.t === 'end') window.close()

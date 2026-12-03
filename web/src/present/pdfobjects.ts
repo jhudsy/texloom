@@ -1,7 +1,7 @@
 // What pdf.js doesn't say about a PDF's pages, read from the PDF itself: each page's transition (how it
 // comes on, as Beamer's \transdissolve, \transwipe and the rest write it), how long it stays (Beamer's
-// \transduration), and its movies (the multimedia package's \movie: where, which file, and how it
-// plays). Only the objects' dictionaries are read: those written plainly and those packed into object
+// \transduration), its movies (the multimedia package's \movie: where, which file, and how it
+// plays) and the links that play, pause, resume or stop them (\hyperlinkmovie). Only the objects' dictionaries are read: those written plainly and those packed into object
 // streams. No DOM here: web/scripts/check-present.mjs checks it on its own.
 
 /** How a page comes on (a PDF's /Trans): its style, in seconds, and which way. */
@@ -17,17 +17,33 @@ export interface Trans {
 }
 
 /** A movie on a page: its box (in the page's units, origin bottom left, as the PDF has it), its file
- *  (as the PDF names it, relative to the PDF), and how it plays. */
+ *  (as the PDF names it, relative to the PDF), its label (for links to it), and how it plays: from
+ *  `start` seconds in, for `duration` seconds (null: to its end). */
 export interface Movie {
   rect: [number, number, number, number]
   file: string
+  label: string
   loop: boolean
   palindrome: boolean
   controls: boolean
   autostart: boolean
+  start: number
+  duration: number | null
 }
 
-export interface PageExtras { trans: Trans | null; seconds: number | null; movies: Movie[] }
+/** A link that does something to a movie (\hyperlinkmovie): its box, the movie's label, and what it does
+ *  (Play from `start` seconds in, if given, for `duration` seconds, if given). */
+export interface MovieLink {
+  rect: [number, number, number, number]
+  label: string
+  op: 'Play' | 'Pause' | 'Resume' | 'Stop'
+  start: number | null
+  duration: number | null
+}
+
+export interface PageExtras { trans: Trans | null; seconds: number | null; movies: Movie[]; links: MovieLink[] }
+
+const OPS = new Set(['Play', 'Pause', 'Resume', 'Stop'])
 
 const STYLES = new Set(['Split', 'Blinds', 'Box', 'Wipe', 'Dissolve', 'Glitter', 'Fly', 'Push', 'Cover', 'Uncover', 'Fade'])
 
@@ -75,31 +91,45 @@ export class PdfObjects {
     const trans = this.dict(entry(dict, 'Trans'))
     const dur = Number(this.value(entry(dict, 'Dur')))
     const annots = this.value(entry(dict, 'Annots')) ?? ''
-    const movies: Movie[] = []
+    const movies: Movie[] = [], links: MovieLink[] = []
     const all = [...annots.matchAll(/(\d+)\s+\d+\s+R/g)].map(([, ref]) => this.objs.get(+ref) ?? '')
     // the page's actions, and its annotations' (multimedia starts a movie by itself with a widget, too small to
     // see, whose action when the page opens is to play it)
     const actions = [dict, ...all].map((d) => this.dict(entry(d, 'AA')) ?? '')
       .map((aa) => aa.replace(/(\d+)\s+\d+\s+R\b/g, (ref, n: string) => this.objs.get(+n) ?? ref)).join(' ') // (each action, as it may be an object of its own)
     for (const a of all) {
-      if (name(entry(a, 'Subtype')) !== 'Movie') continue
-      const rect = (this.value(entry(a, 'Rect')) ?? '').replace(/[[\]]/g, ' ').trim().split(/\s+/).map(Number)
+      const subtype = name(entry(a, 'Subtype'))
+      const rect = this.rect(a)
+      if (subtype === 'Link' && rect) {
+        const act = this.dict(entry(a, 'A')) ?? ''
+        if (name(entry(act, 'S')) !== 'Movie') continue
+        const op = name(entry(act, 'Operation')) ?? 'Play'
+        if (OPS.has(op)) links.push({ rect, label: pdfString(this.value(entry(act, 'T')) ?? ''), op: op as MovieLink['op'], start: time(this.value(entry(act, 'Start'))), duration: time(this.value(entry(act, 'Duration'))) })
+        continue
+      }
+      if (subtype !== 'Movie') continue
       const mv = this.dict(entry(a, 'Movie')) ?? ''
       let f = this.value(entry(mv, 'F')) ?? ''
       if (f.startsWith('<<')) f = this.value(entry(f, 'UF')) ?? this.value(entry(f, 'F')) ?? '' // (a file specification)
       const file = pdfString(f)
-      if (rect.length !== 4 || rect.some(isNaN) || !file) continue
+      if (!rect || !file) continue
       const act = this.dict(entry(a, 'A')) ?? ''
       const mode = name(this.value(entry(act, 'Mode')))
       const label = pdfString(this.value(entry(a, 'T')) ?? '')
       const plays = [...actions.matchAll(/<<[^<>]*>>/g)].some(([d]) => name(entry(d, 'S')) === 'Movie' && pdfString(entry(d, 'T') ?? '') === label
         && (name(entry(d, 'Operation')) ?? 'Play') === 'Play')
       movies.push({
-        rect: [Math.min(rect[0], rect[2]), Math.min(rect[1], rect[3]), Math.max(rect[0], rect[2]), Math.max(rect[1], rect[3])],
-        file, loop: mode === 'Repeat', palindrome: mode === 'Palindrome', controls: this.value(entry(act, 'ShowControls')) === 'true', autostart: plays,
+        rect, file, label, loop: mode === 'Repeat', palindrome: mode === 'Palindrome', controls: this.value(entry(act, 'ShowControls')) === 'true', autostart: plays,
+        start: time(this.value(entry(act, 'Start'))) ?? 0, duration: time(this.value(entry(act, 'Duration'))),
       })
     }
-    return { trans: trans ? toTrans(trans) : null, seconds: dur > 0 ? dur : null, movies }
+    return { trans: trans ? toTrans(trans) : null, seconds: dur > 0 ? dur : null, movies, links }
+  }
+
+  /** An annotation's box, corners in order (left, bottom, right, top). */
+  private rect(a: string): [number, number, number, number] | null {
+    const r = (this.value(entry(a, 'Rect')) ?? '').replace(/[[\]]/g, ' ').trim().split(/\s+/).map(Number)
+    return r.length === 4 && !r.some(isNaN) ? [Math.min(r[0], r[2]), Math.min(r[1], r[3]), Math.max(r[0], r[2]), Math.max(r[1], r[3])] : null
   }
 
   /** A value, the object it refers to if it's a reference. */
@@ -112,6 +142,14 @@ export class PdfObjects {
     const d = this.value(v)
     return d?.startsWith('<<') ? d : null
   }
+}
+
+/** A movie's time, in seconds: as multimedia writes it, [ticks per-second], or a number (taken for seconds). */
+function time(v: string | null): number | null {
+  const m = v && /^\[\s*([\d.]+)\s+([\d.]+)\s*\]$|^([\d.]+)$/.exec(v.trim())
+  if (!m) return null
+  const t = m[3] !== undefined ? +m[3] : +m[1] / +m[2]
+  return isFinite(t) && t >= 0 ? t : null
 }
 
 function toTrans(d: string): Trans | null {

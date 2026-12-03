@@ -1,10 +1,11 @@
 // A page on show in a presentation, with what comes with it: the transition it comes on with (going
-// forward only: going back is usually to look again, quickly), and its movies, played over it where
-// the PDF has them (until a movie plays, its poster, drawn in the page, shows through). For the
-// audience window and full screen; the presenter's current slide has the movies only.
+// forward only: going back is usually to look again, quickly), its movies, played over it where the
+// PDF has them (until a movie plays, its poster, drawn in the page, shows through), and the links that
+// play, pause, resume or stop them (\hyperlinkmovie), made clickable where the page shows them. For
+// the audience window and full screen; the presenter's current slide has the movies and links only.
 import { quiet } from '../quiet'
 import type { Trans } from './pdfobjects'
-import type { Extras } from './render'
+import type { Box, Extras } from './render'
 
 /** Where movies' files come from: the project's file a movie names (relative to the PDF), or null. */
 export type MovieFile = (file: string) => Promise<Blob | null>
@@ -44,15 +45,20 @@ export interface StageOptions {
   sound(): boolean
   /** A movie clicked (n: which of the page's); without this, it plays or pauses. */
   onClick?(n: number): void
-  /** A movie started, paused or moved to another time (for the audience window to do the same). */
+  /** A link to a movie clicked (k: which of the page's); without this, it does what it says. */
+  onLink?(k: number): void
+  /** A movie started, paused, moved to another time or stopped (for the audience window to do the same). */
   onChange?(n: number, video: HTMLVideoElement): void
 }
+
+/** A movie placed: its video, where it goes, how it plays, and where it stops (seconds; null: at its end). */
+interface Placed { v: HTMLVideoElement; m: Extras['movies'][number]; until: number | null }
 
 export class Stage {
   /** The page on show (as last given to shown()). */
   page = 0
-  private videos: HTMLVideoElement[] = []
-  private boxes: [number, number, number, number][] = []
+  private placed: Placed[] = []
+  private links: { el: HTMLElement; link: Extras['links'][number] }[] = []
   private running: Animation[] = []
   private before: HTMLCanvasElement | null = null
   private gen = 0
@@ -88,38 +94,66 @@ export class Stage {
       this.running = transition(this.canvas, old, x.trans)
       Promise.all(this.running.map((a) => a.finished)).catch((e) => quiet('a transition cut short', e)).then(() => {
         old.remove()
-        if (my === this.gen) this.place(x.movies)
+        if (my === this.gen) this.place(x)
       }, (e) => quiet('the movies not placed after a transition', e))
-    } else this.place(x.movies)
+    } else this.place(x)
   }
 
-  /** A movie played or paused, and at this time if it's far from it (as the presenter view says). */
-  follow(n: number, playing: boolean, time: number): void {
-    const v = this.videos[n]
+  /** A movie played or paused, at this time if it's far from it, and shown or not (stopped, its poster
+   *  shows), as the presenter view says. */
+  follow(n: number, playing: boolean, time: number, on: boolean): void {
+    const v = this.placed[n]?.v
     if (!v) return
-    if (Math.abs(v.currentTime - time) > 0.5) v.currentTime = time
+    if (Math.abs(v.currentTime - time) > (playing ? 0.5 : 0.05)) seek(v, time) // (playing, near enough; paused, the same frame)
     if (playing && v.paused) play(v)
     else if (!playing && !v.paused) v.pause()
+    if (!playing) v.classList.toggle('on', on)
   }
 
-  /** Play or pause a movie. */
+  /** Play or pause a movie (played again from its start once it has ended). */
   toggle(n: number): void {
-    const v = this.videos[n]
-    if (v) { if (v.paused) play(v); else v.pause() }
+    const p = this.placed[n]
+    if (!p) return
+    if (!p.v.paused) { p.v.pause(); return }
+    if (p.v.ended || (p.until != null && p.v.currentTime >= p.until - 0.05)) this.from(p, p.m.start, p.m.duration)
+    else play(p.v)
+  }
+
+  /** Do what a link to a movie says: play it (from the start, or the time the link gives, for as long as
+   *  it gives), pause it, go on with it, or stop it (back to its start, its poster showing). */
+  act(k: number): void {
+    const link = this.links[k]?.link
+    const p = link && this.placed.find((q) => q.m.label === link.label)
+    if (!p) return
+    const { v, m } = p
+    if (link.op === 'Play') this.from(p, link.start ?? m.start, link.duration ?? (link.start == null ? m.duration : null))
+    else if (link.op === 'Pause') v.pause()
+    else if (link.op === 'Resume') { if (v.paused) play(v) }
+    else { // Stop
+      v.classList.remove('on')
+      v.pause()
+      seek(v, m.start)
+      p.until = m.duration == null ? null : m.start + m.duration
+    }
   }
 
   /** Each movie's sound on or off. */
-  sound(on: boolean): void { for (const v of this.videos) v.muted = !on }
+  sound(on: boolean): void { for (const { v } of this.placed) v.muted = !on }
 
-  /** The movies, for the presenter view to send the audience window how they are. */
-  get movies(): readonly HTMLVideoElement[] { return this.videos }
-
-  /** The transition ended now, and the movies gone. */
+  /** The transition ended now, and the movies and links gone. */
   clear(): void {
     this.finish()
-    for (const v of this.videos) { v.pause(); v.removeAttribute('src'); v.load(); v.remove() }
-    this.videos = []
-    this.boxes = []
+    for (const { v } of this.placed) { v.pause(); v.removeAttribute('src'); v.load(); v.remove() }
+    for (const { el } of this.links) el.remove()
+    this.placed = []
+    this.links = []
+  }
+
+  /** Play a movie from `start`, for `duration` seconds (null: to its end). */
+  private from(p: Placed, start: number, duration: number | null) {
+    p.until = duration == null ? null : start + duration
+    seek(p.v, start)
+    play(p.v)
   }
 
   private finish() {
@@ -128,9 +162,8 @@ export class Stage {
     for (const c of this.box.querySelectorAll(':scope > .present-before')) c.remove()
   }
 
-  private place(movies: Extras['movies']) {
-    this.boxes = movies.map((m) => m.box)
-    this.videos = movies.map((m, n) => {
+  private place(x: Extras) {
+    this.placed = x.movies.map((m, n) => {
       const v = document.createElement('video')
       v.className = 'present-movie'
       v.loop = m.loop || m.palindrome // (a palindrome, played back and forth, is played round instead)
@@ -142,24 +175,47 @@ export class Stage {
       v.addEventListener('playing', () => v.classList.add('on'))
       v.addEventListener('click', (e) => { e.stopPropagation(); if (this.o.onClick) this.o.onClick(n); else this.toggle(n) })
       for (const ev of ['play', 'pause', 'seeked']) v.addEventListener(ev, () => this.o.onChange?.(n, v))
+      const p: Placed = { v, m, until: m.duration == null ? null : m.start + m.duration }
+      // (a part of the movie only: it stops at its end, or goes round to its start)
+      v.addEventListener('timeupdate', () => {
+        if (p.until == null || v.paused || v.currentTime < p.until) return
+        if (v.loop) seek(v, m.start)
+        else v.pause()
+      })
       this.box.append(v)
       this.o.src(m.file).then((url) => {
         if (!url || !v.isConnected) return
         v.src = url
+        if (m.start) seek(v, m.start)
         if (m.autostart) play(v)
       }, (e) => quiet(`the movie ${m.file} not loaded`, e))
-      return v
+      return p
+    })
+    // links to the page's movies, made clickable over the page (their text or button is drawn in it)
+    this.links = x.links.filter((link) => x.movies.some((m) => m.label === link.label)).map((link, k) => {
+      const el = document.createElement('div')
+      el.className = 'present-movie-link'
+      el.dataset.op = link.op // (for checks)
+      el.addEventListener('click', (e) => { e.stopPropagation(); if (this.o.onLink) this.o.onLink(k); else this.act(k) })
+      this.box.append(el)
+      return { el, link }
     })
     this.layout()
   }
 
   private layout() {
     const c = this.canvas, w = parseFloat(c.style.width) || 0, h = parseFloat(c.style.height) || 0
-    this.videos.forEach((v, n) => {
-      const [l, t, bw, bh] = this.boxes[n]
-      Object.assign(v.style, { left: `${c.offsetLeft + l * w}px`, top: `${c.offsetTop + t * h}px`, width: `${bw * w}px`, height: `${bh * h}px` })
-    })
+    const put = (el: HTMLElement, [l, t, bw, bh]: Box) =>
+      Object.assign(el.style, { left: `${c.offsetLeft + l * w}px`, top: `${c.offsetTop + t * h}px`, width: `${bw * w}px`, height: `${bh * h}px` })
+    for (const { v, m } of this.placed) put(v, m.box)
+    for (const { el, link } of this.links) put(el, link.box)
   }
+}
+
+/** Go to a time in a movie, once it knows its length if it doesn't yet. */
+function seek(v: HTMLVideoElement, t: number) {
+  if (v.readyState >= 1) v.currentTime = t
+  else v.addEventListener('loadedmetadata', () => { v.currentTime = t }, { once: true })
 }
 
 /** Play, without its sound if the browser won't have it (no click or key in this window yet). */
