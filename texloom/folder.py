@@ -701,11 +701,16 @@ class FolderSync:
             try:
                 before = full.stat()
                 # not the file that settled: an editor began its next save since (emptying the
-                # file first, say), on a slow or busy computer, between settling and this read
+                # file first, say), on a slow or busy computer, between settling and this read. Or
+                # one that didn't settle at all: it was as last synced when settling began (so it
+                # wasn't waited for), and changed since; it waits like any other change.
                 settled = self._settled.pop(rel, False)
-                moved = settled is not False and settled != (before.st_size, before.st_mtime_ns)
+                moved = settled != (before.st_size, before.st_mtime_ns)
                 data = b"" if moved else full.read_bytes()
-                moved = moved or self._look(rel) != (before.st_size, before.st_mtime_ns)
+                # Nor what was read, if it isn't the size the file had: on Windows, a file another
+                # program has open (an editor that emptied it and is about to write it) can still
+                # report its previous size and date until it's closed, which the checks above trust.
+                moved = moved or len(data) != before.st_size or self._look(rel) != (before.st_size, before.st_mtime_ns)
             except OSError:
                 self._later({rel})
                 continue

@@ -211,6 +211,50 @@ async def reads() -> None:
             await fs.ingest({"main.tex"})
         check("the finished save is shared", str(r.files["main.tex"]) == TEXT.replace("Hello.", "Hello at last."))
 
+        # The same on Windows, where a file another program has open can go on reporting the size and date it had
+        # until it's closed: the emptied file then looks like the one that settled (seen in CI, 0.5.x). What was
+        # read isn't that file's size, so it isn't taken either.
+        (root / "main.tex").write_text(TEXT.replace("Hello.", "Hello, stale."))
+        real_stat = Path.stat
+
+        async def settle_then_empty_unseen(paths):
+            out = await settle(paths)
+            stale = real_stat(root / "main.tex")
+            (root / "main.tex").write_bytes(b"")
+            target = os.path.realpath(root / "main.tex")
+            Path.stat = lambda self, *a, **k: stale if os.path.realpath(self) == target else real_stat(self, *a, **k)
+            return out
+        fs._settle = settle_then_empty_unseen
+        later.clear()
+        try:
+            async with r.lock:
+                await fs.ingest({"main.tex"})
+        finally:
+            Path.stat = real_stat
+            fs._settle = settle
+        check("an emptied file still reporting its old size isn't shared", str(r.files["main.tex"]) == TEXT.replace("Hello.", "Hello at last."),
+              repr(str(r.files["main.tex"])[:40]))
+        check("and it's looked at again later", "main.tex" in later)
+
+        # A file just as it was last synced isn't waited for; emptied by an editor's save just after settling began, it
+        # mustn't be read as it is either: it waits, like any change.
+        (root / "main.tex").write_text(TEXT.replace("Hello.", "Hello at last."))
+        async with r.lock:
+            await fs.ingest({"main.tex"})  # (as synced: the same text)
+        later.clear()
+
+        async def settle_then_empty_unchanged(paths):
+            out = await settle(paths)
+            (root / "main.tex").write_bytes(b"")
+            return out
+        fs._settle = settle_then_empty_unchanged
+        async with r.lock:
+            await fs.ingest({"main.tex"})
+        fs._settle = settle
+        check("a file emptied as it's looked at, unchanged before, isn't shared", str(r.files["main.tex"]) == TEXT.replace("Hello.", "Hello at last."),
+              repr(str(r.files["main.tex"])[:40]))
+        check("and it's looked at again later", "main.tex" in later)
+
 
 # ---- renames ------------------------------------------------------------------------------------
 
