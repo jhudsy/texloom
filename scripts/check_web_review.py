@@ -200,7 +200,7 @@ def undo_and_typing(s: webcheck.Session) -> None:
     s.check("undoing the typing leaves its comment, where the text was", "NEWWORDS" not in page.evaluate(MAIN) and page.evaluate(SHOWN) == ""
             and page.locator(".review-list .rcard", has_text="on new words").count() == 1, page.evaluate(MAIN)[60:110])
     page.evaluate("() => __texloom.view().focus()")
-    page.keyboard.press(f"{MOD}+Shift+z")
+    page.keyboard.press(f"{MOD}+Shift+KeyZ")  # (KeyZ: "Z", as from a keyboard; Playwright sends "z" with Shift on Linux, which CodeMirror reads as ⌃Z)
     page.wait_for_timeout(700)
     card(page).click()
     page.wait_for_timeout(300)
