@@ -5,6 +5,8 @@
   font-size: 14px; }
 .present button { background: #262626; color: #e8e8e8; border-color: #3a3a3a; }
 .present button:hover { border-color: #777; }
+.present .present-exit { background: #5a1f1c; border-color: #8c2f2a; color: #fff; font-weight: 600; padding: 4px 14px; }
+.present .present-exit:hover { background: #7a2823; border-color: #b3261e; }
 .present button.on { border-color: #6fb39d; color: #6fb39d; }
 .present-bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid #2a2a2a; flex-wrap: wrap; }
 .present-bar .spacer { flex: 1; }
@@ -49,3 +51,13 @@ html.narrow .present-main { flex-direction: column; }
 .present-hint { bottom: 24px; transition: opacity 1s; }
 .present-hint.faded { opacity: 0; }
 .present-audience:hover .present-hint.faded { opacity: 1; }
+
+/* full screen (any PDF): the page alone, on black, in this tab */
+.present-show { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; background: #000; outline: none; }
+.present-show canvas { display: block; cursor: pointer; }
+.present-show.still, .present-show.still canvas { cursor: none; }
+.present-show[data-blank="black"] canvas, .present-show[data-blank="white"] canvas { visibility: hidden; }
+.present-show[data-blank="white"] { background: #fff; }
+.present-show .present-show-exit { position: absolute; top: 12px; right: 12px; width: 40px; height: 40px; border-radius: 20px; padding: 0;
+  font-size: 18px; background: rgb(40 40 40 / .8); color: #eee; border: 1px solid #555; transition: opacity .5s; }
+.present-show.still .present-show-exit { opacity: 0; }

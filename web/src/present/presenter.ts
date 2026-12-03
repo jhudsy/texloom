@@ -12,6 +12,7 @@ import { getString, setString } from '../store'
 import type { SyncTex } from '../synctex'
 import { audienceAddress, presentChannel, type Blank, type Message } from './channel'
 import { notesSide, pageNotes, steps, type Note } from './deck'
+import { NEXT, PREV } from './keys'
 import { Slides } from './render'
 
 /** What presenting needs from the project. */
@@ -27,8 +28,6 @@ export interface PresentHost {
 }
 
 const NOTES_SIZE = 'texloom.presentNotesSize'
-const NEXT = new Set(['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter', 'n', 'N', 'click'])
-const PREV = new Set(['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace', 'p', 'P'])
 
 let active = false // one presentation at a time
 
@@ -62,7 +61,7 @@ export async function startPresenting(host: PresentHost): Promise<void> {
   const overviewBtn = h('button', { class: 'small', title: t('All the frames, to go to one (O)') }, t('Overview'))
   const blackBtn = h('button', { class: 'small', title: t('Black out the audience’s screen, and back (B)') }, t('Black'))
   const audienceBtn = h('button', { class: 'small', title: t('The slides for the audience, in a window of their own: move it to the projector and press F there for full screen') }, t('Audience window'))
-  const endBtn = h('button', { class: 'small', title: t('Stop presenting (Esc)') }, t('End'))
+  const endBtn = h('button', { class: 'present-exit', title: t('Stop presenting (Esc)') }, `✕ ${t('Exit')}`)
   const status = h('div', { class: 'present-status', role: 'status' })
   const current = h('canvas'), nextCanvas = h('canvas'), notesCanvas = h('canvas')
   const blankLabel = h('div', { class: 'present-blanked', hidden: true })

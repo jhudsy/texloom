@@ -83,7 +83,7 @@ jobs:
       - name: "The PDF view: zoom, Fit page and width, the keys, links and Back, Copy; a comment on text selected in it (through SyncTeX)"
         if: (success() || failure()) && steps.chromium.outcome == 'success'
         run: uv run --extra server --with playwright python scripts/check_web_pdfview.py
-      - name: "Presenting: the presenter view (notes from the source through SyncTeX, overlays), the audience window and its keys, notes beside the slides, offline"
+      - name: "Presenting: the presenter view (notes from the source through SyncTeX, overlays), the audience window and its keys, notes beside the slides, Exit, offline; any PDF full screen"
         if: (success() || failure()) && steps.chromium.outcome == 'success'
         run: uv run --extra server --with playwright python scripts/check_web_present.py
       - name: The arXiv / journal download's dialog and the keyboard shortcuts list

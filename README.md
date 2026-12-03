@@ -293,7 +293,9 @@ download, rename, delete), and so does the PDF (go to source, download, compile)
   screen in a window of their own for the projector (Chrome and Edge put it on the second screen; elsewhere move it and
   press F). Notes are each frame's `\note{…}` from the source, or, with Beamer's `show notes on second screen`, the notes
   half of each page. The arrows, Page Up/Down and space (a clicker's keys) move the slides, B or W blanks the projector, O
-  shows every frame, Esc ends. It works offline once the PDF has been opened. All of it is in `web/src/present/`.
+  shows every frame, **✕ Exit** or Esc ends. It works offline once the PDF has been opened. All of it is in `web/src/present/`.
+- **Full screen:** any PDF, a page at a time from the page on show, in the same tab (**Full screen** above it, or
+  right-click): the same keys move the pages, and Esc or the ✕ leaves.
 - **Text and links in the PDF:** its text can be selected and copied, and with `hyperref` its links work: citations,
   references and the table of contents scroll to their place (**↩ Back** returns), and web links open in a new tab.
 - **PDF zoom and pages:** − and + above the PDF change its size (⌘ or Ctrl + scroll, or pinching on a

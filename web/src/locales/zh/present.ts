@@ -19,7 +19,6 @@ const zh: Catalog = {
   'The slides for the audience, in a window of their own: move it to the projector and press F there for full screen': '供观众观看的幻灯片，在单独的窗口中：将其移到投影仪上，并在那里按 F 进入全屏',
   'Audience window': '观众窗口',
   'Stop presenting (Esc)': '停止演示（Esc）',
-  'End': '结束',
   'No audience window: open it with “Audience window”, move it to the projector and press F there for full screen.': '没有观众窗口：用“观众窗口”打开它，将其移到投影仪上，并在那里按 F 进入全屏。',
   'Notes': '备注',
   'Smaller notes': '缩小备注',
@@ -35,6 +34,10 @@ const zh: Catalog = {
   'Next slide': '下一张幻灯片',
   'Notes come from the \\note commands in each frame, found through SyncTeX: compile again to have them.': '备注来自每一帧中的 \\note 命令，通过 SyncTeX 找到：请重新编译以获得备注。',
   'No notes for this slide. Add them in its frame with \\note{…}.': '此幻灯片没有备注。可在其帧中用 \\note{…} 添加。',
+  'Exit': '退出',
+  'Full screen': '全屏',
+  'Leave full screen (Esc)': '退出全屏（Esc）',
+  'The PDF full screen, a page at a time, from this page: the arrows move, Esc leaves': '全屏显示 PDF，一次一页，从当前页开始：方向键翻页，Esc 退出',
 }
 
 export default zh

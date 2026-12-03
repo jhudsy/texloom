@@ -8,7 +8,9 @@ after one; CI has no TeX, so they are kept built):
 - the audience window shows what the presenter view says; keys pressed in either move both; B blacks out
   the audience's screen; the overview goes to a frame; Esc ends it all, and the keys never reach the editor;
 - a PDF made with `show notes on second screen`: the audience and the presenter see the slide half, and
-  the presenter the notes half beside it;
+  the presenter the notes half beside it; the Exit button ends presenting, as does Esc in the audience window;
+- any PDF (scripts/pdfview-fixture/main.pdf, an article) has Full screen, and no Present button: its pages one at a
+  time from the page on show, the arrows moving them, Esc or leaving full screen ending it;
 - offline (the page reloaded with no network, through the service worker): presenting still works.
 
     cd web && npm run build && cd ..
@@ -116,7 +118,57 @@ def main() -> None:
         s.check("notes beside the slides: the presenter sees the slide half", abs(shape(split, ".present-current canvas") - 363 / 272) < 0.02, str(shape(split, ".present-current canvas")))
         s.check("  and the notes half, beside it", view2.locator(".present-notes-area canvas").count() == 1
                 and abs(shape(split, ".present-notes-area canvas") - 363 / 272) < 0.02)
-        split.keyboard.press("Escape")
+        exit_ = view2.locator("button.present-exit")
+        s.check("  an Exit button, plain to see", exit_.is_visible() and "Exit" in exit_.inner_text(), exit_.inner_text())
+        exit_.click()
+        split.wait_for_timeout(300)
+        s.check("  which ends presenting", view2.count() == 0, f"{view2.count()} views")
+
+        # Esc in the audience window (out of full screen) ends it too
+        view2 = start(s, split, "talk-split")
+        with split.context.expect_page() as opened:
+            view2.locator("button", has_text="Audience window").click()
+        audience = opened.value
+        audience.wait_for_function("() => document.querySelector('#app').dataset.page === '1'", timeout=15000)
+        audience.keyboard.press("Escape")
+        split.wait_for_timeout(500)
+        s.check("Esc in the audience window ends presenting too", view2.count() == 0 and audience.is_closed(), f"view {view2.count()}, closed {audience.is_closed()}")
+
+        # an ordinary PDF: Full screen
+        paper = s.project({"main.tex": (FIXTURE / "main.tex").read_text()})
+        show(paper, "main")
+        paper.locator("button.tab", has_text="PDF").click()
+        full = paper.locator(".pane.output button.present-full")
+        full.wait_for(timeout=30000)
+        s.check("an article's PDF: Full screen, and no Present button", full.is_visible() and paper.locator(".pane.output button.present-btn").is_hidden())
+        paper.wait_for_function("() => document.querySelectorAll('.pane.output .page').length === 3", timeout=30000)
+        paper.locator(".pane.output .pdf").focus()
+        paper.keyboard.press("End")  # (the view at the last page: full screen starts there)
+        paper.wait_for_timeout(500)
+        full.click()
+        shown = paper.locator(".present-show")
+        paper.wait_for_function("() => document.querySelector('.present-show')?.dataset.page", timeout=10000)
+        s.check("  it starts at the page on show", shown.get_attribute("data-page") == "3", str(shown.get_attribute("data-page")))
+        s.check("  a whole letter-size page", abs(shape(paper, ".present-show canvas") - 612 / 792) < 0.02, str(shape(paper, ".present-show canvas")))
+        paper.keyboard.press("ArrowLeft")
+        paper.wait_for_function("() => document.querySelector('.present-show')?.dataset.page === '2'", timeout=5000)
+        s.check("  ← goes back a page", True)
+        if paper.evaluate("() => !!document.fullscreenElement"):
+            paper.evaluate("() => document.exitFullscreen()")
+            paper.wait_for_timeout(500)
+            s.check("  leaving full screen (as Esc does) ends it", shown.count() == 0, f"{shown.count()} shown")
+        else:
+            paper.keyboard.press("Escape")
+            paper.wait_for_timeout(300)
+            s.check("  Esc ends it (no full screen here)", shown.count() == 0, f"{shown.count()} shown")
+        full.click()
+        paper.wait_for_function("() => document.querySelector('.present-show')?.dataset.page", timeout=10000)
+        paper.mouse.move(10, 10)
+        paper.locator(".present-show-exit").click()
+        paper.wait_for_timeout(300)
+        s.check("  and so does its ✕", shown.count() == 0, f"{shown.count()} shown")
+        text = paper.evaluate("() => __texloom.r.files.get('main.tex').toString()")
+        s.check("  the keys never reached the editor", text == (FIXTURE / "main.tex").read_text(), repr(text[:80]))
 
         # offline: reload the first project's page with no network
         page.wait_for_function("() => !!navigator.serviceWorker.controller", timeout=30000)

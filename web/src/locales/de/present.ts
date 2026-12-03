@@ -19,7 +19,6 @@ const de: Catalog = {
   'The slides for the audience, in a window of their own: move it to the projector and press F there for full screen': 'Die Folien für das Publikum in einem eigenen Fenster: auf den Beamer ziehen und dort F für Vollbild drücken',
   'Audience window': 'Publikumsfenster',
   'Stop presenting (Esc)': 'Präsentation beenden (Esc)',
-  'End': 'Beenden',
   'No audience window: open it with “Audience window”, move it to the projector and press F there for full screen.': 'Kein Publikumsfenster: Öffnen Sie es mit „Publikumsfenster“, ziehen Sie es auf den Beamer und drücken Sie dort F für Vollbild.',
   'Notes': 'Notizen',
   'Smaller notes': 'Kleinere Notizen',
@@ -35,6 +34,10 @@ const de: Catalog = {
   'Next slide': 'Nächste Folie',
   'Notes come from the \\note commands in each frame, found through SyncTeX: compile again to have them.': 'Notizen kommen aus den \\note-Befehlen jedes Frames, gefunden über SyncTeX: Kompilieren Sie erneut, um sie zu erhalten.',
   'No notes for this slide. Add them in its frame with \\note{…}.': 'Keine Notizen für diese Folie. Fügen Sie sie in ihrem Frame mit \\note{…} hinzu.',
+  'Exit': 'Beenden',
+  'Full screen': 'Vollbild',
+  'Leave full screen (Esc)': 'Vollbild verlassen (Esc)',
+  'The PDF full screen, a page at a time, from this page: the arrows move, Esc leaves': 'Das PDF im Vollbild, Seite für Seite, ab dieser Seite: Die Pfeiltasten blättern, Esc beendet',
 }
 
 export default de

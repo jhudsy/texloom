@@ -19,7 +19,6 @@ const pt: Catalog = {
   'The slides for the audience, in a window of their own: move it to the projector and press F there for full screen': 'Os slides para o público, numa janela própria: mova-a para o projetor e prima F lá para ecrã inteiro',
   'Audience window': 'Janela do público',
   'Stop presenting (Esc)': 'Parar de apresentar (Esc)',
-  'End': 'Terminar',
   'No audience window: open it with “Audience window”, move it to the projector and press F there for full screen.': 'Sem janela do público: abra-a com «Janela do público», mova-a para o projetor e prima F lá para ecrã inteiro.',
   'Notes': 'Notas',
   'Smaller notes': 'Notas mais pequenas',
@@ -35,6 +34,10 @@ const pt: Catalog = {
   'Next slide': 'Slide seguinte',
   'Notes come from the \\note commands in each frame, found through SyncTeX: compile again to have them.': 'As notas vêm dos comandos \\note de cada frame, encontrados através do SyncTeX: compile de novo para as ter.',
   'No notes for this slide. Add them in its frame with \\note{…}.': 'Sem notas para este slide. Acrescente-as no seu frame com \\note{…}.',
+  'Exit': 'Sair',
+  'Full screen': 'Ecrã inteiro',
+  'Leave full screen (Esc)': 'Sair do ecrã inteiro (Esc)',
+  'The PDF full screen, a page at a time, from this page: the arrows move, Esc leaves': 'O PDF em ecrã inteiro, página a página, a partir desta: as setas avançam, Esc sai',
 }
 
 export default pt

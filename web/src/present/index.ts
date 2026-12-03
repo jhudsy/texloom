@@ -1,5 +1,6 @@
 // Presenting a PDF: a presenter view in the editor's tab (the current and next slide, notes, a timer)
-// and the slides full screen in a window of their own, for the projector.
+// and the slides full screen in a window of their own, for the projector; or, for any PDF, simply full
+// screen in this tab (show.ts).
 //
 // All of it is in this folder, with its translations in locales/*/present.ts. The rest of the app uses
 // it in two places, each marked "present": main.ts (this page as the audience window) and output.ts
@@ -12,6 +13,7 @@ import type { MenuItem } from '../contextmenu'
 import { h } from '../dom'
 import { t } from '../i18n'
 import { startPresenting, type PresentHost } from './presenter'
+import { showFullScreen } from './show'
 
 export { openAudience } from './audience'
 export { presentWindowProject } from './channel'
@@ -19,15 +21,36 @@ export { presentWindowProject } from './channel'
 /** Whether a main file is a Beamer presentation. */
 export const isBeamer = (src: string | null) => !!src && /^[^%\n]*\\documentclass\s*(?:\[[^\]]*\])?\s*\{beamer\}/m.test(src)
 
-/** The Present button (shown for a Beamer presentation) and menu item (for any PDF). `fail`: says why it couldn't start. */
-export function presentControls(host: PresentHost & { isPresentation(): boolean }, fail: (msg: string) => void) {
+/** The Present button (shown for a Beamer presentation), the Full screen button (for any PDF), and
+ *  their menu items. `page`: the page on show (full screen starts there); `fail`: says why presenting couldn't start. */
+export function presentControls(host: PresentHost & { isPresentation(): boolean; page(): number }, fail: (msg: string) => void) {
   const start = () => { startPresenting(host).catch((e) => fail(t('PDF error: {{error}}', { error: e }))) }
+  const full = () => {
+    const data = host.pdf()
+    if (data) showFullScreen(data, host.page(), () => host.texFiles().map((f) => host.text(f) ?? ''))
+  }
   const button = h('button', { class: 'present-btn', hidden: true, onclick: start,
     title: t('Present these slides: a presenter view here, with the next slide, your notes and a timer, and the slides full screen in a window for the projector') }, t('Present'))
+  const fullButton = h('button', { class: 'present-full iconbtn wide-only', hidden: true, onclick: full,
+    title: t('The PDF full screen, a page at a time, from this page: the arrows move, Esc leaves') }, expandIcon(), t('Full screen'))
   return {
     button,
-    menuItem: [t('Present…'), start] as MenuItem,
-    /** After each new PDF: the button shows when it is a Beamer presentation's. */
-    refresh() { button.hidden = !host.pdf() || !host.isPresentation() },
+    fullButton,
+    menuItems: (): MenuItem[] => (host.pdf() ? [[t('Full screen'), full], [t('Present…'), start]] : []),
+    /** After each new PDF: Present shows when it is a Beamer presentation's, Full screen for any. */
+    refresh() { button.hidden = !host.pdf() || !host.isPresentation(); fullButton.hidden = !host.pdf() },
   }
+}
+
+/** Four corners pointing out, drawn as the app's other icons are (icons.ts). */
+function expandIcon(): SVGSVGElement {
+  const NS = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(NS, 'svg')
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('class', 'ico')
+  svg.setAttribute('aria-hidden', 'true')
+  const path = document.createElementNS(NS, 'path')
+  path.setAttribute('d', 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5')
+  svg.append(path)
+  return svg
 }

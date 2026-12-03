@@ -128,6 +128,7 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
     project: r.keys.project, pdf: () => lastPdf, synctex: () => syncTex(), text: (f) => r.files.get(f)?.toString() ?? null,
     texFiles: () => allFiles(r).filter((f) => f.endsWith('.tex')),
     isPresentation: () => isBeamer(r.files.get(showingOther ?? mainFile(r) ?? '')?.toString() ?? null),
+    page: () => pdfView.currentPage(),
   }, (msg) => { info.textContent = msg })
   compileBtn.addEventListener('pointerenter', () => { // says which file, when it isn't the main one
     if (stopRunning || device().compile === 'local') return
@@ -138,13 +139,13 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
 
   const pane = h('div', { class: 'pane output' },
     h('div', { class: 'pdfbar' }, info, newer, summary, h('span', { class: 'spacer' }),
-      h('span', { class: 'pdftools' }, pdfView.controls, present.button /* present */, windowBtn, dlBtn, logBtn)),
+      h('span', { class: 'pdftools' }, pdfView.controls, present.button, present.fullButton /* present */, windowBtn, dlBtn, logBtn)),
     progress, pdfView.el, logBox)
   verticalResizer(logSplit, logBox, 'texloom.logHeight', 60, 180)
   setLogOpen(getString(LOG_KEY) === '1')
 
   // double-click or right-click → “Go to source” in the PDF: jump to the source line
-  pdfView.menuExtras = () => [[t('Open the PDF in a separate window'), popOut], ...(lastPdf ? [present.menuItem] : []) /* present */, [t('Download the PDF'), () => dlBtn.click()], [t('Compile'), () => { compile() }]]
+  pdfView.menuExtras = () => [[t('Open the PDF in a separate window'), popOut], ...present.menuItems() /* present */, [t('Download the PDF'), () => dlBtn.click()], [t('Compile'), () => { compile() }]]
   pdfView.onPick = async (page, x, y) => {
     const st = await syncTex()
     const hit = st?.toSource(page, x, y)

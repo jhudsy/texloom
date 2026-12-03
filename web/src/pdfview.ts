@@ -401,7 +401,8 @@ export class PdfView {
 
   /** The page one is on: the first page in view if the whole of it is (zoomed out, with several in view,
    *  it's the one at the top, not whichever is at the middle); otherwise the one at the middle of the view. */
-  private currentPage(): number {
+  /** The page at the top of the view (1-based). */
+  currentPage(): number {
     const view = this.el.getBoundingClientRect(), bottom = view.top + this.el.clientHeight
     const first = this.pages.findIndex((p) => p.wrap.getBoundingClientRect().bottom > view.top)
     const r = first >= 0 ? this.pages[first].wrap.getBoundingClientRect() : null
