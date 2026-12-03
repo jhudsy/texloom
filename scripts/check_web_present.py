@@ -170,7 +170,7 @@ def main() -> None:
             view2.locator("button", has_text="Audience window").click()
         audience = opened.value
         audience.wait_for_function("() => document.querySelector('#app').dataset.page === '1'", timeout=15000)
-        audience.keyboard.press("Escape")
+        audience.keyboard.down("Escape")  # (not press: the window closes on the key, before its key-up could go)
         split.wait_for_timeout(500)
         s.check("Esc in the audience window ends presenting too", view2.count() == 0 and audience.is_closed(), f"view {view2.count()}, closed {audience.is_closed()}")
 
