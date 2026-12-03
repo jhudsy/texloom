@@ -51,6 +51,9 @@ const de: Catalog = {
   'min': 'Min.',
   '{{time}} left': 'noch {{time}}',
   '{{time}} over': '{{time}} überzogen',
+  'This slide moves on by itself (\\transduration): click to hold it here, and again to go on counting': 'Diese Folie geht von selbst weiter (\\transduration): Klicken hält sie hier an, ein weiterer Klick zählt weiter',
+  'Next slide in {{n}} s': 'Nächste Folie in {{n}} s',
+  'Held: click to go on counting': 'Angehalten: Klicken zählt weiter',
 }
 
 export default de

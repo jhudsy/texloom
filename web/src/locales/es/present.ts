@@ -51,6 +51,9 @@ const es: Catalog = {
   'min': 'min',
   '{{time}} left': 'quedan {{time}}',
   '{{time}} over': '{{time}} de más',
+  'This slide moves on by itself (\\transduration): click to hold it here, and again to go on counting': 'Esta diapositiva avanza sola (\\transduration): haz clic para detenerla aquí, y otra vez para seguir la cuenta',
+  'Next slide in {{n}} s': 'Siguiente diapositiva en {{n}} s',
+  'Held: click to go on counting': 'Detenida: haz clic para seguir la cuenta',
 }
 
 export default es

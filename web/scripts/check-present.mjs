@@ -122,7 +122,7 @@ const want2 = [
   ['Push 0.6 HI 0', null, []],
   ['Box 0.4 HO 0', null, ['clip.webm autostart loop 28,96,142,187']],
   [null, null, ['clip.webm 28,98,142,186']],
-  ['Dissolve 0.3 HI 0', 1, []],
+  ['Dissolve 0.3 HI 0', 2, []],
   ['Blinds 1 HI 0', null, []],
 ]
 want2.forEach((w, k) => check(`media.pdf page ${k + 1}: transition, time, movies`, same(got2[k], w), JSON.stringify(got2[k])))

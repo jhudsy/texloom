@@ -64,7 +64,11 @@ export async function startPresenting(host: PresentHost): Promise<void> {
   const newer = h('div', { class: 'present-newer', hidden: true }, t('A newer PDF has been compiled.'), ' ', h('button', { class: 'small', onclick: () => useNewer() }, t('Show it')))
   const current = h('canvas'), nextCanvas = h('canvas'), notesCanvas = h('canvas')
   const blankLabel = h('div', { class: 'present-blanked', hidden: true })
-  const curBox = h('div', { class: 'present-current' }, current, blankLabel)
+  // a slide that moves on by itself (Beamer's \transduration): how long until it does, and a click holds it
+  const autoText = h('span'), autoBar = h('span', { class: 'present-auto-bar' })
+  const countdown = h('button', { class: 'present-auto', hidden: true,
+    title: t('This slide moves on by itself (\\transduration): click to hold it here, and again to go on counting') }, autoText, autoBar)
+  const curBox = h('div', { class: 'present-current' }, current, blankLabel, countdown)
   const nextLabel = h('div', { class: 'present-label' })
   const nextBox = h('div', { class: 'present-slot present-next' }, nextCanvas)
   const notesBox = h('div', { class: 'present-notes' })
@@ -128,17 +132,46 @@ export async function startPresenting(host: PresentHost): Promise<void> {
   say({ t: 'hello' }) // (an audience window left open from before asks for this one)
   if ((screen as Screen & { isExtended?: boolean }).isExtended) openAudience()
 
+  // ---- a slide that moves on by itself ----
+  let auto: ReturnType<typeof setTimeout> | undefined
+  let autoFor = -1, autoTotal = 0, autoEnd = 0, autoLeft = 0 // the slide (index), its whole time (ms), when it moves on (0: held), the time left when held
+  const showAuto = () => {
+    countdown.hidden = autoFor !== i
+    if (countdown.hidden) return
+    // (in the slide's bottom right corner)
+    countdown.style.right = `${curBox.clientWidth - current.offsetLeft - current.offsetWidth + 8}px`
+    countdown.style.bottom = `${curBox.clientHeight - current.offsetTop - current.offsetHeight + 8}px`
+    const now = Date.now()
+    autoText.textContent = autoEnd ? t('Next slide in {{n}} s', { n: Math.max(0, Math.ceil((autoEnd - now) / 1000)) }) : t('Held: click to go on counting')
+    countdown.classList.toggle('held', !autoEnd)
+    autoBar.style.width = `${100 * (1 - (autoEnd ? autoEnd - now : autoLeft) / autoTotal)}%`
+    if (autoEnd) requestAnimationFrame(showAuto)
+  }
+  const autoCount = (ms: number) => {
+    clearTimeout(auto)
+    autoEnd = Date.now() + ms
+    auto = setTimeout(() => {
+      if (i !== autoFor) return
+      if (blank) { autoHold(); return } // (not while the audience sees a blank screen: held, for the presenter to go on)
+      autoFor = -1
+      go(i + 1)
+    }, ms)
+    showAuto()
+  }
+  const autoHold = () => { clearTimeout(auto); autoLeft = Math.max(0, autoEnd - Date.now()); autoEnd = 0; showAuto() }
+  countdown.addEventListener('click', (e) => { e.stopPropagation(); if (autoEnd) autoHold(); else autoCount(autoLeft || autoTotal) })
+
   // ---- showing a slide ----
   let gen = 0
-  let auto: ReturnType<typeof setTimeout> | undefined // (a slide that moves on by itself: Beamer's \transduration)
   const render = async () => {
-    const my = ++gen, { slides, part, place, seq } = talk, at = i
+    const my = ++gen, { slides, part, place, seq } = talk
     const s = place[i], last = i >= seq.length - 1
     where.textContent = !talk.framed ? t('Slide {{n}} of {{of}}', { n: i + 1, of: seq.length })
       : [t('Frame {{n}} of {{of}}', { n: s.frame, of: s.frames }), ...(s.steps > 1 ? [t('step {{n}} of {{of}}', { n: s.step, of: s.steps })] : [])].join(' · ')
     blankLabel.hidden = !blank
     blankLabel.textContent = blank === 'white' ? t('The audience sees a white screen (W)') : t('The audience sees a black screen (B)')
     blackBtn.classList.toggle('on', !!blank)
+    showAuto()
     nextLabel.textContent = last ? t('End of the slides') : talk.framed && place[i + 1].frame === s.frame ? t('Next: the frame’s next step') : t('Next slide')
     nextCanvas.hidden = last
     root.dataset.page = String(seq[i]) // (for checks: the page on show)
@@ -159,7 +192,11 @@ export async function startPresenting(host: PresentHost): Promise<void> {
     ])
     if (my !== gen) return
     stage.shown(seq[i], x)
-    if (fresh) { clearTimeout(auto); if (x.seconds && !last) auto = setTimeout(() => { if (i === at && !blank) go(i + 1) }, (x.seconds + (x.trans?.duration ?? 0)) * 1000) }
+    if (fresh) {
+      clearTimeout(auto)
+      autoFor = x.seconds && !last ? i : -1
+      if (autoFor >= 0) { autoTotal = (x.seconds! + (x.trans?.duration ?? 0)) * 1000; autoCount(autoTotal) } else showAuto()
+    }
     if (!last) slides.warm(seq[i + 1], part, curBox.clientWidth, curBox.clientHeight)
     if (i + 2 < seq.length) slides.warm(seq[i + 2], part, nextBox.clientWidth, nextBox.clientHeight)
   }

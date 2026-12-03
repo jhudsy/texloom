@@ -18,7 +18,8 @@ after one; CI has no TeX, so they are kept built):
   of clip.webm): going forward, the audience window and full screen animate each page on as the PDF says, and
   not going back; a movie that starts by itself plays in both windows (without its sound in the presenter
   view), pausing it in the presenter view pauses it for the audience, and one clicked in the audience window
-  plays in both; a page with a time on show (\\transduration) moves on by itself;
+  plays in both; a page with a time on show (\\transduration) moves on by itself, the presenter seeing a countdown
+  that a click holds;
 - any PDF (scripts/pdfview-fixture/main.pdf, an article) has Full screen, and no Present button: its pages one at a
   time from the page on show, the arrows moving them, Esc or leaving full screen ending it;
 - offline (the page reloaded with no network, through the service worker): presenting still works.
@@ -248,8 +249,15 @@ def main() -> None:
         audience.wait_for_function("() => document.querySelector('#app').dataset.page === '5'", timeout=5000)
         got = audience.evaluate(moving)
         s.check("  \\transdissolve: the old page fading out", got == "opacity", got)
+        countdown = film.locator(".present-auto")
+        s.check("\\transduration{2}: the presenter sees a countdown", countdown.is_visible() and countdown.inner_text().startswith("Next slide in"), countdown.inner_text())
+        countdown.click()
+        film.wait_for_timeout(2800)
+        s.check("  a click holds it: the slide stays", film.evaluate("() => document.querySelector('.present').dataset.page") == "5"
+                and countdown.inner_text().startswith("Held"), countdown.inner_text())
+        countdown.click()
         audience.wait_for_function("() => document.querySelector('#app').dataset.page === '6'", timeout=5000)
-        s.check("\\transduration{1}: the page moves on by itself", True)
+        s.check("  another goes on counting, and it moves on by itself, the countdown gone", countdown.is_hidden())
         got = audience.evaluate(moving)
         s.check("  \\transblindshorizontal: blinds closing", got == "clipPath", got)
         film.keyboard.press("Escape")

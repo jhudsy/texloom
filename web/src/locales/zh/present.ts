@@ -51,6 +51,9 @@ const zh: Catalog = {
   'min': '分钟',
   '{{time}} left': '剩余 {{time}}',
   '{{time}} over': '超时 {{time}}',
+  'This slide moves on by itself (\\transduration): click to hold it here, and again to go on counting': '此幻灯片会自动前进（\\transduration）：单击可停留在此，再次单击继续倒计时',
+  'Next slide in {{n}} s': '{{n}} 秒后进入下一张',
+  'Held: click to go on counting': '已暂停：单击继续倒计时',
 }
 
 export default zh

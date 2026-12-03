@@ -296,7 +296,7 @@ download, rename, delete), and so does the PDF (go to source, download, compile)
   on second screen` (the notes half of each page) or `show notes` (notes pages, which the audience never sees). Give the
   talk's length and the time left shows beside the timer, amber near the end and red once over. A compile during the talk
   offers the newer PDF, at the same frame and step. Beamer's transitions (`\transdissolve`, `\transwipe`, `\transpush` and
-  the rest) play going forward, a slide with `\transduration` moves on by itself, and movies (the `multimedia`
+  the rest) play going forward, a slide with `\transduration` moves on by itself (the presenter sees a countdown, and a click on it holds the slide), and movies (the `multimedia`
   package's `\movie`, of a video in the project) play over their slide, started by themselves or by a click, in step
   in both windows. The arrows, Page Up/Down and space (a clicker's keys) move the slides,
   B or W blanks the projector, O shows every frame, **✕ Exit** or Esc ends. It works offline once the PDF has been opened.

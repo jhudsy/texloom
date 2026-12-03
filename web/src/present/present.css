@@ -76,3 +76,10 @@ html.narrow .present-main { flex-direction: column; }
 .present-movie.on { opacity: 1; background: #000; }
 [data-blank="black"] > .present-movie, [data-blank="white"] > .present-movie { visibility: hidden; }
 .present-show .present-show-exit { z-index: 2; }
+
+/* the countdown of a slide that moves on by itself, over the bottom of the current slide */
+.present .present-auto { position: absolute; right: 8px; bottom: 8px; z-index: 2; overflow: hidden; padding: 6px 12px; border-radius: 6px;
+  background: rgba(20, 20, 20, 0.85); color: #e6b450; border: 1px solid #5a4a20; font-variant-numeric: tabular-nums; cursor: pointer; }
+.present .present-auto.held { color: #aaa; border-color: #3a3a3a; }
+.present-auto-bar { position: absolute; left: 0; bottom: 0; height: 3px; background: #e6b450; }
+.present-auto.held .present-auto-bar { background: #777; }

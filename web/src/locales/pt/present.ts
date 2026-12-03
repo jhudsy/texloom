@@ -51,6 +51,9 @@ const pt: Catalog = {
   'min': 'min',
   '{{time}} left': 'faltam {{time}}',
   '{{time}} over': '{{time}} a mais',
+  'This slide moves on by itself (\\transduration): click to hold it here, and again to go on counting': 'Este diapositivo avança sozinho (\\transduration): clique para o reter aqui, e de novo para continuar a contagem',
+  'Next slide in {{n}} s': 'Diapositivo seguinte daqui a {{n}} s',
+  'Held: click to go on counting': 'Retido: clique para continuar a contagem',
 }
 
 export default pt
