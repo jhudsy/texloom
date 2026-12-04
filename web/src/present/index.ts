@@ -64,6 +64,8 @@ export function presentShortcuts(): [string, [string, string][]] {
     [t('First, last slide'), 'Home  End'],
     [t('Black or white screen, and back'), 'B  W'],
     [t('All the frames, to go to one'), 'O'],
+    [t('Go to a frame: its number, then Enter'), '1 2 3 … Enter'],
+    [t('A red dot to point with, on and off'), 'L'],
     [t('Full screen, in the audience window'), 'F'],
     [t('Stop presenting, leave full screen'), 'Esc'],
   ]]

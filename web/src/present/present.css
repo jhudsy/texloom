@@ -69,7 +69,7 @@ html.narrow .present-main { flex-direction: column; }
 .present-before { position: absolute; pointer-events: none; }
 .present-movie { position: absolute; object-fit: contain; background: transparent; opacity: 0; cursor: pointer; z-index: 1; }
 .present-movie.on { opacity: 1; background: #000; }
-.present-movie-link { position: absolute; z-index: 1; cursor: pointer; }
+.present-movie-link, .present-jump { position: absolute; z-index: 1; cursor: pointer; }
 
 /* the screen blanked (B, W), in the audience window and full screen */
 :is(.present-audience, .present-show):is([data-blank="black"], [data-blank="white"]) :is(canvas, .present-movie) { visibility: hidden; }
@@ -81,3 +81,15 @@ html.narrow .present-main { flex-direction: column; }
 .present .present-auto.held { color: #aaa; border-color: #3a3a3a; }
 .present-auto-bar { position: absolute; left: 0; bottom: 0; height: 3px; background: #e6b450; }
 .present-auto.held .present-auto-bar { background: #777; }
+
+/* a number typed, to go to (Enter), over the slide's top left */
+.present-goto { position: absolute; left: 12px; top: 12px; z-index: 3; padding: 6px 12px; border-radius: 6px; background: rgb(20 20 20 / .85);
+  color: #e8e8e8; border: 1px solid #555; font: 16px system-ui, sans-serif; font-variant-numeric: tabular-nums; pointer-events: none; }
+
+/* the pointer (L): a red dot, for the presenter (the mouse's) and the audience (where the presenter's is) */
+.present-current.pointing, .present-current.pointing :is(canvas, .present-movie, .present-movie-link, .present-jump),
+.present-show.pointing:not(.still), .present-show.pointing:not(.still) :is(canvas, .present-movie, .present-movie-link, .present-jump) {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24'%3E%3Ccircle cx='12' cy='12' r='8' fill='%23ff2a1a' fill-opacity='.85' stroke='%23fff' stroke-opacity='.6' stroke-width='2'/%3E%3C/svg%3E") 12 12, crosshair; }
+.present-laser { position: absolute; z-index: 3; width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle, #ff3b2a 0 45%, rgb(255 42 26 / .5) 60%, transparent 72%); box-shadow: 0 0 12px rgb(255 42 26 / .6); }
+:is(.present-audience, .present-show):is([data-blank="black"], [data-blank="white"]) .present-laser { visibility: hidden; }

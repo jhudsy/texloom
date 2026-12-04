@@ -55,7 +55,19 @@ export interface CommentTarget {
 interface Page { wrap: HTMLDivElement; canvas: HTMLCanvasElement; layers: HTMLElement[]; points: number; ratio: number; drawn: number }
 
 /** Web and mail links a PDF may open; anything else (javascript:, file:, …) isn't followed. */
-const SAFE_LINK = /^(https?:|mailto:)/i
+export const SAFE_LINK = /^(https?:|mailto:)/i
+
+/** Where an internal link goes: its page, and the explicit destination it names (null if it goes nowhere in `doc`). */
+export async function destination(doc: pdfjs.PDFDocumentProxy, dest: string | unknown[] | Promise<unknown[]>): Promise<{ page: number; explicit: unknown[] } | null> {
+  const explicit = typeof dest === 'string' ? await doc.getDestination(dest) : await dest
+  if (!Array.isArray(explicit)) return null
+  const ref = explicit[0]
+  let page: number
+  try {
+    page = Number.isInteger(ref) ? (ref as number) + 1 : (await doc.getPageIndex(ref as never)) + 1
+  } catch { return null }
+  return page >= 1 && page <= doc.numPages ? { page, explicit } : null
+}
 
 /** What PDF.js's link layer asks of the viewer it sits in (its own PDFLinkService drives its own
  *  viewer): where an internal link goes, and how an external one opens. */
@@ -83,14 +95,10 @@ class PdfLinks {
   async goToDestination(dest: string | unknown[] | Promise<unknown[]>) {
     const doc = this.doc
     if (!doc) return
-    const explicit = typeof dest === 'string' ? await doc.getDestination(dest) : await dest
-    if (!Array.isArray(explicit)) return
-    const [ref, kind] = explicit as [unknown, { name?: string } | undefined, ...(number | null)[]]
-    let page: number
-    try {
-      page = Number.isInteger(ref) ? (ref as number) + 1 : (await doc.getPageIndex(ref as never)) + 1
-    } catch { return }
-    if (page < 1 || page > this.pages()) return
+    const to = await destination(doc, dest)
+    if (!to || to.page > this.pages()) return
+    const { page, explicit } = to
+    const kind = explicit[1] as { name?: string } | undefined
     // the destination's top edge, in PDF points from the page's bottom (none: the top of the page)
     const name = kind?.name
     const top = name === 'XYZ' ? explicit[3] : name === 'FitH' || name === 'FitBH' ? explicit[2] : name === 'FitR' ? explicit[5] : null

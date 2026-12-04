@@ -1,11 +1,12 @@
 // A page on show in a presentation, with what comes with it: the transition it comes on with (going
 // forward only: going back is usually to look again, quickly), its movies, played over it where the
 // PDF has them (until a movie plays, its poster, drawn in the page, shows through), and the links that
-// play, pause, resume or stop them (\hyperlinkmovie), made clickable where the page shows them. For
-// the audience window and full screen; the presenter's current slide has the movies and links only.
+// play, pause, resume or stop them (\hyperlinkmovie), made clickable where the page shows them, as are
+// its other links (to another slide, or a web page). For the audience window and full screen; the
+// presenter's current slide has the movies and links only.
 import { quiet } from '../quiet'
 import type { Trans } from './pdfobjects'
-import type { Box, Extras, Slides } from './render'
+import type { Box, Extras, Jump, Slides } from './render'
 
 /** Where movies' files come from: the project's file a movie names (relative to the PDF), or null. */
 export type MovieFile = (file: string) => Promise<Blob | null>
@@ -47,6 +48,8 @@ export interface StageOptions {
   onLink?(k: number): void
   /** A movie started, paused, moved to another time or stopped (for the audience window to do the same). */
   onChange?(n: number, video: HTMLVideoElement): void
+  /** A link to another slide or to a web page clicked. */
+  onJump(j: Jump): void
 }
 
 /** A movie placed: its video, where it goes, how it plays, and where it stops (seconds; null: at its end). */
@@ -58,6 +61,7 @@ export class Stage {
   private muted = false
   private placed: Placed[] = []
   private links: { el: HTMLElement; link: Extras['links'][number] }[] = []
+  private jumps: { el: HTMLElement; jump: Extras['jumps'][number] }[] = []
   private running: Animation[] = []
   private before: HTMLCanvasElement | null = null
   private gen = 0
@@ -162,9 +166,10 @@ export class Stage {
   clear(): void {
     this.finish()
     for (const { v } of this.placed) { v.pause(); v.removeAttribute('src'); v.load(); v.remove() }
-    for (const { el } of this.links) el.remove()
+    for (const { el } of [...this.links, ...this.jumps]) el.remove()
     this.placed = []
     this.links = []
+    this.jumps = []
   }
 
   /** Play a movie from `start`, for `duration` seconds (null: to its end). */
@@ -218,6 +223,16 @@ export class Stage {
       this.box.append(el)
       return { el, link }
     })
+    // the page's other links: to another slide, a web page, back
+    this.jumps = x.jumps.map((jump) => {
+      const el = document.createElement('div')
+      el.className = 'present-jump'
+      el.dataset.to = 'page' in jump ? String(jump.page) : 'url' in jump ? jump.url : jump.named // (for checks)
+      if ('url' in jump) el.title = jump.url
+      el.addEventListener('click', (e) => { e.stopPropagation(); this.o.onJump(jump) })
+      this.box.append(el)
+      return { el, jump }
+    })
     this.layout()
   }
 
@@ -227,6 +242,7 @@ export class Stage {
       Object.assign(el.style, { left: `${c.offsetLeft + l * w}px`, top: `${c.offsetTop + t * h}px`, width: `${bw * w}px`, height: `${bh * h}px` })
     for (const { v, m } of this.placed) put(v, m.box)
     for (const { el, link } of this.links) put(el, link.box)
+    for (const { el, jump } of this.jumps) put(el, jump.box)
   }
 }
 

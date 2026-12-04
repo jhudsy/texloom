@@ -1,7 +1,8 @@
 // The presenter view, over the whole of the editor's tab while presenting: the current slide, the next
 // one, the notes, how long the talk has run (and, given its length, how long is left) and the time of
 // day, and an overview of the frames to jump to. It is in charge: the audience window (audience.ts),
-// on the projector, shows what it says.
+// on the projector, shows what it says, and, with the pointer on, a red dot where the mouse points on
+// the current slide.
 //
 // Notes come from the PDF when it has them (beside each slide, Beamer's `show notes on second screen`,
 // or on a page after it, `show notes`), and otherwise from the source: each frame's \note commands as
@@ -57,6 +58,7 @@ export async function startPresenting(host: PresentHost, file: MovieFile): Promi
   const where = h('span', { class: 'present-where' })
   const overviewBtn = h('button', { class: 'small', title: t('All the frames, to go to one (O)') }, t('Overview'))
   const blackBtn = h('button', { class: 'small', title: t('Black out the audience’s screen, and back (B)') }, t('Black'))
+  const pointerBtn = h('button', { class: 'small', title: t('Show the audience where you point on the current slide, as a red dot (L)') }, t('Pointer'))
   const audienceBtn = h('button', { class: 'small', title: t('The slides for the audience, in a window of their own: move it to the projector and press F there for full screen') }, t('Audience window'))
   const endBtn = h('button', { class: 'present-exit', title: t('Stop presenting (Esc)') }, `✕ ${t('Exit')}`)
   const status = h('div', { class: 'present-status', role: 'status' })
@@ -67,7 +69,8 @@ export async function startPresenting(host: PresentHost, file: MovieFile): Promi
   const autoText = h('span'), autoBar = h('span', { class: 'present-auto-bar' })
   const countdown = h('button', { class: 'present-auto', hidden: true,
     title: t('This slide moves on by itself (\\transduration): click to hold it here, and again to go on counting') }, autoText, autoBar)
-  const curBox = h('div', { class: 'present-current' }, current, blankLabel, countdown)
+  const goto = h('div', { class: 'present-goto', hidden: true }) // (a number being typed)
+  const curBox = h('div', { class: 'present-current' }, current, blankLabel, countdown, goto)
   const nextLabel = h('div', { class: 'present-label' })
   const nextBox = h('div', { class: 'present-slot present-next' }, nextCanvas)
   const notesBox = h('div', { class: 'present-notes' })
@@ -82,7 +85,7 @@ export async function startPresenting(host: PresentHost, file: MovieFile): Promi
   const overview = h('div', { class: 'present-overview', hidden: true }, grid)
   const root = h('div', { class: 'present', role: 'dialog', 'aria-label': t('Presenter view') },
     h('div', { class: 'present-bar' }, timer, reset, left, h('label', { class: 'present-length-label' }, lengthBox, t('min')), clock, where,
-      h('span', { class: 'spacer' }), overviewBtn, blackBtn, audienceBtn, endBtn),
+      h('span', { class: 'spacer' }), overviewBtn, blackBtn, pointerBtn, audienceBtn, endBtn),
     status, newer,
     h('div', { class: 'present-main' }, curBox,
       h('div', { class: 'present-side' }, nextLabel, nextBox, h('div', { class: 'present-label' }, t('Notes'), sizes), notesArea)),
@@ -92,6 +95,7 @@ export async function startPresenting(host: PresentHost, file: MovieFile): Promi
   const stage = new Stage(curBox, current, {
     src: urls.src,
     onChange: (n, v) => say({ t: 'movie', n, playing: !v.paused, time: v.currentTime, on: v.classList.contains('on') }),
+    onJump: (j) => { if ('url' in j) window.open(j.url, '_blank', 'noopener,noreferrer'); else show.follow(j) },
   })
   const before = document.activeElement as HTMLElement | null
   before?.blur?.() // (keys go to the presentation, not to the editor underneath)
@@ -129,6 +133,7 @@ export async function startPresenting(host: PresentHost, file: MovieFile): Promi
     else if (m.t === 'key') key(m.key)
     else if (m.t === 'toggle') stage.toggle(m.n)
     else if (m.t === 'link') stage.act(m.k)
+    else if (m.t === 'jump') show.follow(m.j)
     else if (m.t === 'file?') file(m.file).then((d) => say({ t: 'file', file: m.file, data: d }), (e) => { quiet('a movie\'s file not read', e); say({ t: 'file', file: m.file, data: null }) })
   }
   showConnected()
@@ -151,6 +156,27 @@ export async function startPresenting(host: PresentHost, file: MovieFile): Promi
     if (!c.held) frame = requestAnimationFrame(showAuto)
   }
   countdown.addEventListener('click', (e) => { e.stopPropagation(); show.holdOrGo() })
+  const showTyped = () => {
+    goto.hidden = !show.typed
+    goto.textContent = talk.framed ? t('Frame {{n}}: Enter to go there', { n: show.typed }) : t('Slide {{n}}: Enter to go there', { n: show.typed })
+  }
+
+  // ---- the pointer: where the mouse is on the current slide, as fractions of it, to the audience window ----
+  let pointing = false, at: [number, number] | null = null, sending = 0
+  const point = (e: PointerEvent | null) => {
+    const r = current.getBoundingClientRect()
+    const x = e && (e.clientX - r.left) / r.width, y = e && (e.clientY - r.top) / r.height
+    at = x != null && y != null && x >= 0 && x <= 1 && y >= 0 && y <= 1 ? [x, y] : null
+    if (!sending) sending = requestAnimationFrame(() => { sending = 0; say({ t: 'pointer', at: pointing ? at : null }) }) // (once a frame at most)
+  }
+  const setPointer = (on: boolean) => {
+    pointing = on
+    pointerBtn.classList.toggle('on', on)
+    curBox.classList.toggle('pointing', on)
+    point(null)
+  }
+  curBox.addEventListener('pointermove', (e) => { if (pointing) point(e) })
+  curBox.addEventListener('pointerleave', () => { if (pointing) point(null) })
 
   // ---- showing a slide ----
   const render = async () => {
@@ -219,7 +245,7 @@ export async function startPresenting(host: PresentHost, file: MovieFile): Promi
     return out
   }
   const redraw = () => { render().catch((e) => { status.textContent = t('PDF error: {{error}}', { error: e }) }) }
-  const show = new SlideShow(talk, () => { sendShow(); redraw() }, () => showAuto())
+  const show = new SlideShow(talk, () => { sendShow(); redraw() }, () => { showAuto(); showTyped() })
 
   // ---- a newer PDF: offered, and shown at the same frame and step ----
   const newPdf = () => { newer.hidden = host.pdf() === data }
@@ -262,9 +288,10 @@ export async function startPresenting(host: PresentHost, file: MovieFile): Promi
   function key(k: string) {
     const a = slideAction(k)
     if (!overview.hidden) { if (a === 'stop' || a === 'overview') overview.hidden = true; return }
-    if (a === 'overview') openOverview()
-    else if (a === 'stop') stop()
-    else show.act(a)
+    const rest = show.press(k)
+    if (rest === 'overview') openOverview()
+    else if (rest === 'pointer') setPointer(!pointing)
+    else if (rest === 'stop') stop()
   }
   const onKey = (e: KeyboardEvent) => {
     if (!plainKey(e)) return // (Tab still moves between the buttons)
@@ -281,6 +308,7 @@ export async function startPresenting(host: PresentHost, file: MovieFile): Promi
   nextBox.addEventListener('click', () => show.act('next'))
   overviewBtn.onclick = () => (overview.hidden ? openOverview() : (overview.hidden = true))
   blackBtn.onclick = () => show.setBlank('black')
+  pointerBtn.onclick = () => setPointer(!pointing)
   audienceBtn.onclick = openAudience
   endBtn.onclick = () => stop()
   lengthBox.addEventListener('input', () => {
@@ -324,6 +352,7 @@ export async function startPresenting(host: PresentHost, file: MovieFile): Promi
     resized.cancel()
     show.stop()
     cancelAnimationFrame(frame)
+    cancelAnimationFrame(sending)
     stage.clear()
     urls.revoke()
     sized.disconnect()

@@ -1,5 +1,6 @@
 // The audience window: the slide, as large as the screen allows, on black, and nothing else (but its
-// transition and movies: stage.ts). The presenter view says what to show, and how the movies play.
+// transition, movies and links: stage.ts, and the presenter's pointer). The presenter view says what to
+// show, how the movies play and where the pointer is.
 // Keys pressed here and clicks are sent back to it, as a clicker sends its keys to whichever window
 // has the focus, which during a talk is often this one.
 import { $, debounce, h } from '../dom'
@@ -17,7 +18,8 @@ export function openAudience(project: string) {
   const canvas = h('canvas')
   const wait = h('p', { class: 'present-wait' }, t('Waiting for the presenter view…'))
   const hint = h('p', { class: 'present-hint' }, t('Press F or click for full screen.'))
-  app.replaceChildren(canvas, wait, hint)
+  const laser = h('div', { class: 'present-laser', hidden: true })
+  app.replaceChildren(canvas, wait, hint, laser)
   const ch = presentChannel(project)
   const say = (m: Message) => ch.postMessage(m)
   let slides: Slides | null = null
@@ -26,7 +28,14 @@ export function openAudience(project: string) {
   // movies' files come from the presenter view, asked for when a page has one
   const asked = new Map<string, (data: Blob | null) => void>()
   const urls = movieUrls((file) => new Promise((done) => { asked.set(file, done); say({ t: 'file?', file }) }))
-  const stage = new Stage(app, canvas, { src: urls.src, onClick: (n) => say({ t: 'toggle', n }), onLink: (k) => say({ t: 'link', k }) })
+  const stage = new Stage(app, canvas, {
+    src: urls.src, onClick: (n) => say({ t: 'toggle', n }), onLink: (k) => say({ t: 'link', k }),
+    // a web page opens in a window over this one (on the projector); a slide, through the presenter view
+    onJump: (j) => {
+      if ('url' in j) window.open(j.url, '_blank', `noopener,noreferrer,popup=yes,left=${screenX},top=${screenY},width=${outerWidth},height=${outerHeight}`)
+      else say({ t: 'jump', j })
+    },
+  })
 
   const failed = (e: unknown) => { wait.hidden = false; wait.textContent = t('PDF error: {{error}}', { error: e }) }
   const draw = async () => {
@@ -45,6 +54,10 @@ export function openAudience(project: string) {
       Slides.open(m.data, () => m.side).then((s) => { slides = s; wait.hidden = true; redraw() }, failed)
     } else if (m.t === 'show') { show = m; redraw() }
     else if (m.t === 'movie') stage.follow(m.n, m.playing, m.time, m.on)
+    else if (m.t === 'pointer') {
+      laser.hidden = !m.at
+      if (m.at) Object.assign(laser.style, { left: `${canvas.offsetLeft + m.at[0] * canvas.offsetWidth}px`, top: `${canvas.offsetTop + m.at[1] * canvas.offsetHeight}px` })
+    }
     else if (m.t === 'file') { asked.get(m.file)?.(m.data); asked.delete(m.file) }
     else if (m.t === 'hello') say({ t: 'ask' })
     else if (m.t === 'end') window.close()

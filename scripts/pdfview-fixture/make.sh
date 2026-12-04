@@ -1,7 +1,7 @@
 #!/bin/sh
 # Rebuilds main.pdf and main.synctex.gz from main.tex, and the same from slides.tex (Beamer) and from
 # talk.tex, talk-split.tex and talk-pages.tex (a Beamer talk with notes, talkbody.tex, the second with them beside
-# each slide, the third with them on pages of their own), and from media.tex (transitions and movies of clip.webm)
+# each slide, the third with them on pages of their own), and from media.tex (transitions, movies of clip.webm, links)
 # (scripts/check_web_pdfview.py uses them; CI has no TeX).
 # The same bytes each time: fixed dates and ids, and the build folder in SyncTeX's paths made /work.
 set -e

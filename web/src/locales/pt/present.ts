@@ -54,6 +54,12 @@ const pt: Catalog = {
   'This slide moves on by itself (\\transduration): click to hold it here, and again to go on counting': 'Este diapositivo avança sozinho (\\transduration): clique para o reter aqui, e de novo para continuar a contagem',
   'Next slide in {{n}} s': 'Diapositivo seguinte daqui a {{n}} s',
   'Held: click to go on counting': 'Retido: clique para continuar a contagem',
+  'Show the audience where you point on the current slide, as a red dot (L)': 'Mostrar ao público, com um ponto vermelho, para onde aponta no diapositivo atual (L)',
+  'Pointer': 'Ponteiro',
+  'Frame {{n}}: Enter to go there': 'Frame {{n}}: Enter para ir até lá',
+  'Slide {{n}}: Enter to go there': 'Slide {{n}}: Enter para ir até lá',
+  'Go to a frame: its number, then Enter': 'Ir para um frame: o seu número e depois Enter',
+  'A red dot to point with, on and off': 'Um ponto vermelho para apontar, ligado ou desligado',
 }
 
 export default pt

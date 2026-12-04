@@ -2,12 +2,13 @@
 // (its \end{frame}), with notes after the frame given to it; notes as plain text; overlays grouped
 // into frames by Beamer's page labels; and slides with their notes beside them told by the option and
 // the page's shape. And src/present/pdfobjects.ts: each page's transition, time on show, movies and links to them,
-// read from a pdfLaTeX PDF (scripts/pdfview-fixture/media.pdf). The browser end is scripts/check_web_present.py.
+// read from a pdfLaTeX PDF (scripts/pdfview-fixture/media.pdf). And src/present/slideshow.ts: a number typed, then
+// Enter, goes to that frame; links followed, and back and forward. The browser end is scripts/check_web_present.py.
 import { readFileSync } from 'node:fs'
 import { load, report } from './lib.mjs'
 
-const [{ frameNotes, pageFrame, notesOfFrame, notesPages, showsNotesPages, onStep, noteText, steps, notesSide }, { PdfObjects, entry, pdfString }] =
-  await load('src/present/deck.ts', 'src/present/pdfobjects.ts')
+const [{ frameNotes, pageFrame, notesOfFrame, notesPages, showsNotesPages, onStep, noteText, steps, notesSide }, { PdfObjects, entry, pdfString }, { SlideShow }] =
+  await load('src/present/deck.ts', 'src/present/pdfobjects.ts', 'src/present/slideshow.ts')
 const bad = []
 const check = (name, ok, detail) => { if (!ok) bad.push(`${name}: ${detail}`) }
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
@@ -126,6 +127,7 @@ const want2 = [
   [null, null, ['clip.webm clip2 28,102,142,190'], ['Play clip2', 'Pause clip2', 'Stop clip2', 'Play clip2 from 1 for 1']],
   ['Dissolve 0.3 HI 0', 2, [], []],
   ['Blinds 1 HI 0', null, [], []],
+  [null, null, [], []],
 ]
 want2.forEach((w, k) => check(`media.pdf page ${k + 1}: transition, time, movies, links to them`, same(got2[k], w), JSON.stringify(got2[k])))
 const pdfBits = [
@@ -139,4 +141,32 @@ const pdfBits = [
 pdfBits.forEach(([g, w], k) => check(`PDF syntax ${k + 1}`, g === w, JSON.stringify(g)))
 check('a PDF it can\'t read: nothing, no error', same((await PdfObjects.read(new Uint8Array([1, 2, 3]))).page(1), { trans: null, seconds: null, movies: [], links: [] }), 'wrong')
 
-report('present', bad, `present: all ${cases.length + 6 + specs.length + texts.length + 2 + 5 + sides.length + want2.length + pdfBits.length + 1} checks passed`)
+// going through a talk: pages 1–7, page 3 a notes page (not shown); frames 1, 2 (two steps: pages 2 and 4), 3, 4 (two steps: 6, 7)
+const seq = [1, 2, 4, 5, 6, 7]
+const show = new SlideShow({ seq, framed: true, place: [1, 2, 2, 3, 4, 4].map((frame, k) => ({ frame, step: k === 2 || k === 5 ? 2 : 1 })) }, () => undefined)
+const walk = [
+  ['a number typed: shown, nothing moved', () => { show.press('3') }, 0, '3'],
+  ['Backspace takes a digit off', () => { show.press('2'); show.press('Backspace') }, 0, '3'],
+  ['then Enter: to that frame', () => show.press('Enter'), 3, ''],
+  ['a frame of two steps: its first', () => { show.press('4'); show.press('Enter') }, 4, ''],
+  ['a frame past the end: the last slide', () => { show.press('9'); show.press('Enter') }, 5, ''],
+  ['Esc forgets the number, and isn\'t stopping', () => { show.press('2'); return show.press('Escape') }, 5, '', null],
+  ['another key forgets it, and does what it does', () => { show.press('2'); show.press('ArrowLeft') }, 4, ''],
+  ['the keys left for the view', () => show.press('l'), 4, '', 'pointer'],
+  ['a link to a page: its slide', () => show.follow({ page: 2 }), 1, ''],
+  ['to a notes page: the slide before it', () => show.follow({ page: 3 }), 1, ''],
+  ['to page 7', () => show.follow({ page: 7 }), 5, ''],
+  ['back', () => show.follow({ named: 'GoBack' }), 1, ''],
+  ['back again (where the link to page 3 went from)', () => show.follow({ named: 'GoBack' }), 1, ''],
+  ['forward', () => show.follow({ named: 'GoForward' }), 1, ''],
+  ['forward again', () => show.follow({ named: 'GoForward' }), 5, ''],
+  ['nothing further forward', () => show.follow({ named: 'GoForward' }), 5, ''],
+  ['a named action: first page', () => show.follow({ named: 'FirstPage' }), 0, ''],
+]
+for (const [what, act, i, typed, rest] of walk) {
+  const got = act()
+  check(`going through: ${what}`, show.i === i && show.typed === typed && (rest === undefined || got === rest), `at ${show.i}, typed ${show.typed}, ${got}`)
+}
+show.stop()
+
+report('present', bad, `present: all ${cases.length + 6 + specs.length + texts.length + 2 + 5 + sides.length + want2.length + pdfBits.length + 1 + walk.length} checks passed`)

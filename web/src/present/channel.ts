@@ -4,6 +4,7 @@
 // playing; the audience window sends back the keys and clicks it gets (a clicker sends them to
 // whichever window has the focus), and asks for the movies' files.
 import type { Side } from './deck'
+import type { Jump } from './render'
 
 /** What the audience sees in place of the slide: nothing (the slide), or a black or white screen. */
 export type Blank = 'black' | 'white' | null
@@ -19,6 +20,8 @@ export type Message =
   | { t: 'movie'; n: number; playing: boolean; time: number; on: boolean } // presenter: the page's nth movie is playing (or not), at this time, shown (or stopped)
   | { t: 'toggle'; n: number } // audience: the nth movie clicked
   | { t: 'link'; k: number } // audience: the page's kth link to a movie clicked
+  | { t: 'jump'; j: Exclude<Jump, { url: string }> } // audience: a link to another slide clicked (a web page's opens there)
+  | { t: 'pointer'; at: [number, number] | null } // presenter: the pointer is here on the slide (fractions of it across and down), or not on it
   | { t: 'file?'; file: string } // audience: a movie's file, please
   | { t: 'file'; file: string; data: Blob | null } // presenter: here it is (null: the project hasn't it)
 

@@ -298,12 +298,15 @@ download, rename, delete), and so does the PDF (go to source, download, compile)
   offers the newer PDF, at the same frame and step. Beamer's transitions (`\transdissolve`, `\transwipe`, `\transpush` and
   the rest) play going forward, a slide with `\transduration` moves on by itself (the presenter sees a countdown, and a click on it holds the slide), and movies (the `multimedia`
   package's `\movie`, of a video in the project, with its `start` and `duration`) play over their slide, started by
-  themselves, by a click on them or by their `\hyperlinkmovie` links (play, pause, resume, stop), in step in both windows. The arrows, Page Up/Down and space (a clicker's keys) move the slides,
-  B or W blanks the projector, O shows every frame, **✕ Exit** or Esc ends. It works offline once the PDF has been opened.
+  themselves, by a click on them or by their `\hyperlinkmovie` links (play, pause, resume, stop), in step in both windows. Links work
+  in either window: `\hyperlink` and Beamer's navigation symbols go to their slide (and back), `\href` opens the web page.
+  The arrows, Page Up/Down and space (a clicker's keys) move the slides, a frame's number then Enter goes to it,
+  B or W blanks the projector, O shows every frame, L (or **Pointer**) shows the audience a red dot where your mouse is on
+  the slide, **✕ Exit** or Esc ends. It works offline once the PDF has been opened.
   All of it is in `web/src/present/`.
 - **Full screen:** any PDF, a page at a time from the page on show, in the same tab (**Full screen** above it, or
-  right-click): the same keys move the pages (skipping Beamer's notes pages), with the PDF's transitions and movies,
-  and Esc or the ✕ leaves.
+  right-click): the same keys move the pages (skipping Beamer's notes pages), with the PDF's transitions, movies and
+  links, L makes the mouse a red dot, and Esc or the ✕ leaves (as does opening a web page from a link).
 - **Text and links in the PDF:** its text can be selected and copied, and with `hyperref` its links work: citations,
   references and the table of contents scroll to their place (**↩ Back** returns), and web links open in a new tab.
 - **PDF zoom and pages:** − and + above the PDF change its size (⌘ or Ctrl + scroll, or pinching on a

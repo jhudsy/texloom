@@ -54,6 +54,12 @@ const zh: Catalog = {
   'This slide moves on by itself (\\transduration): click to hold it here, and again to go on counting': '此幻灯片会自动前进（\\transduration）：单击可停留在此，再次单击继续倒计时',
   'Next slide in {{n}} s': '{{n}} 秒后进入下一张',
   'Held: click to go on counting': '已暂停：单击继续倒计时',
+  'Show the audience where you point on the current slide, as a red dot (L)': '用红点向观众显示您在当前幻灯片上指向的位置（L）',
+  'Pointer': '指针',
+  'Frame {{n}}: Enter to go there': '第 {{n}} 帧：按 Enter 前往',
+  'Slide {{n}}: Enter to go there': '第 {{n}} 张：按 Enter 前往',
+  'Go to a frame: its number, then Enter': '前往某一帧：输入帧号，再按 Enter',
+  'A red dot to point with, on and off': '用于指示的红点，开或关',
 }
 
 export default zh

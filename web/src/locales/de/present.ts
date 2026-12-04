@@ -54,6 +54,12 @@ const de: Catalog = {
   'This slide moves on by itself (\\transduration): click to hold it here, and again to go on counting': 'Diese Folie geht von selbst weiter (\\transduration): Klicken hält sie hier an, ein weiterer Klick zählt weiter',
   'Next slide in {{n}} s': 'Nächste Folie in {{n}} s',
   'Held: click to go on counting': 'Angehalten: Klicken zählt weiter',
+  'Show the audience where you point on the current slide, as a red dot (L)': 'Dem Publikum als roten Punkt zeigen, worauf Sie auf der aktuellen Folie zeigen (L)',
+  'Pointer': 'Zeiger',
+  'Frame {{n}}: Enter to go there': 'Frame {{n}}: Enter springt dorthin',
+  'Slide {{n}}: Enter to go there': 'Folie {{n}}: Enter springt dorthin',
+  'Go to a frame: its number, then Enter': 'Zu einem Frame springen: seine Nummer, dann Enter',
+  'A red dot to point with, on and off': 'Ein roter Punkt zum Zeigen, an und aus',
 }
 
 export default de

@@ -54,6 +54,12 @@ const es: Catalog = {
   'This slide moves on by itself (\\transduration): click to hold it here, and again to go on counting': 'Esta diapositiva avanza sola (\\transduration): haz clic para detenerla aquí, y otra vez para seguir la cuenta',
   'Next slide in {{n}} s': 'Siguiente diapositiva en {{n}} s',
   'Held: click to go on counting': 'Detenida: haz clic para seguir la cuenta',
+  'Show the audience where you point on the current slide, as a red dot (L)': 'Mostrar al público, con un punto rojo, adónde señala en la diapositiva actual (L)',
+  'Pointer': 'Puntero',
+  'Frame {{n}}: Enter to go there': 'Marco {{n}}: Intro para ir allí',
+  'Slide {{n}}: Enter to go there': 'Diapositiva {{n}}: Intro para ir allí',
+  'Go to a frame: its number, then Enter': 'Ir a un marco: su número y luego Intro',
+  'A red dot to point with, on and off': 'Un punto rojo para señalar, activado o no',
 }
 
 export default es

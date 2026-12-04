@@ -4,7 +4,7 @@
 \begin{frame}{Still}
   No transition.
 \end{frame}
-\begin{frame}{Pushed}
+\begin{frame}[label=pushed]{Pushed}
   \transpush[direction=0,duration=0.6]
   Pushed in from the left.
 \end{frame}
@@ -28,5 +28,12 @@
 \begin{frame}{The end}
   \transblindshorizontal
   Done.
+\end{frame}
+\begin{frame}{Links}
+  \hyperlink{pushed}{\beamerbutton{To Pushed}}
+
+  \href{https://example.org/}{\beamerbutton{A web page}}
+
+  \Acrobatmenu{GoBack}{\beamerbutton{Back}}
 \end{frame}
 \end{document}

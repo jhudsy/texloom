@@ -1,8 +1,10 @@
 // Going through a talk's slides, for the presenter view and full screen alike: which slide is on show,
-// whether the screen is blanked, whether the last move was forward (for transitions), what the keys do,
-// and a slide that moves on by itself (Beamer's \transduration), which can be held.
+// whether the screen is blanked, whether the last move was forward (for transitions), what the keys do
+// (a number typed, then Enter, goes to that frame), links followed (and back), and a slide that moves
+// on by itself (Beamer's \transduration), which can be held.
 import type { Blank } from './channel'
-import type { SlideAction } from './keys'
+import { slideAction, type SlideAction } from './keys'
+import type { Jump } from './render'
 import type { Talk } from './talk'
 
 export class SlideShow {
@@ -15,9 +17,15 @@ export class SlideShow {
   private total = 0 // its time, in ms
   private end = 0 // when it moves on (0: held)
   private left = 0 // the time left when it was held
+  /** A number being typed, to go to on Enter (a frame's, or a slide's without frames). */
+  typed = ''
+  private typing: ReturnType<typeof setTimeout> | undefined
+  private from: number[] = [] // the slides links (and numbers typed) went from, for going back
+  private ahead: number[] = [] // and those gone back from, for going forward again
 
-  /** `render`: show the slide (called after every change); `counted`: the countdown started, was held or went on. */
-  constructor(public talk: Talk, private render: () => void, private counted: () => void = () => undefined) {}
+  /** `render`: show the slide (called after every change); `status`: the countdown started, was held or
+   *  went on, or the number being typed changed. */
+  constructor(public talk: Talk, private render: () => void, private status: () => void = () => undefined) {}
 
   get last(): boolean { return this.i >= this.talk.seq.length - 1 }
 
@@ -32,6 +40,40 @@ export class SlideShow {
   setBlank(b: Exclude<Blank, null>) {
     this.blank = this.blank === b ? null : b
     this.render()
+  }
+
+  /** A key pressed: what it does to the slides, done; or what it does if that isn't for here (the
+   *  overview, the pointer, stopping), or null. Digits are a number to go to, on Enter. */
+  press(key: string): SlideAction | null {
+    if (/^[0-9]$/.test(key)) { this.type((this.typed + key).slice(-4)); return null }
+    if (this.typed) {
+      const n = Number(this.typed)
+      if (key === 'Backspace') { this.type(this.typed.slice(0, -1)); return null }
+      this.type('')
+      if (key === 'Escape') return null
+      if (key === 'Enter') {
+        const { framed, place } = this.talk, k = framed ? place.findIndex((p) => p.frame >= n) : n - 1
+        this.jumpTo(k < 0 ? Infinity : k)
+        return null
+      }
+    }
+    const a = slideAction(key)
+    return this.act(a) ? null : a
+  }
+
+  /** Follow a link (but to a web page): to the slide that shows its page (a notes page: its slide), or as a named action says. */
+  follow(j: Exclude<Jump, { url: string }>) {
+    if ('page' in j) {
+      let k = 0
+      this.talk.seq.forEach((p, n) => { if (p <= j.page) k = n })
+      this.jumpTo(k)
+    } else if (j.named === 'GoBack' || j.named === 'GoForward') {
+      const [off, on] = j.named === 'GoBack' ? [this.from, this.ahead] : [this.ahead, this.from]
+      const to = off.pop()
+      if (to == null) return
+      on.push(this.i)
+      this.go(to)
+    } else this.act(({ NextPage: 'next', PrevPage: 'prev', FirstPage: 'first', LastPage: 'last' } as const)[j.named])
   }
 
   /** Do what a key says, if it's one for going through the slides; false if it isn't. */
@@ -51,7 +93,7 @@ export class SlideShow {
     this.autoFor = ms && !this.last ? this.i : -1
     this.total = ms ?? 0
     if (this.autoFor >= 0) this.count(this.total)
-    else this.counted()
+    else this.status()
   }
 
   /** The slide on show's countdown: ms left and in all, and whether it's held. Null if it doesn't move on by itself. */
@@ -67,10 +109,26 @@ export class SlideShow {
     clearTimeout(this.timer)
     this.left = Math.max(0, this.end - Date.now())
     this.end = 0
-    this.counted()
+    this.status()
   }
 
-  stop() { clearTimeout(this.timer); this.autoFor = -1 }
+  stop() { clearTimeout(this.timer); clearTimeout(this.typing); this.autoFor = -1 }
+
+  /** Go to a slide, remembered to go back from (GoBack). */
+  private jumpTo(k: number) {
+    this.from.push(this.i)
+    if (this.from.length > 50) this.from.shift()
+    this.ahead = []
+    this.go(k)
+  }
+
+  /** The number being typed now (forgotten after a few seconds without a key). */
+  private type(s: string) {
+    clearTimeout(this.typing)
+    this.typed = s
+    if (s) this.typing = setTimeout(() => this.type(''), 4000)
+    this.status()
+  }
 
   private count(ms: number) {
     clearTimeout(this.timer)
@@ -81,6 +139,6 @@ export class SlideShow {
       this.autoFor = -1
       this.go(this.i + 1)
     }, ms)
-    this.counted()
+    this.status()
   }
 }

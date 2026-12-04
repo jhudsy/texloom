@@ -1,7 +1,8 @@
 // Full screen, for any PDF: one page at a time, as large as the screen allows, from the page on show,
-// in this tab (no presenter view, no second window), with the PDF's transitions and movies (stage.ts).
-// The same keys as presenting; Esc (or leaving full screen any other way) ends it, and so does the ✕
-// that shows when the pointer moves.
+// in this tab (no presenter view, no second window), with the PDF's transitions, movies and links
+// (stage.ts). The same keys as presenting (L makes the mouse pointer a red dot); Esc (or leaving full
+// screen any other way, as opening a web page from a link does) ends it, and so does the ✕ that shows
+// when the pointer moves.
 import { h } from '../dom'
 import { t } from '../i18n'
 import { quiet } from '../quiet'
@@ -20,14 +21,18 @@ export function showFullScreen(data: Uint8Array, from: number, src: TalkSource, 
   showing = true
   const canvas = h('canvas')
   const exit = h('button', { class: 'present-show-exit', title: t('Leave full screen (Esc)') }, '✕')
-  const root = h('div', { class: 'present-show', tabindex: '-1' }, canvas, exit)
+  const goto = h('div', { class: 'present-goto', hidden: true }) // (a number being typed)
+  const root = h('div', { class: 'present-show', tabindex: '-1' }, canvas, exit, goto)
   document.body.append(root)
   // full screen first: the browser allows it only straight after the click or key
   root.requestFullscreen().catch((e) => quiet('the browser refused full screen: the pages fill the window instead', e))
   root.focus()
 
   const urls = movieUrls(file)
-  const stage = new Stage(root, canvas, { src: urls.src })
+  const stage = new Stage(root, canvas, {
+    src: urls.src,
+    onJump: (j) => { if ('url' in j) window.open(j.url, '_blank', 'noopener,noreferrer'); else show?.follow(j) },
+  })
   let show: SlideShow | null = null
   const draw = async (s: SlideShow) => {
     root.dataset.blank = s.blank ?? ''
@@ -42,7 +47,10 @@ export function showFullScreen(data: Uint8Array, from: number, src: TalkSource, 
   const redraw = () => { if (show) draw(show).catch((e) => quiet('a page not drawn: the next key draws it again', e)) }
   workOut(data, src).then((talk) => {
     if (!showing) { talk.slides.destroy(); return }
-    show = new SlideShow(talk, redraw)
+    show = new SlideShow(talk, redraw, () => {
+      goto.hidden = !show?.typed
+      goto.textContent = talk.framed ? t('Frame {{n}}: Enter to go there', { n: show!.typed }) : t('Slide {{n}}: Enter to go there', { n: show!.typed })
+    })
     show.go(talk.seq.filter((p) => p <= from).length - 1) // (the page on show, or the slide before a notes page)
   }, (e) => { quiet('the PDF could not be opened for full screen', e); stop() })
 
@@ -50,9 +58,9 @@ export function showFullScreen(data: Uint8Array, from: number, src: TalkSource, 
     if (!plainKey(e)) return
     e.preventDefault()
     e.stopPropagation()
-    const a = slideAction(e.key)
-    if (a === 'stop') stop()
-    else show?.act(a)
+    const rest = show ? show.press(e.key) : slideAction(e.key)
+    if (rest === 'stop') stop()
+    else if (rest === 'pointer') root.classList.toggle('pointing')
   }
   addEventListener('keydown', onKey, true)
   canvas.addEventListener('click', () => show?.act('next'))

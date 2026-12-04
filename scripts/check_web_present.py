@@ -20,6 +20,9 @@ after one; CI has no TeX, so they are kept built):
   view), pausing it in the presenter view pauses it for the audience, and one clicked in the audience window
   plays in both, as do its \\hyperlinkmovie links (play, pause, stop, a part of it); a page with a time on show (\\transduration) moves on by itself, the presenter seeing a countdown
   that a click holds;
+- links, in either window: \\hyperlink to another slide, Beamer's back symbol, \\href opening the page; a number typed,
+  then Enter, goes to that frame (in either window, and full screen); the pointer (L) shows the audience a red dot where
+  the presenter's mouse is on the slide;
 - any PDF (scripts/pdfview-fixture/main.pdf, an article) has Full screen, and no Present button: its pages one at a
   time from the page on show, the arrows moving them, Esc or leaving full screen ending it;
 - offline (the page reloaded with no network, through the service worker): presenting still works.
@@ -281,6 +284,61 @@ def main() -> None:
         s.check("  another goes on counting, and it moves on by itself, the countdown gone", countdown.is_hidden())
         got = audience.evaluate(moving)
         s.check("  \\transblindshorizontal: blinds closing", got == "clipPath", got)
+
+        # links: \hyperlink to another slide, \href, back; in either window
+        on = lambda p, n: p.wait_for_function(f"() => document.querySelector(document.querySelector('.present') ? '.present' : '#app').dataset.page === '{n}'", timeout=5000)
+        film.keyboard.press("ArrowRight")
+        on(audience, 7)
+        audience.locator('.present-jump[data-to="2"]').wait_for(timeout=5000)
+        here = film.locator(".present-current .present-jump")
+        s.check("links: \\hyperlink, \\href and \\Acrobatmenu{GoBack} clickable in both windows (and Beamer's navigation symbols)",
+                here.locator('xpath=self::*[@data-to="2"]').count() == 1 and here.locator('xpath=self::*[@data-to="https://example.org/"]').count() == 1
+                and here.locator('xpath=self::*[@data-to="GoBack"]').count() == 2 and audience.locator(".present-jump").count() == here.count(), str(here.count()))
+        audience.locator('.present-jump[data-to="2"]').click()
+        on(film, 2)
+        on(audience, 2)
+        s.check("  \\hyperlink clicked in the audience window: to its slide, in both", True)
+        film.locator('.present-current .present-jump[data-to="GoBack"]').first.click()  # (Beamer's own back symbol)
+        on(audience, 7)
+        s.check("  back: to the slide the link was on", film.evaluate("() => document.querySelector('.present').dataset.page") == "7")
+        film.context.route("https://example.org/**", lambda r: r.fulfill(status=200, content_type="text/html", body="<title>An example</title>"))
+        with film.context.expect_page() as opened_web:
+            film.locator('.present-current .present-jump[data-to="https://example.org/"]').click()
+        web = opened_web.value
+        web.wait_for_load_state()
+        s.check("  \\href: the web page opens, and the slide stays", web.url == "https://example.org/" and film.evaluate("() => document.querySelector('.present').dataset.page") == "7", web.url)
+        web.close()
+
+        # a number, then Enter: that frame
+        film.keyboard.press("2")
+        goto = film.locator(".present-current .present-goto")
+        s.check("a number typed: shown to the presenter, nothing moved", goto.is_visible() and goto.inner_text() == "Frame 2: Enter to go there"
+                and film.evaluate("() => document.querySelector('.present').dataset.page") == "7", goto.inner_text())
+        film.keyboard.press("Enter")
+        on(audience, 2)
+        s.check("  then Enter: to that frame, in both", goto.is_hidden())
+        audience.keyboard.press("7")
+        audience.keyboard.press("Enter")
+        on(film, 7)
+        s.check("  typed in the audience window too", True)
+
+        # the pointer: a red dot for the audience where the presenter's mouse is on the slide
+        film.keyboard.press("l")
+        box = film.locator(".present-current > canvas").bounding_box()
+        film.mouse.move(box["x"] + box["width"] * 0.25, box["y"] + box["height"] * 0.5)
+        audience.wait_for_function("() => !document.querySelector('.present-laser').hidden", timeout=5000)
+        got = audience.evaluate("""() => { const l = document.querySelector('.present-laser'), c = document.querySelector('#app > canvas:not(.present-before)')
+          return [(parseFloat(l.style.left) - c.offsetLeft) / c.offsetWidth, (parseFloat(l.style.top) - c.offsetTop) / c.offsetHeight] }""")
+        s.check("the pointer (L): the audience sees a red dot where the mouse is on the slide",
+                film.locator("button", has_text="Pointer").evaluate("b => b.classList.contains('on')") and abs(got[0] - 0.25) < 0.02 and abs(got[1] - 0.5) < 0.02, str(got))
+        film.mouse.move(2, 2)
+        audience.wait_for_function("() => document.querySelector('.present-laser').hidden", timeout=5000)
+        s.check("  off the slide: gone", True)
+        film.mouse.move(box["x"] + box["width"] * 0.5, box["y"] + box["height"] * 0.5)
+        audience.wait_for_function("() => !document.querySelector('.present-laser').hidden", timeout=5000)
+        film.keyboard.press("l")
+        audience.wait_for_function("() => document.querySelector('.present-laser').hidden", timeout=5000)
+        s.check("  L again: gone, the mouse its own again", True)
         film.keyboard.press("Escape")
         film.wait_for_timeout(300)
 
@@ -304,6 +362,12 @@ def main() -> None:
         film.keyboard.press("b")
         film.wait_for_function("() => document.querySelector('.present-show').dataset.page === '6'", timeout=5000)
         s.check("  a page that moves on by itself waits while the screen is blank, then goes on", blanked == "5", str(blanked))
+        film.keyboard.press("2")
+        film.keyboard.press("Enter")
+        film.wait_for_function("() => document.querySelector('.present-show').dataset.page === '2'", timeout=5000)
+        film.keyboard.press("l")
+        s.check("  a number, then Enter: to that page; L: the mouse a red dot", film.locator(".present-show .present-goto").is_hidden()
+                and film.evaluate("() => document.querySelector('.present-show').classList.contains('pointing')"))
         if film.evaluate("() => !!document.fullscreenElement"):
             film.evaluate("() => document.exitFullscreen()")
         else:

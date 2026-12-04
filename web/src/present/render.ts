@@ -1,7 +1,7 @@
 // The PDF's pages drawn to fit a box, whole or one half of them (a slide, or its notes beside it), with
 // the next ones drawn ahead so that changing slides shows them at once; and what comes with each page
-// in a presentation (its transition, time on show and movies: pdfobjects.ts).
-import { openPdf, pdfjs } from '../pdfview'
+// in a presentation (its transition, time on show and movies: pdfobjects.ts, and its links).
+import { destination, openPdf, pdfjs, SAFE_LINK } from '../pdfview'
 import { quiet } from '../quiet'
 import type { Side } from './deck'
 import { PdfObjects, type Movie, type MovieLink, type Trans } from './pdfobjects'
@@ -14,9 +14,18 @@ const KEEP = 16 // pages drawn and kept, at their sizes
 /** A box as fractions of the part of a page shown: left, top, width, height. */
 export type Box = [number, number, number, number]
 
+/** Where a link goes: a page of the PDF (\hyperlink, \hyperref, Beamer's navigation symbols), a web
+ *  or mail address (\href, \url), or a named action (\Acrobatmenu, Beamer's back and forward symbols). */
+export type Jump = { page: number } | { url: string } | { named: Named }
+type Named = 'NextPage' | 'PrevPage' | 'FirstPage' | 'LastPage' | 'GoBack' | 'GoForward'
+const NAMED = new Set(['NextPage', 'PrevPage', 'FirstPage', 'LastPage', 'GoBack', 'GoForward'])
+
 /** What comes with a page: how it comes on, after how long the next comes by itself (ms, its transition
- *  included; null: it doesn't), its movies and the links that play them, each with its box. */
-export interface Extras { trans: Trans | null; advance: number | null; movies: (Movie & { box: Box })[]; links: (MovieLink & { box: Box })[] }
+ *  included; null: it doesn't), its movies and the links that play them, and its other links, each with its box. */
+export interface Extras {
+  trans: Trans | null; advance: number | null; movies: (Movie & { box: Box })[]; links: (MovieLink & { box: Box })[]
+  jumps: (Jump & { box: Box })[]
+}
 
 export class Slides {
   private drawn = new Map<string, Promise<HTMLCanvasElement>>()
@@ -65,12 +74,10 @@ export class Slides {
     this.render(page, part, fit.w, fit.h).catch(() => this.drawn.delete(this.key(page, part, fit.w, fit.h))) // (drawn again when it's shown)
   }
 
-  /** What comes with a page, for the part of it shown. None if the PDF can't be read for it. */
+  /** What comes with a page, for the part of it shown (no transition, time or movies if the PDF can't be read for them). */
   async extras(page: number, part: Part): Promise<Extras> {
-    const objs = await this.objects
-    const p = await this.doc.getPage(page)
-    const x = objs && p.ref ? objs.page(p.ref.num) : null
-    if (!x) return { trans: null, advance: null, movies: [], links: [] }
+    const [objs, p] = await Promise.all([this.objects, this.doc.getPage(page)])
+    const x = (objs && p.ref ? objs.page(p.ref.num) : null) ?? { trans: null, seconds: null, movies: [], links: [] }
     // the part's box, in the page's units (origin bottom left: the lower half is the second)
     let [x0, y0, x1, y1] = p.view
     const half = this.half(part)
@@ -83,7 +90,21 @@ export class Slides {
       return cx < x0 || cx > x1 || cy < y0 || cy > y1 ? [] : [{ ...m, box: [(a - x0) / w, (y1 - d) / h, (c - a) / w, (d - b) / h] as Box }]
     })
     const advance = x.seconds ? (x.seconds + (x.trans?.duration ?? 0)) * 1000 : null
-    return { trans: x.trans, advance, movies: boxed(x.movies), links: boxed(x.links) }
+    return { trans: x.trans, advance, movies: boxed(x.movies), links: boxed(x.links), jumps: boxed(await this.jumps(p)) }
+  }
+
+  /** A page's links but those to movies (pdfobjects.ts has those), where they go. */
+  private async jumps(p: pdfjs.PDFPageProxy): Promise<(Jump & { rect: [number, number, number, number] })[]> {
+    let annotations: { subtype?: string; rect: [number, number, number, number]; url?: string; dest?: string | unknown[]; action?: string }[]
+    try { annotations = await p.getAnnotations({ intent: 'display' }) } catch (e) { quiet('a page\'s links not read', e); return [] }
+    const out = await Promise.all(annotations.map(async (a): Promise<(Jump & { rect: [number, number, number, number] }) | null> => {
+      if (a.subtype !== 'Link') return null
+      if (a.url) return SAFE_LINK.test(a.url) ? { url: a.url, rect: a.rect } : null
+      if (a.action && NAMED.has(a.action)) return { named: a.action as Named, rect: a.rect }
+      const to = a.dest ? await destination(this.doc, a.dest).catch(() => null) : null
+      return to && { page: to.page, rect: a.rect }
+    }))
+    return out.filter((j) => j !== null)
   }
 
   destroy() { this.drawn.clear(); void this.task.destroy() } // (each document keeps a worker until then)
