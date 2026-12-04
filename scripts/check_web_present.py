@@ -51,6 +51,12 @@ def show(page, name: str, extra: bytes = b"") -> None:
     }""", [name, list((FIXTURE / f"{name}.pdf").read_bytes() + extra), list((FIXTURE / f"{name}.synctex.gz").read_bytes())])
 
 
+# the red dot (L) on a page: shown, its centre in the page, and the mouse's pointer over the slide
+dot = """() => { const l = document.querySelector('.present-laser'), r = l.getBoundingClientRect()
+  const c = l.parentElement.querySelector(':scope > canvas:not(.present-before)')
+  return { shown: !l.hidden, x: r.left + r.width / 2, y: r.top + r.height / 2, cursor: getComputedStyle(c).cursor } }"""
+
+
 def shape(page, selector: str) -> float:
     """Width over height of a canvas as shown."""
     return page.evaluate("s => { const c = document.querySelector(s); return parseFloat(c.style.width) / parseFloat(c.style.height) }", selector)
@@ -338,9 +344,19 @@ def main() -> None:
           return [(parseFloat(l.style.left) - c.offsetLeft) / c.offsetWidth, (parseFloat(l.style.top) - c.offsetTop) / c.offsetHeight] }""")
         s.check("the pointer (L): the audience sees a red dot where the mouse is on the slide",
                 film.locator("button", has_text="Pointer").evaluate("b => b.classList.contains('on')") and abs(got[0] - 0.25) < 0.02 and abs(got[1] - 0.5) < 0.02, str(got))
+        mine = film.evaluate(dot)
+        s.check("  the presenter sees it too, drawn in place of the mouse's pointer",
+                mine["shown"] and abs(mine["x"] - (box["x"] + box["width"] * 0.25)) < 2 and abs(mine["y"] - (box["y"] + box["height"] * 0.5)) < 2
+                and mine["cursor"] == "none", str(mine))
         film.mouse.move(2, 2)
         audience.wait_for_function("() => document.querySelector('.present-laser').hidden", timeout=5000)
         s.check("  off the slide: gone", True)
+        abox = audience.locator("#app > canvas:not(.present-before)").bounding_box()
+        audience.mouse.move(abox["x"] + abox["width"] * 0.75, abox["y"] + abox["height"] * 0.25)
+        theirs = audience.evaluate(dot)
+        s.check("  the audience window's own mouse a red dot too (a talk given from that window)",
+                theirs["shown"] and abs(theirs["x"] - (abox["x"] + abox["width"] * 0.75)) < 2 and abs(theirs["y"] - (abox["y"] + abox["height"] * 0.25)) < 2
+                and theirs["cursor"] == "none", str(theirs))
         film.mouse.move(box["x"] + box["width"] * 0.5, box["y"] + box["height"] * 0.5)
         audience.wait_for_function("() => !document.querySelector('.present-laser').hidden", timeout=5000)
         film.keyboard.press("l")
@@ -373,8 +389,12 @@ def main() -> None:
         film.keyboard.press("Enter")
         film.wait_for_function("() => document.querySelector('.present-show').dataset.page === '2'", timeout=5000)
         film.keyboard.press("l")
-        s.check("  a number, then Enter: to that page; L: the mouse a red dot", film.locator(".present-show .present-goto").is_hidden()
-                and film.evaluate("() => document.querySelector('.present-show').classList.contains('pointing')"))
+        fbox = film.locator(".present-show > canvas:not(.present-before)").bounding_box()
+        film.mouse.move(fbox["x"] + fbox["width"] * 0.5, fbox["y"] + fbox["height"] * 0.5)
+        film.wait_for_timeout(3500)  # (the mouse hidden when still: not the dot)
+        mine = film.evaluate(dot)
+        s.check("  a number, then Enter: to that page; L: the mouse a red dot, kept when still", film.locator(".present-show .present-goto").is_hidden()
+                and mine["shown"] and abs(mine["x"] - (fbox["x"] + fbox["width"] * 0.5)) < 2 and abs(mine["y"] - (fbox["y"] + fbox["height"] * 0.5)) < 2, str(mine))
         if film.evaluate("() => !!document.fullscreenElement"):
             film.evaluate("() => document.exitFullscreen()")
         else:

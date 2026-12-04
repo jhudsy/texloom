@@ -14,6 +14,7 @@ import { quiet } from '../quiet'
 import { getString, setString } from '../store'
 import { audienceAddress, presentChannel, type Message } from './channel'
 import { plainKey, slideAction } from './keys'
+import { Pointer } from './pointer'
 import { SlideShow } from './slideshow'
 import { movieUrls, Stage, type MovieFile } from './stage'
 import type { Note } from './deck'
@@ -161,22 +162,16 @@ export async function startPresenting(host: PresentHost, file: MovieFile): Promi
     goto.textContent = show.typing
   }
 
-  // ---- the pointer: where the mouse is on the current slide, as fractions of it, to the audience window ----
-  let pointing = false, at: [number, number] | null = null, sending = 0
-  const point = (e: PointerEvent | null) => {
-    const r = current.getBoundingClientRect()
-    const x = e && (e.clientX - r.left) / r.width, y = e && (e.clientY - r.top) / r.height
-    at = x != null && y != null && x >= 0 && x <= 1 && y >= 0 && y <= 1 ? [x, y] : null
-    if (!sending) sending = requestAnimationFrame(() => { sending = 0; say({ t: 'pointer', at: pointing ? at : null }) }) // (once a frame at most)
-  }
+  // ---- the pointer: a red dot where the mouse is on the current slide, sent to the audience window ----
+  let at: [number, number] | null = null, sending = 0
+  const send = () => { if (!sending) sending = requestAnimationFrame(() => { sending = 0; say({ t: 'pointer', on: pointer.on, at: pointer.on ? at : null }) }) } // (once a frame at most)
+  const pointer = new Pointer(curBox, current, (a) => { at = a; send() })
   const setPointer = (on: boolean) => {
-    pointing = on
+    pointer.set(on)
     pointerBtn.classList.toggle('on', on)
-    curBox.classList.toggle('pointing', on)
-    point(null)
+    at = null
+    send()
   }
-  curBox.addEventListener('pointermove', (e) => { if (pointing) point(e) })
-  curBox.addEventListener('pointerleave', () => { if (pointing) point(null) })
 
   // ---- showing a slide ----
   const render = async () => {
@@ -290,7 +285,7 @@ export async function startPresenting(host: PresentHost, file: MovieFile): Promi
     if (!overview.hidden) { if (a === 'stop' || a === 'overview') overview.hidden = true; return }
     const rest = show.press(k)
     if (rest === 'overview') openOverview()
-    else if (rest === 'pointer') setPointer(!pointing)
+    else if (rest === 'pointer') setPointer(!pointer.on)
     else if (rest === 'stop') stop()
   }
   const onKey = (e: KeyboardEvent) => {
@@ -308,7 +303,7 @@ export async function startPresenting(host: PresentHost, file: MovieFile): Promi
   nextBox.addEventListener('click', () => show.act('next'))
   overviewBtn.onclick = () => (overview.hidden ? openOverview() : (overview.hidden = true))
   blackBtn.onclick = () => show.setBlank('black')
-  pointerBtn.onclick = () => setPointer(!pointing)
+  pointerBtn.onclick = () => setPointer(!pointer.on)
   audienceBtn.onclick = openAudience
   endBtn.onclick = () => stop()
   lengthBox.addEventListener('input', () => {

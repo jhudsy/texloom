@@ -1,5 +1,5 @@
 // The audience window: the slide, as large as the screen allows, on black, and nothing else (but its
-// transition, movies and links: stage.ts, and the presenter's pointer). The presenter view says what to
+// transition, movies and links: stage.ts, and the pointer: pointer.ts). The presenter view says what to
 // show, how the movies play and where the pointer is.
 // Keys pressed here and clicks are sent back to it, as a clicker sends its keys to whichever window
 // has the focus, which during a talk is often this one.
@@ -8,6 +8,7 @@ import { t } from '../i18n'
 import { quiet } from '../quiet'
 import { presentChannel, type Message } from './channel'
 import { plainKey } from './keys'
+import { Pointer } from './pointer'
 import { Slides } from './render'
 import { hidePointerWhenStill, movieUrls, Stage } from './stage'
 
@@ -18,8 +19,7 @@ export function openAudience(project: string) {
   const canvas = h('canvas')
   const wait = h('p', { class: 'present-wait' }, t('Waiting for the presenter view…'))
   const hint = h('p', { class: 'present-hint' }, t('Press F or click for full screen.'))
-  const laser = h('div', { class: 'present-laser', hidden: true })
-  app.replaceChildren(canvas, wait, hint, laser)
+  app.replaceChildren(canvas, wait, hint)
   const ch = presentChannel(project)
   const say = (m: Message) => ch.postMessage(m)
   let slides: Slides | null = null
@@ -36,6 +36,9 @@ export function openAudience(project: string) {
       else say({ t: 'jump', j })
     },
   })
+
+  // the pointer, on and off from the presenter view: the presenter's dot, and this window's mouse's (a talk given from this window)
+  const pointer = new Pointer(app, canvas)
 
   const failed = (e: unknown) => { wait.hidden = false; wait.textContent = t('PDF error: {{error}}', { error: e }) }
   const draw = async () => {
@@ -54,10 +57,7 @@ export function openAudience(project: string) {
       Slides.open(m.data, () => m.side).then((s) => { slides = s; wait.hidden = true; redraw() }, failed)
     } else if (m.t === 'show') { show = m; redraw() }
     else if (m.t === 'movie') stage.follow(m.n, m.playing, m.time, m.on)
-    else if (m.t === 'pointer') {
-      laser.hidden = !m.at
-      if (m.at) Object.assign(laser.style, { left: `${canvas.offsetLeft + m.at[0] * canvas.offsetWidth}px`, top: `${canvas.offsetTop + m.at[1] * canvas.offsetHeight}px` })
-    }
+    else if (m.t === 'pointer') { pointer.set(m.on); pointer.place(m.at) }
     else if (m.t === 'file') { asked.get(m.file)?.(m.data); asked.delete(m.file) }
     else if (m.t === 'hello') say({ t: 'ask' })
     else if (m.t === 'end') window.close()

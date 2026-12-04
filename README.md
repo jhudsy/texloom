@@ -302,8 +302,8 @@ download, rename, delete), and so does the PDF (go to source, download, compile)
   in either window: `\hyperlink` and Beamer's navigation symbols go to their slide (and back; its "go to page" symbol asks for a
   number), `\href` opens the web page.
   The arrows, Page Up/Down and space (a clicker's keys) move the slides, a frame's number then Enter goes to it,
-  B or W blanks the projector, O shows every frame, L (or **Pointer**) shows the audience a red dot where your mouse is on
-  the slide, **✕ Exit** or Esc ends. It works offline once the PDF has been opened.
+  B or W blanks the projector, O shows every frame, L (or **Pointer**) shows a red dot where your mouse is on the
+  slide, in both windows (the mouse in either), **✕ Exit** or Esc ends. It works offline once the PDF has been opened.
   All of it is in `web/src/present/`.
 - **Full screen:** any PDF, a page at a time from the page on show, in the same tab (**Full screen** above it, or
   right-click): the same keys move the pages (skipping Beamer's notes pages), with the PDF's transitions, movies and

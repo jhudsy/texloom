@@ -7,6 +7,7 @@ import { h } from '../dom'
 import { t } from '../i18n'
 import { quiet } from '../quiet'
 import { plainKey, slideAction } from './keys'
+import { Pointer } from './pointer'
 import { SlideShow } from './slideshow'
 import { hidePointerWhenStill, movieUrls, Stage, type MovieFile } from './stage'
 import { workOut, type TalkSource } from './talk'
@@ -60,9 +61,10 @@ export function showFullScreen(data: Uint8Array, from: number, src: TalkSource, 
     e.stopPropagation()
     const rest = show ? show.press(e.key) : slideAction(e.key)
     if (rest === 'stop') stop()
-    else if (rest === 'pointer') root.classList.toggle('pointing')
+    else if (rest === 'pointer') pointer.set(!pointer.on)
   }
   addEventListener('keydown', onKey, true)
+  const pointer = new Pointer(root, canvas)
   canvas.addEventListener('click', () => show?.act('next'))
   exit.addEventListener('click', () => stop())
   const unhide = hidePointerWhenStill(root)
