@@ -6,26 +6,32 @@ import { h } from '../dom'
 
 export class Pointer {
   private dot = h('div', { class: 'present-laser', hidden: true })
+  private mouse: PointerEvent | null = null // (where the mouse last was over the box, for the dot to show there at once when L is pressed)
   on = false
 
   /** `box`: where the dot goes (positioned, holding `slide`); `moved`: where the mouse now is on the slide
    *  while on, as fractions of it across and down (null: not on it). */
-  constructor(private box: HTMLElement, private slide: HTMLElement, moved?: (at: [number, number] | null) => void) {
+  constructor(private box: HTMLElement, private slide: HTMLElement, private moved?: (at: [number, number] | null) => void) {
     box.append(this.dot)
-    const follow = (e: PointerEvent | null) => {
-      if (!this.on) return
-      const at = e && this.at(e)
-      this.place(at)
-      moved?.(at)
-    }
-    box.addEventListener('pointermove', (e) => follow(e))
-    box.addEventListener('pointerleave', () => follow(null))
+    box.addEventListener('pointermove', (e) => this.follow(e))
+    box.addEventListener('pointerleave', () => this.follow(null))
   }
 
+  /** On or off; on, the dot shows where the mouse is, without waiting for it to move. */
   set(on: boolean) {
+    if (on === this.on) return
     this.on = on
     this.box.classList.toggle('pointing', on)
-    if (!on) this.place(null)
+    if (on) this.follow(this.mouse)
+    else this.place(null)
+  }
+
+  private follow(e: PointerEvent | null) {
+    this.mouse = e
+    if (!this.on) return
+    const at = e && this.at(e)
+    this.place(at)
+    this.moved?.(at)
   }
 
   /** Show the dot at `at` on the slide (fractions of it), or hide it. */

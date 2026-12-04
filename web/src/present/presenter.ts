@@ -129,7 +129,7 @@ export async function startPresenting(host: PresentHost, file: MovieFile): Promi
   }
   ch.onmessage = (e: MessageEvent<Message>) => {
     const m = e.data
-    if (m.t === 'ask') { connected = true; showConnected(); sendPdf(); sendShow() }
+    if (m.t === 'ask') { connected = true; showConnected(); sendPdf(); sendShow(); sendPointer() }
     else if (m.t === 'gone') { connected = false; showConnected() }
     else if (m.t === 'key') key(m.key)
     else if (m.t === 'toggle') stage.toggle(m.n)
@@ -163,14 +163,16 @@ export async function startPresenting(host: PresentHost, file: MovieFile): Promi
   }
 
   // ---- the pointer: a red dot where the mouse is on the current slide, sent to the audience window ----
+  // (where it is, once a frame at most; on or off at once, since a hidden window, as this one is behind
+  // the audience window on one screen, gets no frames)
   let at: [number, number] | null = null, sending = 0
-  const send = () => { if (!sending) sending = requestAnimationFrame(() => { sending = 0; say({ t: 'pointer', on: pointer.on, at: pointer.on ? at : null }) }) } // (once a frame at most)
-  const pointer = new Pointer(curBox, current, (a) => { at = a; send() })
+  const sendPointer = () => { cancelAnimationFrame(sending); sending = 0; say({ t: 'pointer', on: pointer.on, at: pointer.on ? at : null }) }
+  const pointer = new Pointer(curBox, current, (a) => { at = a; if (!sending) sending = requestAnimationFrame(sendPointer) })
   const setPointer = (on: boolean) => {
+    if (!on) at = null
     pointer.set(on)
     pointerBtn.classList.toggle('on', on)
-    at = null
-    send()
+    sendPointer()
   }
 
   // ---- showing a slide ----

@@ -57,7 +57,11 @@ export function openAudience(project: string) {
       Slides.open(m.data, () => m.side).then((s) => { slides = s; wait.hidden = true; redraw() }, failed)
     } else if (m.t === 'show') { show = m; redraw() }
     else if (m.t === 'movie') stage.follow(m.n, m.playing, m.time, m.on)
-    else if (m.t === 'pointer') { pointer.set(m.on); pointer.place(m.at) }
+    else if (m.t === 'pointer') {
+      const turned = m.on !== pointer.on
+      pointer.set(m.on)
+      if (!turned || m.at) pointer.place(m.at) // (turned on with the presenter's mouse off its slide: this window's mouse's dot kept)
+    }
     else if (m.t === 'file') { asked.get(m.file)?.(m.data); asked.delete(m.file) }
     else if (m.t === 'hello') say({ t: 'ask' })
     else if (m.t === 'end') window.close()
