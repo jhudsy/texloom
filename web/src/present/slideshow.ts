@@ -1,7 +1,9 @@
 // Going through a talk's slides, for the presenter view and full screen alike: which slide is on show,
 // whether the screen is blanked, whether the last move was forward (for transitions), what the keys do
-// (a number typed, then Enter, goes to that frame), links followed (and back), and a slide that moves
+// (a number typed, then Enter, goes to that frame; Beamer's “go to page” symbol asks for one), links
+// followed (and back and forward), and a slide that moves
 // on by itself (Beamer's \transduration), which can be held.
+import { t } from '../i18n'
 import type { Blank } from './channel'
 import { slideAction, type SlideAction } from './keys'
 import type { Jump } from './render'
@@ -17,9 +19,10 @@ export class SlideShow {
   private total = 0 // its time, in ms
   private end = 0 // when it moves on (0: held)
   private left = 0 // the time left when it was held
-  /** A number being typed, to go to on Enter (a frame's, or a slide's without frames). */
-  typed = ''
-  private typing: ReturnType<typeof setTimeout> | undefined
+  /** A number being typed, to go to on Enter (a frame's, or a slide's without frames); '' when asked for and none
+   *  typed yet, null when none is. */
+  typed: string | null = null
+  private forget: ReturnType<typeof setTimeout> | undefined
   private from: number[] = [] // the slides links (and numbers typed) went from, for going back
   private ahead: number[] = [] // and those gone back from, for going forward again
 
@@ -45,12 +48,12 @@ export class SlideShow {
   /** A key pressed: what it does to the slides, done; or what it does if that isn't for here (the
    *  overview, the pointer, stopping), or null. Digits are a number to go to, on Enter. */
   press(key: string): SlideAction | null {
-    if (/^[0-9]$/.test(key)) { this.type((this.typed + key).slice(-4)); return null }
-    if (this.typed) {
-      const n = Number(this.typed)
+    if (/^[0-9]$/.test(key)) { this.type(((this.typed ?? '') + key).slice(-4)); return null }
+    if (this.typed != null) {
+      const n = Number(this.typed), none = !this.typed
       if (key === 'Backspace') { this.type(this.typed.slice(0, -1)); return null }
-      this.type('')
-      if (key === 'Escape') return null
+      this.type(null)
+      if (key === 'Escape' || (key === 'Enter' && none)) return null
       if (key === 'Enter') {
         const { framed, place } = this.talk, k = framed ? place.findIndex((p) => p.frame >= n) : n - 1
         this.jumpTo(k < 0 ? Infinity : k)
@@ -73,7 +76,8 @@ export class SlideShow {
       if (to == null) return
       on.push(this.i)
       this.go(to)
-    } else this.act(({ NextPage: 'next', PrevPage: 'prev', FirstPage: 'first', LastPage: 'last' } as const)[j.named])
+    } else if (j.named === 'GoToPage') this.type('')
+    else this.act(({ NextPage: 'next', PrevPage: 'prev', FirstPage: 'first', LastPage: 'last' } as const)[j.named])
   }
 
   /** Do what a key says, if it's one for going through the slides; false if it isn't. */
@@ -112,7 +116,7 @@ export class SlideShow {
     this.status()
   }
 
-  stop() { clearTimeout(this.timer); clearTimeout(this.typing); this.autoFor = -1 }
+  stop() { clearTimeout(this.timer); clearTimeout(this.forget); this.autoFor = -1 }
 
   /** Go to a slide, remembered to go back from (GoBack). */
   private jumpTo(k: number) {
@@ -122,11 +126,18 @@ export class SlideShow {
     this.go(k)
   }
 
-  /** The number being typed now (forgotten after a few seconds without a key). */
-  private type(s: string) {
-    clearTimeout(this.typing)
+  /** What to show of the number being typed, or null. */
+  get typing(): string | null {
+    const n = this.typed, framed = this.talk.framed
+    return n == null ? null : n ? (framed ? t('Frame {{n}}: Enter to go there', { n }) : t('Slide {{n}}: Enter to go there', { n }))
+      : framed ? t('Go to frame: type its number, then Enter') : t('Go to slide: type its number, then Enter')
+  }
+
+  /** The number being typed now, or none (forgotten after a few seconds without a key). */
+  private type(s: string | null) {
+    clearTimeout(this.forget)
     this.typed = s
-    if (s) this.typing = setTimeout(() => this.type(''), 4000)
+    if (s != null) this.forget = setTimeout(() => this.type(null), 6000)
     this.status()
   }
 

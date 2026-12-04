@@ -157,8 +157,8 @@ export async function startPresenting(host: PresentHost, file: MovieFile): Promi
   }
   countdown.addEventListener('click', (e) => { e.stopPropagation(); show.holdOrGo() })
   const showTyped = () => {
-    goto.hidden = !show.typed
-    goto.textContent = talk.framed ? t('Frame {{n}}: Enter to go there', { n: show.typed }) : t('Slide {{n}}: Enter to go there', { n: show.typed })
+    goto.hidden = show.typing == null
+    goto.textContent = show.typing
   }
 
   // ---- the pointer: where the mouse is on the current slide, as fractions of it, to the audience window ----

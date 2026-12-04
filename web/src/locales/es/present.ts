@@ -60,6 +60,8 @@ const es: Catalog = {
   'Slide {{n}}: Enter to go there': 'Diapositiva {{n}}: Intro para ir allí',
   'Go to a frame: its number, then Enter': 'Ir a un marco: su número y luego Intro',
   'A red dot to point with, on and off': 'Un punto rojo para señalar, activado o no',
+  'Go to frame: type its number, then Enter': 'Ir al marco: escriba su número y luego Intro',
+  'Go to slide: type its number, then Enter': 'Ir a la diapositiva: escriba su número y luego Intro',
 }
 
 export default es

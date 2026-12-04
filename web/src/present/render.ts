@@ -15,10 +15,10 @@ const KEEP = 16 // pages drawn and kept, at their sizes
 export type Box = [number, number, number, number]
 
 /** Where a link goes: a page of the PDF (\hyperlink, \hyperref, Beamer's navigation symbols), a web
- *  or mail address (\href, \url), or a named action (\Acrobatmenu, Beamer's back and forward symbols). */
+ *  or mail address (\href, \url), or a named action (\Acrobatmenu, Beamer's back, forward and “go to page” symbols). */
 export type Jump = { page: number } | { url: string } | { named: Named }
-type Named = 'NextPage' | 'PrevPage' | 'FirstPage' | 'LastPage' | 'GoBack' | 'GoForward'
-const NAMED = new Set(['NextPage', 'PrevPage', 'FirstPage', 'LastPage', 'GoBack', 'GoForward'])
+type Named = 'NextPage' | 'PrevPage' | 'FirstPage' | 'LastPage' | 'GoBack' | 'GoForward' | 'GoToPage'
+const NAMED = new Set(['NextPage', 'PrevPage', 'FirstPage', 'LastPage', 'GoBack', 'GoForward', 'GoToPage'])
 
 /** What comes with a page: how it comes on, after how long the next comes by itself (ms, its transition
  *  included; null: it doesn't), its movies and the links that play them, and its other links, each with its box. */

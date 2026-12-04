@@ -299,7 +299,8 @@ download, rename, delete), and so does the PDF (go to source, download, compile)
   the rest) play going forward, a slide with `\transduration` moves on by itself (the presenter sees a countdown, and a click on it holds the slide), and movies (the `multimedia`
   package's `\movie`, of a video in the project, with its `start` and `duration`) play over their slide, started by
   themselves, by a click on them or by their `\hyperlinkmovie` links (play, pause, resume, stop), in step in both windows. Links work
-  in either window: `\hyperlink` and Beamer's navigation symbols go to their slide (and back), `\href` opens the web page.
+  in either window: `\hyperlink` and Beamer's navigation symbols go to their slide (and back; its "go to page" symbol asks for a
+  number), `\href` opens the web page.
   The arrows, Page Up/Down and space (a clicker's keys) move the slides, a frame's number then Enter goes to it,
   B or W blanks the projector, O shows every frame, L (or **Pointer**) shows the audience a red dot where your mouse is on
   the slide, **✕ Exit** or Esc ends. It works offline once the PDF has been opened.

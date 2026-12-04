@@ -60,6 +60,8 @@ const de: Catalog = {
   'Slide {{n}}: Enter to go there': 'Folie {{n}}: Enter springt dorthin',
   'Go to a frame: its number, then Enter': 'Zu einem Frame springen: seine Nummer, dann Enter',
   'A red dot to point with, on and off': 'Ein roter Punkt zum Zeigen, an und aus',
+  'Go to frame: type its number, then Enter': 'Zu Frame springen: Nummer eingeben, dann Enter',
+  'Go to slide: type its number, then Enter': 'Zu Folie springen: Nummer eingeben, dann Enter',
 }
 
 export default de

@@ -21,7 +21,7 @@ after one; CI has no TeX, so they are kept built):
   plays in both, as do its \\hyperlinkmovie links (play, pause, stop, a part of it); a page with a time on show (\\transduration) moves on by itself, the presenter seeing a countdown
   that a click holds;
 - links, in either window: \\hyperlink to another slide, Beamer's back symbol, \\href opening the page; a number typed,
-  then Enter, goes to that frame (in either window, and full screen); the pointer (L) shows the audience a red dot where
+  then Enter, goes to that frame (in either window, and full screen), and Beamer's “go to page” symbol asks for one; the pointer (L) shows the audience a red dot where
   the presenter's mouse is on the slide;
 - any PDF (scripts/pdfview-fixture/main.pdf, an article) has Full screen, and no Present button: its pages one at a
   time from the page on show, the arrows moving them, Esc or leaving full screen ending it;
@@ -321,6 +321,13 @@ def main() -> None:
         audience.keyboard.press("Enter")
         on(film, 7)
         s.check("  typed in the audience window too", True)
+        audience.locator('.present-jump[data-to="GoToPage"]').click()  # (Beamer's “go to page” symbol)
+        goto.wait_for(timeout=5000)
+        s.check("  Beamer's “go to page” symbol asks the presenter for a number", goto.inner_text() == "Go to frame: type its number, then Enter", goto.inner_text())
+        audience.keyboard.press("6")
+        audience.keyboard.press("Enter")
+        on(film, 6)
+        s.check("    and goes to the one typed", goto.is_hidden())
 
         # the pointer: a red dot for the audience where the presenter's mouse is on the slide
         film.keyboard.press("l")

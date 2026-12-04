@@ -3,9 +3,11 @@
 // into frames by Beamer's page labels; and slides with their notes beside them told by the option and
 // the page's shape. And src/present/pdfobjects.ts: each page's transition, time on show, movies and links to them,
 // read from a pdfLaTeX PDF (scripts/pdfview-fixture/media.pdf). And src/present/slideshow.ts: a number typed, then
-// Enter, goes to that frame; links followed, and back and forward. The browser end is scripts/check_web_present.py.
+// Enter, goes to that frame (and Beamer's “go to page” asks for one); links followed, and back and forward. The browser end is scripts/check_web_present.py.
 import { readFileSync } from 'node:fs'
-import { load, report } from './lib.mjs'
+import { browser, load, report } from './lib.mjs'
+
+browser() // (slideshow.ts's texts: i18n reads the language chosen)
 
 const [{ frameNotes, pageFrame, notesOfFrame, notesPages, showsNotesPages, onStep, noteText, steps, notesSide }, { PdfObjects, entry, pdfString }, { SlideShow }] =
   await load('src/present/deck.ts', 'src/present/pdfobjects.ts', 'src/present/slideshow.ts')
@@ -147,21 +149,24 @@ const show = new SlideShow({ seq, framed: true, place: [1, 2, 2, 3, 4, 4].map((f
 const walk = [
   ['a number typed: shown, nothing moved', () => { show.press('3') }, 0, '3'],
   ['Backspace takes a digit off', () => { show.press('2'); show.press('Backspace') }, 0, '3'],
-  ['then Enter: to that frame', () => show.press('Enter'), 3, ''],
-  ['a frame of two steps: its first', () => { show.press('4'); show.press('Enter') }, 4, ''],
-  ['a frame past the end: the last slide', () => { show.press('9'); show.press('Enter') }, 5, ''],
-  ['Esc forgets the number, and isn\'t stopping', () => { show.press('2'); return show.press('Escape') }, 5, '', null],
-  ['another key forgets it, and does what it does', () => { show.press('2'); show.press('ArrowLeft') }, 4, ''],
-  ['the keys left for the view', () => show.press('l'), 4, '', 'pointer'],
-  ['a link to a page: its slide', () => show.follow({ page: 2 }), 1, ''],
-  ['to a notes page: the slide before it', () => show.follow({ page: 3 }), 1, ''],
-  ['to page 7', () => show.follow({ page: 7 }), 5, ''],
-  ['back', () => show.follow({ named: 'GoBack' }), 1, ''],
-  ['back again (where the link to page 3 went from)', () => show.follow({ named: 'GoBack' }), 1, ''],
-  ['forward', () => show.follow({ named: 'GoForward' }), 1, ''],
-  ['forward again', () => show.follow({ named: 'GoForward' }), 5, ''],
-  ['nothing further forward', () => show.follow({ named: 'GoForward' }), 5, ''],
-  ['a named action: first page', () => show.follow({ named: 'FirstPage' }), 0, ''],
+  ['then Enter: to that frame', () => show.press('Enter'), 3, null],
+  ['a frame of two steps: its first', () => { show.press('4'); show.press('Enter') }, 4, null],
+  ['a frame past the end: the last slide', () => { show.press('9'); show.press('Enter') }, 5, null],
+  ['Esc forgets the number, and isn\'t stopping', () => { show.press('2'); return show.press('Escape') }, 5, null, null],
+  ['another key forgets it, and does what it does', () => { show.press('2'); show.press('ArrowLeft') }, 4, null],
+  ['the keys left for the view', () => show.press('l'), 4, null, 'pointer'],
+  ['a link to a page: its slide', () => show.follow({ page: 2 }), 1, null],
+  ['to a notes page: the slide before it', () => show.follow({ page: 3 }), 1, null],
+  ['to page 7', () => show.follow({ page: 7 }), 5, null],
+  ['back', () => show.follow({ named: 'GoBack' }), 1, null],
+  ['back again (where the link to page 3 went from)', () => show.follow({ named: 'GoBack' }), 1, null],
+  ['forward', () => show.follow({ named: 'GoForward' }), 1, null],
+  ['forward again', () => show.follow({ named: 'GoForward' }), 5, null],
+  ['nothing further forward', () => show.follow({ named: 'GoForward' }), 5, null],
+  ['a named action: first page', () => show.follow({ named: 'FirstPage' }), 0, null],
+  ['Beamer\'s “go to page”: a number asked for', () => show.follow({ named: 'GoToPage' }), 0, ''],
+  ['  Enter with none: nothing', () => show.press('Enter'), 0, null],
+  ['  a number then Enter: to it', () => { show.follow({ named: 'GoToPage' }); show.press('4'); show.press('Enter') }, 4, null],
 ]
 for (const [what, act, i, typed, rest] of walk) {
   const got = act()

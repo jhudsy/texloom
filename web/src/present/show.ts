@@ -48,8 +48,8 @@ export function showFullScreen(data: Uint8Array, from: number, src: TalkSource, 
   workOut(data, src).then((talk) => {
     if (!showing) { talk.slides.destroy(); return }
     show = new SlideShow(talk, redraw, () => {
-      goto.hidden = !show?.typed
-      goto.textContent = talk.framed ? t('Frame {{n}}: Enter to go there', { n: show!.typed }) : t('Slide {{n}}: Enter to go there', { n: show!.typed })
+      goto.hidden = show?.typing == null
+      goto.textContent = show?.typing ?? ''
     })
     show.go(talk.seq.filter((p) => p <= from).length - 1) // (the page on show, or the slide before a notes page)
   }, (e) => { quiet('the PDF could not be opened for full screen', e); stop() })

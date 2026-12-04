@@ -60,6 +60,8 @@ const pt: Catalog = {
   'Slide {{n}}: Enter to go there': 'Slide {{n}}: Enter para ir até lá',
   'Go to a frame: its number, then Enter': 'Ir para um frame: o seu número e depois Enter',
   'A red dot to point with, on and off': 'Um ponto vermelho para apontar, ligado ou desligado',
+  'Go to frame: type its number, then Enter': 'Ir para o frame: escreva o seu número e depois Enter',
+  'Go to slide: type its number, then Enter': 'Ir para o slide: escreva o seu número e depois Enter',
 }
 
 export default pt

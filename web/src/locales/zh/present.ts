@@ -60,6 +60,8 @@ const zh: Catalog = {
   'Slide {{n}}: Enter to go there': '第 {{n}} 张：按 Enter 前往',
   'Go to a frame: its number, then Enter': '前往某一帧：输入帧号，再按 Enter',
   'A red dot to point with, on and off': '用于指示的红点，开或关',
+  'Go to frame: type its number, then Enter': '前往某一帧：输入帧号，再按 Enter',
+  'Go to slide: type its number, then Enter': '前往某一张：输入编号，再按 Enter',
 }
 
 export default zh
