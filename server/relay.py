@@ -1215,9 +1215,13 @@ class Relay:
         # A change is passed on to the others first and acknowledged after (DESIGN.md, "Messages between relays"):
         # a relay that stops in between hasn't acknowledged it, so its app sends it again, and then it is
         # passed on (again: receivers ignore a copy they have).
-        if relay_only:  # pass it on, but keep nothing
+        if relay_only:  # pass it on, but keep nothing (but when: the admin page's Last modified)
             await self.broadcast(project, {"t": "up", "q": 0, "d": d, "s": s}, ws)
             await ws.send_json({"t": "ack", "q": 0, "id": msg.get("id")})
+            try:
+                await self.store.note_change(project)
+            except Exception as e:  # (passed on all the same: only the admin page's date misses it)
+                log.debug("a relay-only project's last change not written: %s", e)
             return
         # One transaction holding the project: is it a replay, may it be stored, store it. If the database failed over
         # between storing it and acknowledging it (this relay noticed meanwhile), the new primary may not have it: it

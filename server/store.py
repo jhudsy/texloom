@@ -66,6 +66,7 @@ CODES_CHANNEL = "texloom_codes"  # what servers sharing a database tell each oth
 CHANNEL = "texloom_project"  # what servers sharing a database tell each other: "this project changed" (see Store._told)
 RECONCILE_EVERY = 86400  # seconds between recounts of the usage ledger against the stored data (see Store.reconcile)
 REVOKED_KEPT = 10_000  # projects whose revocations are kept in memory
+CHANGED_EVERY = 60  # seconds: a project's last change written at most this often, so not on every keypress (see Store.note_change)
 # An upload's reservation counts from when it's allowed until it's stored, and at most this long
 # (more than an upload may take, endpoints.UPLOAD_TIME), so a server that stops mid-upload leaves
 # nothing counted for good.
@@ -116,6 +117,8 @@ CREATE TABLE IF NOT EXISTS revoked (
 CREATE TABLE IF NOT EXISTS projects (
   project text PRIMARY KEY, created double precision NOT NULL, owner text NOT NULL,
   seen double precision NOT NULL DEFAULT 0, evicted double precision NOT NULL DEFAULT 0);
+-- when a project last changed: a change stored or passed on (for the admin page; written at most once a minute, CHANGED_EVERY)
+CREATE TABLE IF NOT EXISTS changed (project text PRIMARY KEY, at double precision NOT NULL);
 CREATE TABLE IF NOT EXISTS gone (
   project text NOT NULL, h bytea NOT NULL, seq bigint NOT NULL DEFAULT 0, PRIMARY KEY (project, h));
 CREATE TABLE IF NOT EXISTS floor (project text PRIMARY KEY, seq bigint NOT NULL);
@@ -174,7 +177,7 @@ END $$;
 TABLES = {"log": ("project", "seq"), "head": ("project",), "mode": ("project",), "stored": ("project", "id"),
           "trash": ("project", "id"), "revoked": ("project", "pub"), "projects": ("project",), "gone": ("project", "h"),
           "kept": ("project", "h"), "floor": ("project",), "deleted": ("project",), "clients": ("app", "version"), "lists": ("id",),
-          "usage": ("project",), "reserved": ("id",), "codes": ("code",), "backups": ("id",), "buckets": ("bucket",),
+          "usage": ("project",), "changed": ("project",), "reserved": ("id",), "codes": ("code",), "backups": ("id",), "buckets": ("bucket",),
           "held": ("bucket",)}
 BOOLEANS = frozenset({"snap", "relay"})
 
@@ -313,6 +316,7 @@ class Store:
         self.owner_bytes: dict[str, int] = defaultdict(int)  # checked on every stored edit: kept, not added up
         self.list_bytes: dict[str, int] = defaultdict(int)  # bytes of project lists, by owner
         self.seen: dict[str, float] = {}
+        self._noted = Recent(FACTS_KEPT)  # project -> when this server last wrote that it changed (note_change)
         # evicted (or purged), or turned relay-only, and not opened or written to since: what's kept
         # of them is only what's remembered of their changes (GONE_KEEP), so they aren't evicted again
         self.evicted: set[str] = set()
@@ -680,6 +684,20 @@ class Store:
         self.evicted.discard(project)
         await self.at(project).execute("UPDATE projects SET seen=$1, evicted=0 WHERE project=$2", now, project)
 
+    async def note_change(self, project: str, c=None) -> None:
+        """Remember that a project changed now (a change stored, or passed on in a relay-only project), for the
+        admin page: written at most once a minute (CHANGED_EVERY; the check is in memory, so the changes in between
+        cost nothing more), in transaction `c` if given."""
+        now = time.time()
+        if (c is None and project not in self.owners) or now - (self._noted.get(project) or 0) < CHANGED_EVERY:  # (a first write registers it as it stores)
+            return
+        await (c or self.at(project)).execute("INSERT INTO changed(project, at) VALUES ($1,$2) "
+                                              "ON CONFLICT (project) DO UPDATE SET at=excluded.at", project, now)
+        if c:
+            c.later.append(lambda: self._noted.put(project, now))
+        else:
+            self._noted.put(project, now)
+
     def idle(self, days: float) -> list[str]:
         """Stored projects nobody has opened for `days` (not those evicted already, which keep only
         the hashes of what they stored: see GONE_KEEP)."""
@@ -885,6 +903,7 @@ class Store:
                             project, seq, data, sig, hashlib.sha256(data).digest())
             await c.execute("INSERT INTO usage(project, bytes) VALUES ($1,$2) "
                             "ON CONFLICT (project) DO UPDATE SET bytes = usage.bytes + excluded.bytes", project, len(data) + len(sig))
+            await self.note_change(project, c)
             c.later.append(lambda: self._grew(project, len(data) + len(sig)))
             c.later.append(lambda: self.evicted.discard(project))
             return int(seq)
@@ -903,6 +922,7 @@ class Store:
                             [d for d, _ in changes], [s for _, s in changes], [hashlib.sha256(d).digest() for d, _ in changes])
             await c.execute("INSERT INTO usage(project, bytes) VALUES ($1,$2) "
                             "ON CONFLICT (project) DO UPDATE SET bytes = usage.bytes + excluded.bytes", project, size)
+            await self.note_change(project, c)
             c.later.append(lambda: self._grew(project, size))
             c.later.append(lambda: self.evicted.discard(project))
             return list(range(int(last) - n + 1, int(last) + 1))
@@ -1069,7 +1089,7 @@ class Store:
             await c.execute("INSERT INTO deleted(project, at, sig, ts) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING",
                             project, time.time(), sig, ts)
             # the tombstone above is all that's kept: its registration (owner, dates) goes too
-            for table in ("log", "gone", "kept", "head", "floor", "mode", "projects", "usage"):
+            for table in ("log", "gone", "kept", "head", "floor", "mode", "projects", "usage", "changed"):
                 await c.execute(f"DELETE FROM {table} WHERE project=$1", project)
             await self.db.calls().execute("DELETE FROM reserved WHERE project=$1", project)
             await self._trash_files(project)
@@ -1080,6 +1100,7 @@ class Store:
                 self.owners.pop(project, None)  # its bytes came off its owner in _recount (before this)
                 self.usage.pop(project, None)
                 self.seen.pop(project, None)
+                self._noted.drop(project)
                 self.evicted.discard(project)
             c.later.append(forget)
             c.later.append(lambda: self._told(project))
@@ -1267,21 +1288,23 @@ class Store:
                                 "ON CONFLICT (app, version) DO UPDATE SET n = clients.n + 1, seen = excluded.seen",
                                 app, version, time.time())
 
-    async def admin_rows(self) -> tuple[dict[str, bool], list, list, dict[str, int]]:
-        """Storage modes, project registrations, the apps that connect, and each project's latest
+    async def admin_rows(self) -> tuple[dict[str, bool], list, list, dict[str, int], dict[str, float]]:
+        """Storage modes, project registrations, the apps that connect, each project's latest
         snapshot's size (its log entry: a snapshot too big for a message is an upload, and its
-        entry a short reference to it)."""
+        entry a short reference to it), and when each project last changed."""
         modes: dict[str, bool] = {}
         projects: list = []
         snaps: dict[str, int] = {}
+        changed: dict[str, float] = {}
         for c in self.groups.values():
+            changed.update({r["project"]: r["at"] for r in await c.fetch("SELECT project, at FROM changed")})
             modes.update({r["project"]: bool(r["relay"]) for r in await c.fetch("SELECT project, relay FROM mode")})
             projects += [tuple(r) for r in await c.fetch("SELECT project, created, owner, seen, evicted FROM projects")]
             snaps.update({r["project"]: r["n"] for r in await c.fetch(
                 "SELECT l.project, octet_length(l.data) AS n FROM log l JOIN (SELECT project, MAX(seq) AS seq FROM log"
                 " WHERE snap GROUP BY project) newest ON l.project = newest.project AND l.seq = newest.seq")})
         apps = [tuple(r) for r in await self.db.fetch("SELECT app, version, n, seen FROM clients ORDER BY seen DESC LIMIT 200")]
-        return modes, projects, apps, snaps
+        return modes, projects, apps, snaps, changed
 
 
 async def claim_backup(url: str, every: float) -> bool:

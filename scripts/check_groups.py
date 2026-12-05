@@ -152,9 +152,10 @@ async def across(one: TestClient, two: TestClient, main: str, g1: str) -> None:
     await put(b, k2, b"two", "1")
     heads = await store.heads([k1.project, k2.project])
     check("the heads of projects in either group, read at once", heads == {k1.project: 1, k2.project: 1}, heads)
-    _modes, projects, _apps, _snaps = await store.admin_rows()
+    _modes, projects, _apps, _snaps, changed = await store.admin_rows()
     names = {p[0] for p in projects}
     check("the admin page lists projects in both groups", {k1.project, k2.project} <= names)
+    check("  with when each last changed, in either group", {k1.project, k2.project} <= set(changed), sorted(changed))
     from server.metrics import METRICS
     text = METRICS.text(relays[0])
     check("/metrics says how many buckets each group holds", 'texloom_buckets{group="main"} 2048' in text

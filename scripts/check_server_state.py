@@ -79,6 +79,7 @@ STATE = {
     "Store._facts": "project", "Store._revoked": "project", "Recent.*": "project",
     # this relay's tasks queue for a project here; the transaction's lock in the database (Store.locked) does the rest
     "Store._locks": "per-server",
+    "Store._noted": "per-server",  # when this relay last wrote a project's last change: only how often it writes (another writes as well)
     "Tx.*": "setting",  # a transaction's calls, and what to do once it commits
     # across projects: shown from memory; allowances are checked against the database (Store.owner_total),
     # and the server's total is this relay's count, read again from the database (TOTALS_EVERY)

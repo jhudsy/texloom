@@ -32,12 +32,30 @@ def _ago(t: float) -> str:
     return f"{int(d // 86400)} days ago"
 
 
+# The projects table's columns: (key in ?sort=, heading, right-aligned, first sorted from the largest or newest)
+COLUMNS = [("id", "Project id", False, False), ("code", "Created with", False, False), ("stored", "Stored", True, True),
+           ("snapshot", "Snapshot", True, True), ("state", "State", False, False), ("created", "Created", False, True),
+           ("modified", "Last modified", False, True), ("opened", "Last opened", False, True), ("online", "Online", True, True)]
+SNAP_REF = 12 * 1024 * 1024  # (a snapshot stored as an upload is bigger than this: its entry is only a reference)
+
+
+def _sorting(query) -> tuple[str, bool]:
+    """The column the projects are sorted by, and whether from the largest or newest (by default, Stored)."""
+    key = query.get("sort", "stored")
+    first = next((c[3] for c in COLUMNS if c[0] == key), None)
+    if first is None:
+        return "stored", True
+    order = query.get("order")
+    return key, (order == "desc") if order in ("asc", "desc") else first
+
+
 STYLE = """
 body{font:14px system-ui,sans-serif;margin:24px;color:#222;background:#fff}
 h1{font-size:20px} h2{font-size:16px;margin-top:28px}
 table{border-collapse:collapse;width:100%;max-width:1100px}
 td,th{border-bottom:1px solid #ddd;padding:4px 8px;text-align:left;white-space:nowrap}
 td.n,th.n{text-align:right} code{font-size:12px}
+th a{color:inherit;text-decoration:none} th a:hover{text-decoration:underline}
 details summary{cursor:pointer;list-style:none} details[open] summary{display:none}
 .muted{color:#777} .grid{display:grid;grid-template-columns:max-content max-content;gap:4px 16px}
 @media (prefers-color-scheme:dark){body{background:#1b1b1b;color:#ddd} td,th{border-color:#333}}
@@ -69,7 +87,7 @@ class Admin:
         r, st = self.relay.policy, self.relay.store
         r.codes.load()
         e = html.escape
-        modes, rows, apps, snaps = await st.admin_rows()
+        modes, rows, apps, snaps, changed = await st.admin_rows()
         online = {p: len(ws) for p, ws in self.relay.rooms.items() if ws}
         label = {c: lab for c, (_, lab) in r.codes.codes.items()}
         label["default"] = "default (no code)"
@@ -91,13 +109,34 @@ class Admin:
                 return "<span class=muted>—</span>"
             return "<b>over 12 MB</b>" if n < 200 else fmt_size(n)  # (a reference to an upload: a real snapshot is bigger)
 
-        projects = sorted(rows, key=lambda x: -st.usage.get(x[0], 0))
+        def state(p: str, ev: float) -> str:
+            return "relay-only" if modes.get(p) else ("evicted" if ev and not st.usage.get(p) else "stored")
+
+        def snap_size(p: str) -> int:
+            n = snaps.get(p)
+            return -1 if n is None else SNAP_REF + n if n < 200 else n
+
+        # sorted by the column asked for (?sort=…&order=…), then by what they store
+        by, largest = _sorting(request.query)
+        sort_key = {"id": lambda x: x[0], "code": lambda x: code_name(x[2]).lower(), "stored": lambda x: st.usage.get(x[0], 0),
+                    "snapshot": lambda x: snap_size(x[0]), "state": lambda x: state(x[0], x[4]), "created": lambda x: x[1],
+                    "modified": lambda x: changed.get(x[0], 0), "opened": lambda x: st.seen.get(x[0], x[3]),
+                    "online": lambda x: online.get(x[0], 0)}[by]
+        projects = sorted(sorted(rows, key=lambda x: -st.usage.get(x[0], 0)), key=sort_key, reverse=largest)
         prow = "".join(
             f"<tr><td><code>{e(p[:10])}…</code></td><td>{e(code_name(o))}</td>"
             f"<td class=n>{fmt_size(st.usage.get(p, 0))}</td><td class=n>{snapshot_cell(snaps.get(p))}</td>"
-            f"<td>{'relay-only' if modes.get(p) else ('evicted' if ev and not st.usage.get(p) else 'stored')}</td>"
-            f"<td>{_ago(created)}</td><td>{_ago(st.seen.get(p, seen))}</td><td class=n>{online.get(p, 0) or ''}</td></tr>"
+            f"<td>{state(p, ev)}</td><td>{_ago(created)}</td>"
+            f"<td>{_ago(changed[p]) if p in changed else '<span class=muted>—</span>'}</td>"
+            f"<td>{_ago(st.seen.get(p, seen))}</td><td class=n>{online.get(p, 0) or ''}</td></tr>"
             for p, created, o, seen, ev in projects[:500])
+
+        def heading(key: str, label: str, right: bool, first: bool) -> str:
+            """A column's heading: a link sorting by it (clicked again, the other way), with an arrow on the one sorted by."""
+            down = (not largest) if key == by else first
+            arrow = (" ▼" if largest else " ▲") if key == by else ""
+            return f"<th{' class=n' if right else ''}><a href=\"?sort={key}&amp;order={'desc' if down else 'asc'}#projects\">{label}{arrow}</a></th>"
+        phead = "".join(heading(*c) for c in COLUMNS)
         owners: dict[str, list[str]] = {}
         for p, _c, o, _s, _e in rows:
             owners.setdefault(o, []).append(p)
@@ -146,9 +185,11 @@ renew one, <code>--renew-code CODE --months 12</code>; remove one, <code>--remov
 <p class=muted>{f"Minimum version: <b>{e(mv)}</b>. Older apps (and those too old to say, shown as unknown) are asked to update." if mv else
 "No minimum version: every app may connect."} Set one with <code>--min-version X.Y.Z</code> (or <code>TEXLOOM_MIN_VERSION</code>)
 once the versions you'd turn away no longer connect.</p>
-<h2>Projects (largest first{", first 500" if len(rows) > 500 else ""})</h2>
-<p class=muted>Snapshot: the project's whole editing history, compressed. Over 12 MB it's stored as an upload; at 50 MB snapshots stop and the log grows instead (issue #18).</p>
-<table><tr><th>Project id</th><th>Created with</th><th class=n>Stored</th><th class=n>Snapshot</th><th>State</th><th>Created</th><th>Last opened</th><th class=n>Online</th></tr>{prow}</table>
+<h2 id=projects>Projects{f" (the first 500 of {len(rows)})" if len(rows) > 500 else ""}</h2>
+<p class=muted>Click a column's heading to sort by it, and again for the other way. Snapshot: the project's whole editing history,
+compressed. Over 12 MB it's stored as an upload; at 50 MB snapshots stop and the log grows instead (issue #18). Last modified: the
+last change made to it (to within a minute), stored or passed on; — if none since this server began keeping it.</p>
+<table><tr>{phead}</tr>{prow}</table>
 <p class=muted>Contents and names are end-to-end encrypted: the server can’t see them.</p>
 </body></html>"""
         return web.Response(text=body, content_type="text/html",

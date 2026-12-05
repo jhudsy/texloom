@@ -83,6 +83,8 @@ jobs:
         run: uv run --extra server python scripts/check_metrics.py
       - name: What an outsider could do to the server (revocations off the budget, TeX Live paths; security review)
         run: uv run --extra server python scripts/check_server_abuse.py
+      - name: "The admin page: its token, each project's Last modified (written at most once a minute), sorting by any column"
+        run: uv run --extra server python scripts/check_admin.py
       - name: Moving a project to another creation code (a real server)
         run: uv run --extra server python scripts/check_move_code.py
       - name: Comments for a synced folder (the overview, texloom comments, texloom lsp; a real server)
