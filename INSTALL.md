@@ -373,7 +373,8 @@ version can't show the request, and is counted as "unknown" on the admin page.
 - `admin_token_file` (or `admin_token`) turns on a read-only page at `/admin`. Log in with any user
   name and the token as password. It shows storage, disk, limits, usage per creation code, the app
   versions that connect, and per project its size, code, state, when it was last modified (to within a
-  minute) and last opened; click a column's heading to sort by it. Names and contents stay encrypted.
+  minute) and last opened. Click a column's heading, in the projects or the creation codes, to sort by it.
+  Names and contents stay encrypted.
 - Importing an arXiv paper's source goes through the server, because arXiv doesn't let browsers
   fetch it. The server makes one request at a time, at least 3 s apart, at most 10 per hour per
   address, with size caps.

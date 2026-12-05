@@ -53,6 +53,7 @@ STATE = {
     "Relay._to_store": "connection", "Relay._storing": "connection",
     "Relay._beating": "per-server", "Relay._gone": "per-server", "Relay._trouble_at": "per-server",
     # the changes passed on to this relay's connections, per stored project open here (gap tracking), and the head check
+    "Sorting.*": "connection",  # how one request for the admin page sorts its tables
     "Relay.tracks": "connection", "Track.*": "connection", "Relay._checking": "per-server",
     # the database's timeline as this relay last saw it, and whether it was unavailable lately (a failover); the store's
     # callback to the relay when its connection to the database is back

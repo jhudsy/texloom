@@ -12,6 +12,7 @@ import hmac
 import html
 import time
 from typing import TYPE_CHECKING
+from urllib.parse import urlencode
 
 from aiohttp import web
 
@@ -32,21 +33,45 @@ def _ago(t: float) -> str:
     return f"{int(d // 86400)} days ago"
 
 
-# The projects table's columns: (key in ?sort=, heading, right-aligned, first sorted from the largest or newest)
-COLUMNS = [("id", "Project id", False, False), ("code", "Created with", False, False), ("stored", "Stored", True, True),
-           ("snapshot", "Snapshot", True, True), ("state", "State", False, False), ("created", "Created", False, True),
-           ("modified", "Last modified", False, True), ("opened", "Last opened", False, True), ("online", "Online", True, True)]
+# The sortable tables' columns: (key in the address, heading, right-aligned, sorted first from the largest or newest)
+PROJECT_COLUMNS = [("id", "Project id", False, False), ("code", "Created with", False, False), ("stored", "Stored", True, True),
+                   ("snapshot", "Snapshot", True, True), ("state", "State", False, False), ("created", "Created", False, True),
+                   ("modified", "Last modified", False, True), ("opened", "Last opened", False, True), ("online", "Online", True, True)]
+CODE_COLUMNS = [("label", "Label", False, False), ("code", "Code", False, False), ("until", "Valid until", False, False),
+                ("allowance", "Allowance", True, True), ("used", "Used", True, True), ("projects", "Projects", True, True)]
 SNAP_REF = 12 * 1024 * 1024  # (a snapshot stored as an upload is bigger than this: its entry is only a reference)
 
 
-def _sorting(query) -> tuple[str, bool]:
-    """The column the projects are sorted by, and whether from the largest or newest (by default, Stored)."""
-    key = query.get("sort", "stored")
-    first = next((c[3] for c in COLUMNS if c[0] == key), None)
-    if first is None:
-        return "stored", True
-    order = query.get("order")
-    return key, (order == "desc") if order in ("asc", "desc") else first
+class Sorting:
+    """How a table is sorted: by the column its heading's link asked for, `?{name}=column&{name}_order=asc|desc`
+    (no script), and otherwise by `default` (None: in the order given). Clicked again, a heading sorts the other way;
+    the links keep the other tables' sorting."""
+
+    def __init__(self, name: str, columns: list[tuple[str, str, bool, bool]], query, default: str | None = None):
+        self.name, self.columns = name, columns
+        first = {c[0]: c[3] for c in columns}
+        asked = query.get(name)
+        self.asked = asked in first  # (anything else: as by default)
+        self.by = asked if self.asked else default
+        order = query.get(f"{name}_order")
+        self.largest = (order == "desc") if self.asked and order in ("asc", "desc") else first.get(self.by, False)
+
+    def sort(self, rows: list, keys: dict) -> list:
+        return rows if self.by is None else sorted(rows, key=keys[self.by], reverse=self.largest)
+
+    def params(self) -> dict[str, str]:
+        return {self.name: self.by, f"{self.name}_order": "desc" if self.largest else "asc"} if self.asked else {}
+
+    def head(self, *others: Sorting) -> str:
+        """The headings: each a link sorting by its column, an arrow on the one sorted by."""
+        kept = {k: v for o in others for k, v in o.params().items()}
+        cells = []
+        for key, label, right, first in self.columns:
+            down = (not self.largest) if key == self.by else first
+            href = "?" + urlencode({**kept, self.name: key, f"{self.name}_order": "desc" if down else "asc"}) + f"#{self.name}"
+            arrow = (" ▼" if self.largest else " ▲") if key == self.by else ""
+            cells.append(f"<th{' class=n' if right else ''}><a href=\"{html.escape(href)}\">{label}{arrow}</a></th>")
+        return f"<tr>{''.join(cells)}</tr>"
 
 
 STYLE = """
@@ -116,13 +141,12 @@ class Admin:
             n = snaps.get(p)
             return -1 if n is None else SNAP_REF + n if n < 200 else n
 
-        # sorted by the column asked for (?sort=…&order=…), then by what they store
-        by, largest = _sorting(request.query)
-        sort_key = {"id": lambda x: x[0], "code": lambda x: code_name(x[2]).lower(), "stored": lambda x: st.usage.get(x[0], 0),
-                    "snapshot": lambda x: snap_size(x[0]), "state": lambda x: state(x[0], x[4]), "created": lambda x: x[1],
-                    "modified": lambda x: changed.get(x[0], 0), "opened": lambda x: st.seen.get(x[0], x[3]),
-                    "online": lambda x: online.get(x[0], 0)}[by]
-        projects = sorted(sorted(rows, key=lambda x: -st.usage.get(x[0], 0)), key=sort_key, reverse=largest)
+        # sorted by the column asked for, then by what they store
+        psort = Sorting("projects", PROJECT_COLUMNS, request.query, "stored")
+        projects = psort.sort(sorted(rows, key=lambda x: -st.usage.get(x[0], 0)), {
+            "id": lambda x: x[0], "code": lambda x: code_name(x[2]).lower(), "stored": lambda x: st.usage.get(x[0], 0),
+            "snapshot": lambda x: snap_size(x[0]), "state": lambda x: state(x[0], x[4]), "created": lambda x: x[1],
+            "modified": lambda x: changed.get(x[0], 0), "opened": lambda x: st.seen.get(x[0], x[3]), "online": lambda x: online.get(x[0], 0)})
         prow = "".join(
             f"<tr><td><code>{e(p[:10])}…</code></td><td>{e(code_name(o))}</td>"
             f"<td class=n>{fmt_size(st.usage.get(p, 0))}</td><td class=n>{snapshot_cell(snaps.get(p))}</td>"
@@ -131,12 +155,6 @@ class Admin:
             f"<td>{_ago(st.seen.get(p, seen))}</td><td class=n>{online.get(p, 0) or ''}</td></tr>"
             for p, created, o, seen, ev in projects[:500])
 
-        def heading(key: str, label: str, right: bool, first: bool) -> str:
-            """A column's heading: a link sorting by it (clicked again, the other way), with an arrow on the one sorted by."""
-            down = (not largest) if key == by else first
-            arrow = (" ▼" if largest else " ▲") if key == by else ""
-            return f"<th{' class=n' if right else ''}><a href=\"?sort={key}&amp;order={'desc' if down else 'asc'}#projects\">{label}{arrow}</a></th>"
-        phead = "".join(heading(*c) for c in COLUMNS)
         owners: dict[str, list[str]] = {}
         for p, _c, o, _s, _e in rows:
             owners.setdefault(o, []).append(p)
@@ -147,10 +165,16 @@ class Admin:
             full = r.codes.display(c)
             return f"<td><details><summary><code>{e(full[:4])}-…</code></summary><code>{e(full)}</code></details></td>"
 
+        # in the codes file's order (the default first), or by the column asked for; those that don't expire last
+        csort = Sorting("codes", CODE_COLUMNS, request.query)
+        codes = csort.sort(["default", *r.codes.codes.keys()], {
+            "label": lambda c: code_name(c).lower(), "code": lambda c: r.codes.display(c) if c in r.codes.codes else "",
+            "until": lambda c: u.toordinal() if (u := r.codes.until.get(c)) else (-1 if csort.largest else 10**9),
+            "allowance": r.codes.allowance, "used": st.owner_usage, "projects": lambda c: len(owners.get(c, []))})
         crow = "".join(
             f"<tr><td>{e(code_name(c))}</td>{code_cell(c)}{expiry_cell(c)}<td class=n>{fmt_size(r.codes.allowance(c))}</td>"
             f"<td class=n>{fmt_size(st.owner_usage(c))}</td><td class=n>{len(owners.get(c, []))}</td></tr>"
-            for c in ["default", *r.codes.codes.keys()])
+            for c in codes)
         mv = ".".join(map(str, r.min_version)) if r.min_version else ""
         arow = "".join(
             f"<tr><td>{e(a)}</td><td>{e(v)}</td><td class=n>{n}</td><td>{_ago(seen)}</td>"
@@ -173,9 +197,9 @@ class Admin:
 <span>New projects</span><span>{"anyone" if r.codes.open_creation else "creation code needed"}</span>
 {f"<span>Database groups</span><span>{groups}</span>" if st.split else ""}
 </div>
-<h2>Creation codes</h2>
-<table><tr><th>Label</th><th>Code</th><th>Valid until</th><th class=n>Allowance</th><th class=n>Used</th><th class=n>Projects</th></tr>{crow}</table>
-<p class=muted>Click a code to show it all. A code lets people store new projects here up to its allowance; it doesn't
+<h2 id=codes>Creation codes</h2>
+<table>{csort.head(psort)}{crow}</table>
+<p class=muted>Click a column's heading to sort by it, and again for the other way. Click a code to show it all. A code lets people store new projects here up to its allowance; it doesn't
 open anyone's project. To withdraw one, remove it or let it expire: its projects then fall back to
 the default allowance. Purging expired codes' stored copies: {f"after {self.purge_days:g} days" if self.purge_days is not None else "off"}.</p>
 <p class=muted>On any server, with its settings: add a code, <code>texloom-server --config … --add-code LABEL --allowance 1G --months 12</code>;
@@ -189,7 +213,7 @@ once the versions you'd turn away no longer connect.</p>
 <p class=muted>Click a column's heading to sort by it, and again for the other way. Snapshot: the project's whole editing history,
 compressed. Over 12 MB it's stored as an upload; at 50 MB snapshots stop and the log grows instead (issue #18). Last modified: the
 last change made to it (to within a minute), stored or passed on; — if none since this server began keeping it.</p>
-<table><tr>{phead}</tr>{prow}</table>
+<table>{psort.head(csort)}{prow}</table>
 <p class=muted>Contents and names are end-to-end encrypted: the server can’t see them.</p>
 </body></html>"""
         return web.Response(text=body, content_type="text/html",
