@@ -759,8 +759,8 @@ A synced folder keeps `.texloom/comments.md`, an overview of the open comments w
   and `texloom comments resolve DIR ID` answer them. They work while the app is syncing the folder.
 - **Beside the text:** `texloom lsp` is a language server (also `TeXLoom lsp`, in the app). It shows each open
   comment as a diagnostic on its text (a warning when it mentions you), the thread on hover, and **Resolve** and
-  **Open the Review tab** as code actions. It keeps its own copy of the project, so new comments appear while you
-  work, and it follows the quoted text when the buffer has unsaved edits. Set it up in:
+  **Open the Review tab** as code actions. It keeps its own copy of the project, so a collaborator's comment appears as
+  soon as it's made, and it follows the quoted text when the buffer has unsaved edits. Set it up in:
   - **VS Code:** the **TeXLoom comments** extension ([Marketplace](https://marketplace.visualstudio.com/items?itemName=texloom.texloom),
     [Open VSX](https://open-vsx.org/extension/texloom/texloom) for VSCodium and similar; source in `editors/vscode`)
     starts it and shows native comment threads with reply and resolve, and starts new comments from the + beside a

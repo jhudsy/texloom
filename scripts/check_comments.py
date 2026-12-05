@@ -8,9 +8,9 @@ a folder synced for "Dana" gets them, two ways:
   on, the ones that mention Dana marked; `texloom comments DIR` lists them, and `reply` and
   `resolve` reach the collaborator, signed with the folder's link;
 - the comments language server (`texloom lsp`), opened like an editor would with a real stdio
-  client: comments arrive as diagnostics (the one that mentions Dana as a warning), hover shows the
-  thread, code actions resolve, reply and resolve reach the collaborator, unsaved edits move the
-  ranges, and comments made in the editor arrive.
+  client: comments arrive as diagnostics as soon as they reach it (the one that mentions Dana as a
+  warning), hover shows the thread, code actions resolve, reply and resolve reach the collaborator,
+  unsaved edits move the ranges, and comments made in the editor arrive.
 
     uv run --extra server python scripts/check_comments.py
 """
@@ -18,6 +18,7 @@ import asyncio
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -25,7 +26,7 @@ from checklib import PY, ROOT, background, check, home_env, server, summary, tex
 
 from pycrdt import Text  # noqa: E402
 
-from texloom.comments import read  # noqa: E402
+from texloom.comments import add, read  # noqa: E402
 from texloom.crypto import Keys  # noqa: E402
 from texloom.mcp import Project  # noqa: E402
 from texloom.replica import Replica  # noqa: E402
@@ -242,6 +243,16 @@ async def language_server(url: str, tmp: Path, tasks: list) -> None:
         res = await c.call("texloom/comments", {"textDocument": {"uri": nuri}})
         r0 = next((y["range"] for y in res["result"]["comments"] if y["id"] == nid), None)
         check("and its range in the editor is in UTF-16", r0 == {"start": {"line": 0, "character": start16}, "end": {"line": 0, "character": start16 + 6}}, res)
+
+        # a collaborator's comment shows in the editor as soon as it arrives (not at the next look on a timer)
+        waits = []
+        for word in ("First", "Third"):
+            at = MAIN.index(f"{word} line.")
+            t0 = time.monotonic()
+            iid = add(web, "comment", "main.tex", at, at + len(word), f"About {word}?", "Alice")
+            await until(lambda iid=iid: iid in [d["code"] for d in c.diagnostics(uri) or []], 10)
+            waits.append(round(time.monotonic() - t0, 2))
+        check("a collaborator's new comment shows in the editor within a second", all(w < 1 for w in waits), waits)
 
         res = await c.call("workspace/executeCommand", {"command": "texloom.openReview", "arguments": []})
         shown = [n for n in c.notes if n.get("method") == "window/showDocument"]

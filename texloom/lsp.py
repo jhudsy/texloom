@@ -39,7 +39,8 @@ from .textpos import length_u16
 
 log = logging.getLogger("texloom")
 
-POLL = 2  # seconds between looks for new comments
+QUIET = 0.1  # seconds after a change before looking, for the rest of a burst of them to arrive
+POLL = 30  # seconds between looks when nothing says a change came (a safety net)
 SOURCE = "texloom"
 COMMANDS = ["texloom.resolve", "texloom.reply", "texloom.addComment", "texloom.openReview"]
 ERROR, WARNING, INFORMATION, HINT = 1, 2, 3, 4
@@ -94,6 +95,7 @@ class Lsp:
         self.name = ""
         self.docs: dict[str, str] = {}  # open buffers by uri
         self.seen: object = None
+        self.changed = asyncio.Event()  # the project changed: look again at its comments
         self.tasks: list[asyncio.Task] = []
         self.queue: asyncio.Queue = asyncio.Queue()
         self.next_id = 1
@@ -128,13 +130,19 @@ class Lsp:
         keys, server = load(self.folder)
         self.name = name_in(self.folder) or getpass.getuser()
         self.replica = side_replica("lsp", keys, server, load_config(self.folder)["create_code"] or None)
+        self.replica.on_remote = self.remote
         self.tasks += [asyncio.create_task(self.replica.run()), asyncio.create_task(self.watch())]
 
+    async def remote(self) -> None:
+        self.changed.set()
+
     async def watch(self) -> None:
-        """Tell the editor when the project's comments change."""
+        """Tell the editor when the project's comments change: as soon as a change arrives (not on a
+        timer, which re-read every comment and checked its signature even when nothing had changed)."""
         assert self.replica
         await self.replica.synced.wait()
         while True:
+            self.changed.clear()
             try:
                 key = [(c.id, c.resolved, len(c.replies), c.span, c.text) for c in read(self.replica)]
                 if key != self.seen:
@@ -143,7 +151,11 @@ class Lsp:
                     self.notify("texloom/changed", {})
             except Exception:  # noqa: BLE001 - a bad item mustn't stop the rest
                 log.exception("comments not read")
-            await asyncio.sleep(POLL)
+            try:
+                await asyncio.wait_for(self.changed.wait(), POLL)
+                await asyncio.sleep(QUIET)
+            except TimeoutError:
+                pass
 
     def rel(self, uri: str) -> str | None:
         """A file's path in the project."""
@@ -267,6 +279,7 @@ class Lsp:
         except KeyError as e:
             raise ValueError(f"no comment with id {e.args[0]}") from None
         self.seen = None
+        self.changed.set()
         await self.settle()
         return result
 

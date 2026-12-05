@@ -17,8 +17,7 @@ running it on several machines, in [CLUSTER.md](CLUSTER.md). Several relays at o
 ## Later
 
 1. **[Comments in your own editor](https://github.com/jhudsy/texloom/issues/36)**, further, if `texloom lsp` and
-   the VS Code extension are used: live updates in VS Code, and a standalone VS Code extension with the web app's
-   collaboration.
+   the VS Code extension are used: a standalone VS Code extension with the web app's collaboration.
 2. **Project list passwords that resist offline guessing better** (no issue yet): today a list
    password's secret is scrypt (N=2^17) of the password, salted with the username, so whoever holds
    a server's data can guess passwords offline, slowed only by scrypt and the strength check.
