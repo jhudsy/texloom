@@ -27,7 +27,9 @@ APP_DIR=${TEXLOOM_DIR:-/var/www/texloom}
 TEXLIVE_MIRROR=${TEXLIVE_MIRROR:-}
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 BUSYTEX_VERSION=$(node -p "require('$HERE/web/node_modules/texlyre-busytex/package.json').version")
-# sha256 of busytex-assets.tar.gz per release; set BUSYTEX_SHA256 for a version not listed here
+# sha256 of busytex-assets.tar.gz per release; set BUSYTEX_SHA256 for a version not listed here. Before adding one, try
+# it here: npm run download-tex, deploy/patch-busytex.py tex-assets (every patch must apply, or the deploy stops on the
+# server) and the in-browser compile checks (DESIGN.md, "Moving to a new TeX Live release")
 case "$BUSYTEX_VERSION" in
   1.4.1) BUSYTEX_SHA256=${BUSYTEX_SHA256:-4f63731fe4ec9238d877846074ab424350add6f6e956944def389e6752d2c78b} ;;
 esac
@@ -132,11 +134,14 @@ if [ "$(cat tex-assets/.version 2>/dev/null)" != "$BUSYTEX_VERSION" ]; then
   tar -xzf "$tmp" -C tex-assets.new && rm -f "$tmp"
   [ -f tex-assets.new/busytex/busytex.wasm ] || { echo "unexpected archive layout"; ls -R tex-assets.new | head; exit 1; }
   echo "$BUSYTEX_VERSION" > tex-assets.new/.version
+  # patched before it replaces the engine in use: if a patch no longer fits, the deploy stops and the old engine stays
+  python3 deploy/patch-busytex.py tex-assets.new || { rm -rf tex-assets.new; echo "TeX assets v$BUSYTEX_VERSION not installed: deploy/patch-busytex.py doesn't fit them"; exit 1; }
   # the archive unpacks as uid 1000 with a world-writable directory: make it root-owned, read-only
   chown -R root:root tex-assets.new && chmod -R u=rwX,go=rX tex-assets.new
   rm -rf tex-assets && mv tex-assets.new tex-assets
 fi
-# fixes to the engine (e.g. biber and .bib files in folders); idempotent, on every deploy
+# fixes to the engine (e.g. biber and .bib files in folders, compiles starting from the last one's files); idempotent,
+# on every deploy (a new patch reaches an engine already installed). One that doesn't fit stops the deploy here.
 python3 deploy/patch-busytex.py tex-assets
 # a compressed copy of each large file, which nginx sends a browser that takes one (gzip_static): a new user's first
 # compile downloads ~80 MB rather than ~125 MB. Made again only for a file changed since (once per version)

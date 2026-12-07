@@ -932,7 +932,13 @@ The in-browser engine's formats are built from one release, so everything follow
 working after the next release comes out: the server then uses that year's `tlnet-final` archive.
 To move, once `texlyre-busytex` publishes a build of the new release:
 
-1. Update `texlyre-busytex` in `web/package.json`, and add its asset checksum to `deploy/install.sh`.
+1. Update `texlyre-busytex` in `web/package.json`, and add its asset checksum to `deploy/install.sh`
+   (a deploy refuses a version without one). Before that, try it locally: `npm run download-tex`, then
+   `deploy/patch-busytex.py tex-assets`. Every patch must apply: one that doesn't stops the deploy on
+   the server, and the engine in use stays. Update each patch to the new code, or drop it if the release
+   fixed the problem itself. Then run `scripts/check_web_compile.py` and compare
+   `scripts/bench_web_compile.py` with the numbers before. One of the patches lets a compile start from
+   the last one's files: without it compiles still work, only more slowly, so only those two would notice.
 2. Set `YEAR` in `server/texlive.py`. On the next start, the server drops the old release's cached
    packages and index, and `--texlive-init` builds the new index. Browsers discard the old engine
    when the new service worker activates, because its version changed.

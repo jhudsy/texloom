@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Fixes in the in-browser TeX engine (texlyre-busytex's release assets), applied after each
-download and on every deploy. Each patch is idempotent and is skipped, with a warning, if
-the engine's code has changed (then check whether the new release still needs it).
+download and on every deploy. Each patch is idempotent. One that no longer fits the engine's code
+(a new release changed what it replaces) stops with an error, and deploy/install.sh with it: update
+the patch for the new release (DESIGN.md, "Moving to a new TeX Live release"), or drop it if the
+release fixed the problem itself.
 
 Usage: deploy/patch-busytex.py <tex-assets dir>
 """
@@ -320,20 +322,27 @@ def main() -> int:
         print(__doc__.strip().splitlines()[-1])
         return 2
     root = Path(sys.argv[1])
+    misfits = []
     for rel, name, olds, new in PATCHES:
         f = root / rel
         if not f.is_file():
-            print(f"    busytex patch '{name}': {rel} not found, skipped")
+            misfits.append(f"'{name}': {rel} not found")
             continue
         src = f.read_text(encoding="utf-8")
         if f"{MARK}: {name}" in src:
             continue
         old = next((o for o in olds if o in src), None)
         if old is None:
-            print(f"    busytex patch '{name}': the engine's code changed, not applied (check whether it's still needed)")
+            misfits.append(f"'{name}': the engine's code in {rel} changed")
             continue
         f.write_text(src.replace(old, new, 1), encoding="utf-8")
         print(f"    busytex patch applied: {name}")
+    for m in misfits:
+        print(f"    busytex patch not applied, {m}", file=sys.stderr)
+    if misfits:
+        print("    This in-browser TeX engine isn't the release these patches were written for: update deploy/patch-busytex.py"
+              ' for it (DESIGN.md, "Moving to a new TeX Live release")', file=sys.stderr)
+        return 1
     return 0
 
 
