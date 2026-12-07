@@ -1,9 +1,10 @@
 // History: automatic and named versions (Yjs snapshots), viewing a past version,
-// comparing with now, restoring files, and who wrote which line.
+// comparing it with now or with another version, restoring files, and who wrote which line.
 import * as Y from 'yjs'
 import type { Replica } from './replica'
 import { h, askText } from './dom'
 import { diffLines, diffStats, type Op } from './diff'
+import { wordDiff } from './worddiff'
 import { putText } from './projectfiles'
 import { t, tn, locale } from './i18n'
 import { AUTO_GAP, docAt, nameVersion, observeNames, saveVersion, versionLabel, type Version } from './versions'
@@ -89,6 +90,7 @@ export function createHistoryPanel(host: HistoryHost): HTMLElement {
   const detail = h('div', { class: 'version-detail' })
   const authorsChk = h('input', { type: 'checkbox', 'aria-label': t('Show who wrote each line'), onchange: (e: any) => host.showAuthors(e.target.checked) })
   let selected: Version | null = null
+  let against: Version | null = null // the version the selected one is compared with (null: now)
   let filter: 'all' | 'named' = 'all'
   const open = new Set<string>() // days whose automatic versions are shown one by one
 
@@ -115,8 +117,8 @@ export function createHistoryPanel(host: HistoryHost): HTMLElement {
       return
     }
     const row = (v: Version, inGroup = false) => { const label = versionLabel(r, v); return h('li', {
-      class: `${v === selected ? 'active' : ''} ${label ? 'named' : ''} ${inGroup ? 'grouped' : ''}`,
-      onclick: () => { selected = v; render(); showVersion(v) },
+      class: `${v === selected ? 'active' : ''} ${v === against ? 'compared' : ''} ${label ? 'named' : ''} ${inGroup ? 'grouped' : ''}`,
+      onclick: () => { selected = v; against = null; render(); showVersion(v) },
     },
       h('div', { class: 'vlabel' }, label ? `★ ${label}` : t('Auto-saved')),
       h('div', { class: 'muted small' }, `${when(v.at)} · ${v.by}`)) }
@@ -128,7 +130,7 @@ export function createHistoryPanel(host: HistoryHost): HTMLElement {
       const day = dayOf(v.at), run: Version[] = []
       while (i < shown.length && !versionLabel(r, shown[i]) && dayOf(shown[i].at) === day) run.push(shown[i++])
       if (run.length === 1) { rows.push(row(run[0])); continue }
-      const key = `${day}:${run[0].at}`, unfolded = open.has(key) || run.includes(selected!)
+      const key = `${day}:${run[0].at}`, unfolded = open.has(key) || run.includes(selected!) || run.includes(against!)
       rows.push(h('li', { class: 'vgroup', 'aria-expanded': String(unfolded), onclick: () => { if (unfolded) open.delete(key); else open.add(key); render() } },
         h('div', { class: 'vlabel' }, `${unfolded ? '▾' : '▸'} ${tn(run.length, '{{n}} auto-saved version', '{{n}} auto-saved versions')}`),
         h('div', { class: 'muted small' }, `${whenDay(run[0].at)} · ${[...new Set(run.map((x) => x.by))].join(', ')}`)))
@@ -137,18 +139,34 @@ export function createHistoryPanel(host: HistoryHost): HTMLElement {
     list.replaceChildren(...rows)
   }
 
+  /** The two sides compared: the older on the left (red), the newer on the right (green). */
+  type Side = { snap: Snap; at: number | null } // at null: now
+  function sides(v: Version, mine: Snap): [Side, Side] {
+    if (!against) return [{ snap: mine, at: v.at }, { snap: contents(r.doc), at: null }]
+    const other = { snap: contents(docAt(r, against)), at: against.at }, self = { snap: mine, at: v.at }
+    return against.at < v.at ? [other, self] : [self, other]
+  }
+
+  function compareMenu(v: Version) {
+    const others = (r.versions.toArray().filter((x) => x?.link && x !== v) as Version[]).sort((a, b) => b.at - a.at)
+    const sel = h('select', { 'aria-label': t('Compare with'), onchange: (e: any) => {
+      against = others[Number(e.target.value)] ?? null; render(); showVersion(v)
+    } }, h('option', { value: '-1' }, t('Now')),
+      ...others.map((x, i) => h('option', { value: String(i), selected: x === against }, `${versionLabel(r, x) ?? t('Auto-saved')} · ${when(x.at)} · ${x.by}`)))
+    return h('label', { class: 'vcompare small' }, t('Compare with:'), sel)
+  }
+
   function showVersion(v: Version) {
-    let past: Snap
-    try { past = contents(docAt(r, v)) } catch (e) {
+    let past: Snap, old: Side, neu: Side
+    try { past = contents(docAt(r, v)); [old, neu] = sides(v, past) } catch (e) {
       detail.replaceChildren(h('p', { class: 'err' }, t('This version can’t be reconstructed ({{error}}).', { error: e })))
       return
     }
-    const now = contents(r.doc)
-    const paths = [...new Set([...past.files.keys(), ...past.bin.keys(), ...now.files.keys(), ...now.bin.keys()])].sort()
+    const paths = [...new Set([...old.snap.files.keys(), ...old.snap.bin.keys(), ...neu.snap.files.keys(), ...neu.snap.bin.keys()])].sort()
     const rows: HTMLElement[] = []
     for (const p of paths) {
-      const a = past.files.get(p), b = now.files.get(p)
-      const ab = past.bin.get(p), bb = now.bin.get(p)
+      const a = old.snap.files.get(p), b = neu.snap.files.get(p)
+      const ab = old.snap.bin.get(p), bb = neu.snap.bin.get(p)
       let status = '', stats = ''
       if (a !== undefined && b !== undefined) {
         if (a === b) continue
@@ -157,15 +175,19 @@ export function createHistoryPanel(host: HistoryHost): HTMLElement {
       else if (a === undefined && !ab && (b !== undefined || bb)) status = 'added'
       else if (ab && bb) { if (ab.h === bb.h) continue; status = 'changed-file' }
       else status = 'changed-type'
-      rows.push(h('li', { onclick: () => showFile(v, p, past, now) },
+      rows.push(h('li', { onclick: () => showFile(v, p, past, old, neu) },
         h('span', { class: 'path' }, p), h('span', { class: `vstat ${status.split('-')[0]}` }, `${STATUS[status]} ${stats}`)))
     }
+    const between = { a: when(old.at!), b: neu.at === null ? '' : when(neu.at) }
     detail.replaceChildren(
       h('div', { class: 'vhead' },
         h('div', {}, h('b', {}, versionLabel(r, v) ?? t('Auto-saved')), h('div', { class: 'muted small' }, `${when(v.at)} · ${v.by}`)),
         host.writable ? h('button', { title: t('Give this version a name (named versions are kept for good)'), onclick: () => rename(v) }, versionLabel(r, v) ? t('Rename…') : t('Name…')) : null,
         host.writable ? h('button', { onclick: () => restoreAll(past) }, t('Restore all files…')) : null),
-      rows.length ? h('p', { class: 'muted small' }, t('Changed since this version (click a file to compare):')) : h('p', { class: 'muted small' }, t('Nothing has changed since this version.')),
+      compareMenu(v),
+      h('p', { class: 'muted small' }, !against
+        ? (rows.length ? t('Changed since this version (click a file to compare):') : t('Nothing has changed since this version.'))
+        : (rows.length ? t('Changed from {{a}} to {{b}} (click a file to compare):', between) : t('The two versions are the same.'))),
       h('ul', { class: 'vfiles' }, ...rows))
   }
 
@@ -177,17 +199,19 @@ export function createHistoryPanel(host: HistoryHost): HTMLElement {
     if (selected === v) showVersion(v)
   }
 
-  function showFile(v: Version, path: string, past: Snap, now: Snap) {
-    const a = past.files.get(path), b = now.files.get(path)
+  function showFile(v: Version, path: string, past: Snap, old: Side, neu: Side) {
+    const a = old.snap.files.get(path), b = neu.snap.files.get(path)
     const back = h('button', { onclick: () => showVersion(v) }, t('← Files'))
-    const restore = host.writable && (a !== undefined || past.bin.has(path))
+    const restore = host.writable && (past.files.has(path) || past.bin.has(path))
       ? h('button', { class: 'primary', onclick: () => restoreFile(path, past) }, t('Restore this file')) : null
     const body = a !== undefined || b !== undefined
       ? fullDiff(diffLines(a ?? '', b ?? ''))
       : h('p', { class: 'muted' }, t('Binary file: compare by opening it.'))
     detail.replaceChildren(
       h('div', { class: 'vhead' }, back, h('span', { class: 'path' }, path), restore),
-      h('p', { class: 'muted small' }, t('Red: in the version from {{when}} · Green: now', { when: when(v.at) })),
+      h('p', { class: 'muted small' }, neu.at === null
+        ? t('Red: in the version from {{when}} · Green: now', { when: when(old.at!) })
+        : t('Red: in the version from {{when}} · Green: in the version from {{then}}', { when: when(old.at!), then: when(neu.at) })),
       body)
   }
 
@@ -218,23 +242,51 @@ export function createHistoryPanel(host: HistoryHost): HTMLElement {
   return panel
 }
 
-/** Diff with long unchanged runs collapsed. */
+/** A changed line: the words that differ marked (as <del> in the old line, <ins> in the new). */
+const marked = (text: string, parts: { op: string; text: string }[] | null, which: 'del' | 'ins'): (string | HTMLElement)[] =>
+  !parts ? [text || ' '] : parts.filter((p) => p.op === 'eq' || p.op === which).map((p) => p.op === 'eq' ? p.text : h(which, {}, p.text))
+
+/** Removed and added lines that are one line changed in place: paired in order, and only if
+ *  they've enough in common for marking the words to help (else the whole lines say it). */
+function pairWords(dels: Op[], adds: Op[]): Map<Op, { op: string; text: string }[]> {
+  const out = new Map<Op, { op: string; text: string }[]>()
+  for (let i = 0; i < Math.min(dels.length, adds.length); i++) {
+    const a = dels[i].text, b = adds[i].text
+    if (!a.trim() || !b.trim() || a.length + b.length > 40_000) continue
+    const parts = wordDiff(a, b)
+    const same = parts.reduce((n, p) => n + (p.op === 'eq' ? p.text.length : 0), 0)
+    if (same < 0.3 * Math.max(a.length, b.length)) continue
+    out.set(dels[i], parts); out.set(adds[i], parts)
+  }
+  return out
+}
+
+/** Diff with long unchanged runs collapsed, and the words changed within a line marked. */
 function fullDiff(ops: Op[]): HTMLElement {
   const rows: HTMLElement[] = []
   const C = 3
-  const line = (cls: string, n: number | string, t: string) =>
-    rows.push(h('div', { class: `dl ${cls}` }, h('span', { class: 'ln' }, String(n)), t || ' '))
+  const line = (cls: string, n: number | string, ...text: (string | HTMLElement)[]) =>
+    rows.push(h('div', { class: `dl ${cls}` }, h('span', { class: 'ln' }, String(n)), h('span', { class: 'lt' }, ...text)))
   for (let i = 0; i < ops.length; i++) {
     const o = ops[i]
-    if (o.type !== 'eq') { line(o.type === 'del' ? 'del' : 'add', (o.type === 'del' ? o.a : o.b) + 1, o.text); continue }
+    if (o.type !== 'eq') { // a run of changes: its removed lines, then its added ones
+      let j = i
+      while (j < ops.length && ops[j].type !== 'eq') j++
+      const run = ops.slice(i, j), dels = run.filter((x) => x.type === 'del'), adds = run.filter((x) => x.type === 'add')
+      const words = pairWords(dels, adds)
+      for (const d of dels) line('del', d.a + 1, ...marked(d.text, words.get(d) ?? null, 'del'))
+      for (const a of adds) line('add', a.b + 1, ...marked(a.text, words.get(a) ?? null, 'ins'))
+      i = j - 1
+      continue
+    }
     let j = i
     while (j < ops.length && ops[j].type === 'eq') j++
     const run = j - i
     if (run > 2 * C + 1) {
-      for (let k = i; k < i + (i === 0 ? 0 : C); k++) line('ctx', ops[k].b + 1, ops[k].text)
+      for (let k = i; k < i + (i === 0 ? 0 : C); k++) line('same', ops[k].b + 1, ops[k].text || ' ')
       rows.push(h('div', { class: 'dl skip' }, tn(run - (i === 0 ? C : 2 * C) + (j === ops.length ? C : 0), '… {{n}} unchanged line', '… {{n}} unchanged lines')))
-      for (let k = j - (j === ops.length ? 0 : C); k < j; k++) line('ctx', ops[k].b + 1, ops[k].text)
-    } else for (let k = i; k < j; k++) line('ctx', ops[k].b + 1, ops[k].text)
+      for (let k = j - (j === ops.length ? 0 : C); k < j; k++) line('same', ops[k].b + 1, ops[k].text || ' ')
+    } else for (let k = i; k < j; k++) line('same', ops[k].b + 1, ops[k].text || ' ')
     i = j - 1
   }
   return h('div', { class: 'diff full' }, ...rows)

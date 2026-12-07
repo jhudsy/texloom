@@ -3,7 +3,7 @@
 import * as Y from 'yjs'
 import { load, report } from './lib.mjs'
 
-const [{ saveVersion, docAt, nextLink, versionLabel, nameVersion, thinned }] = await load('src/versions.ts')
+const [{ saveVersion, docAt, nextLink, versionLabel, nameVersion, thinned, filesSum }] = await load('src/versions.ts')
 
 const bad = []
 const check = (what, ok) => { if (!ok) bad.push(what) }
@@ -86,6 +86,28 @@ const last = (r) => r.versions.get(r.versions.length - 1)
   check('named survive', listed.some((v) => v.label === 'keep me') && listed.some((v) => versionLabel(r, v) === 'named later'))
   for (const v of listed) opens(r, v, want.get(v.link), 'after the limit')
   check('links are all kept', r.versionChain.length === 340)
+}
+
+{ // an automatic version the same as the newest isn't saved; anything else is
+  const r = replica()
+  edit(r); check('same: first saved', saveVersion(r, 'a', undefined, true) === true)
+  check('same: nothing changed, not saved', saveVersion(r, 'a', undefined, true) === false && r.versions.length === 1)
+  const t = text(r), was = t.toString()
+  r.doc.transact(() => t.insert(5, 'typed and then ')); r.doc.transact(() => t.delete(5, 'typed and then '.length))
+  check('same: typed and deleted again, not saved', t.toString() === was && saveVersion(r, 'b', undefined, true) === false)
+  r.doc.getMap('dirs').set('empty folder', true)
+  check('same: only an empty folder added, not saved', saveVersion(r, 'b', undefined, true) === false)
+  check('same: a named version is saved anyway', saveVersion(r, 'a', 'Submitted') === true && r.versions.length === 2)
+  edit(r); check('same: changed, saved', saveVersion(r, 'a', undefined, true) === true)
+  r.doc.transact(() => { t.delete(0, t.length); t.insert(0, was) })
+  check('same: back as two versions ago, but not as the newest: saved', saveVersion(r, 'a', undefined, true) === true && r.versions.length === 4)
+  check('same: every version has its sum', r.versions.toArray().every((v) => /^[0-9a-f]{16}$/.test(v.sum)))
+  // the fingerprint: paths count, where text ends counts, stored files count
+  const sumOf = (files, bin = {}) => { const d = new Y.Doc(); for (const [p, s] of Object.entries(files)) d.getMap('files').set(p, new Y.Text(s)); for (const [p, x] of Object.entries(bin)) d.getMap('bin').set(p, { h: x, size: 1 }); return filesSum(d) }
+  const sums = [sumOf({}), sumOf({ 'a.tex': 'x' }), sumOf({ 'b.tex': 'x' }), sumOf({ 'a.tex': 'xy' }), sumOf({ 'a.tex': 'x', 'b.tex': 'y' }), sumOf({ 'a.tex': 'xb.tex', '': 'y' }),
+    sumOf({ 'a.tex': 'x' }, { 'f.png': 'h1' }), sumOf({ 'a.tex': 'x' }, { 'f.png': 'h2' })]
+  check('sum: different projects, different sums', new Set(sums).size === sums.length)
+  check('sum: the same files in another order, the same sum', sumOf({ 'a.tex': 'x', 'b.tex': 'y' }) === sumOf({ 'b.tex': 'y', 'a.tex': 'x' }))
 }
 
 { // two people saving while apart: both forks open everywhere, and the next save still chains

@@ -340,6 +340,10 @@ details { margin-top: 12px; }
 .dl.del { background: color-mix(in srgb, var(--err) 14%, transparent); }
 .dl.add { background: color-mix(in srgb, var(--ok) 16%, transparent); }
 .dl.skip { color: var(--muted); font-style: italic; padding-left: 8px; }
+.dl .lt { flex: 1; min-width: 0; }
+.dl del, .dl ins { text-decoration: none; border-radius: 2px; }
+.dl.del del { background: color-mix(in srgb, var(--err) 38%, transparent); }
+.dl.add ins { background: color-mix(in srgb, var(--ok) 40%, transparent); }
 .ai-compose { border-top: 1px solid var(--line); padding: 6px 8px; display: flex; flex-direction: column; gap: 6px; }
 .ai-compose textarea { flex: 1; font: inherit; resize: vertical; min-height: 3em; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); }
 .ai-compose .row { align-items: flex-end; }
@@ -452,6 +456,7 @@ dialog.dlg .taglist label { display: flex; flex-direction: row; align-items: cen
 .versions li { padding: 6px 10px; cursor: pointer; border-bottom: 1px solid color-mix(in srgb, var(--line) 50%, transparent); }
 .versions li:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
 .versions li.active { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.versions li.compared { box-shadow: inset 3px 0 0 var(--accent); }
 .versions li.named .vlabel { font-weight: 600; }
 .versions li.grouped { padding-left: 24px; }
 .versions li.vgroup .vlabel { color: var(--muted); }
@@ -463,6 +468,8 @@ dialog.dlg .taglist label { display: flex; flex-direction: row; align-items: cen
 .vfiles li:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); }
 .vstat { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .vstat.deleted { color: var(--err); } .vstat.added { color: var(--ok); }
+.vcompare { display: flex; gap: 6px; align-items: center; margin: 0 0 6px; }
+.vcompare select { min-width: 0; max-width: 100%; }
 .diff.full { max-height: none; border: 1px solid var(--line); border-radius: 6px; }
 .cm-authors .author { display: block; font-size: 10px; padding: 0 6px 0 4px; border-left: 3px solid; color: var(--muted); white-space: nowrap; max-width: 9em; overflow: hidden; text-overflow: ellipsis; }
 

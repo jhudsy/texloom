@@ -1110,7 +1110,10 @@ all this.
 
 Automatic versions (`autoSave`, `web/src/history.ts`) are saved after two minutes without local
 edits and when the tab is hidden, but at most one per project every 15 minutes, whoever is
-editing: a version anyone saves after your edits covers them. Older ones thin out (`thinned`: all
+editing: a version anyone saves after your edits covers them. That can't always be told (two
+computers' clocks minutes apart), and typing something then deleting it is an edit too, so a
+version keeps `sum`, a fingerprint of the files (`filesSum`), and an automatic one the same as
+the newest version isn't saved. Older ones thin out (`thinned`: all
 from the last day, the newest per hour for a week, per day before that, at most 300), and the
 History list folds them by day between named versions. Edits themselves are stored as they are
 made (IndexedDB, and the server or people online), so versions are only bookmarks.

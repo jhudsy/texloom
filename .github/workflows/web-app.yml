@@ -86,6 +86,9 @@ jobs:
       - name: "Presenting: the presenter view (notes from the source through SyncTeX, overlays), the audience window and its keys, notes beside the slides, Exit, offline; any PDF full screen"
         if: (success() || failure()) && steps.chromium.outcome == 'success'
         run: uv run --extra server --with playwright python scripts/check_web_present.py
+      - name: "History: automatic versions open to what they held, none saved the same as the newest (typed and deleted; two people's clocks apart), any two compared, changed words marked"
+        if: (success() || failure()) && steps.chromium.outcome == 'success'
+        run: uv run --extra server --with playwright python scripts/check_web_history.py
       - name: The arXiv / journal download's dialog and the keyboard shortcuts list
         if: (success() || failure()) && steps.chromium.outcome == 'success'
         run: uv run --extra server --with playwright python scripts/check_web_dialogs.py

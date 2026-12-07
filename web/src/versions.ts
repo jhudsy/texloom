@@ -9,7 +9,9 @@ import { quiet } from './quiet'
 
 /** Every link stays: later versions are built on it. Removing a version only unlists it. */
 export interface Link { id: string; base: string | null; snap: Uint8Array }
-export interface Version { at: number; by: string; label?: string; auto?: boolean; link: string }
+/** `sum`: the project's files then (filesSum), so an automatic version the same as the one
+ *  before isn't saved; versions from before it was kept have none. */
+export interface Version { at: number; by: string; label?: string; auto?: boolean; link: string; sum?: string }
 type Saved = Pick<Replica, 'doc' | 'versions' | 'versionChain'>
 type Deletions = ReturnType<typeof Y.createDeleteSet>
 
@@ -119,17 +121,45 @@ export function nameVersion(r: Pick<Replica, 'doc'>, v: Version, label: string) 
   versionNames(r).set(versionKey(v), label.trim().slice(0, 120))
 }
 
-export function saveVersion(r: Saved, by: string, label?: string, auto = false) {
+/** A fingerprint of the project's files: every text and stored file, with its path (not empty
+ *  folders, which History doesn't show). 64 bits: two 32-bit hashes of the same characters. */
+export function filesSum(doc: Y.Doc): string {
+  let h1 = 0x9e3779b9, h2 = 0x85ebca6b
+  const feed = (s: string) => {
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i)
+      h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677)
+    }
+    h1 = Math.imul(h1 ^ 0xffff, 2654435761); h2 = Math.imul(h2 ^ 0xffff, 1597334677) // ends each part: "ab"+"c" isn't "a"+"bc"
+  }
+  const files = doc.getMap<Y.Text>('files'), bin = doc.getMap<{ h: string }>('bin')
+  for (const p of [...files.keys()].sort()) { feed(p); feed('t'); feed(files.get(p)!.toString()) }
+  for (const p of [...bin.keys()].sort()) { feed(p); feed('b'); feed(String(bin.get(p)?.h)) }
+  const mix = (a: number, b: number) => (Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909)) >>> 0
+  return mix(h1, h2).toString(16).padStart(8, '0') + mix(h2, h1).toString(16).padStart(8, '0')
+}
+
+/** The newest version listed (by time: versions saved while apart can be listed out of order; of two at the same time, the later listed). */
+export const newestVersion = (r: Pick<Replica, 'versions'>): Version | undefined =>
+  (r.versions.toArray() as Version[]).filter((v) => v?.link).reduce<Version | undefined>((a, v) => (!a || v.at >= a.at ? v : a), undefined)
+
+/** Save a version of the project as it is. An automatic one isn't saved if the files are just
+ *  as in the newest version (someone typed and deleted it again, or a second person's page
+ *  saved what the first had: their clocks apart, it can't tell). Returns whether it saved. */
+export function saveVersion(r: Saved, by: string, label?: string, auto = false): boolean {
+  const sum = filesSum(r.doc)
+  if (auto && !label && newestVersion(r)?.sum === sum) return false
   const link = nextLink(r.versionChain, Y.snapshot(r.doc))
   r.doc.transact(() => {
     r.versionChain.push([link])
-    r.versions.push([{ at: Date.now(), by, ...(label ? { label } : {}), ...(auto ? { auto: true } : {}), link: link.id }])
+    r.versions.push([{ at: Date.now(), by, ...(label ? { label } : {}), ...(auto ? { auto: true } : {}), link: link.id, sum }])
     // automatic versions thin out with age; named ones (also named later) are kept forever
     const drop = thinned(r.versions.toArray().filter((v: any) => v?.auto && !versionLabel(r, v)), Date.now())
     for (let i = r.versions.length - 1; i >= 0 && drop.size; i--) {
       if (drop.delete(r.versions.get(i))) r.versions.delete(i, 1)
     }
   })
+  return true
 }
 
 /** The project as it was at a version (a read-only Y.Doc). */
