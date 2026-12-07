@@ -62,7 +62,7 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
   const logSplit = h('div', { class: 'hsplit' })
   const probTab = h('button', { class: 'ltab on', onclick: () => showLogView(false) }, t('Problems'))
   const rawTab = h('button', { class: 'ltab', onclick: () => showLogView(true) }, t('Raw log'))
-  const scratchBtn = h('button', { class: 'scratch', title: t('Delete LaTeX’s working files (.aux, .bbl, …) and compile again. In-browser compiles always start from scratch; this matters when compiling with your own TeX.'),
+  const scratchBtn = h('button', { class: 'scratch', title: t('Delete LaTeX’s working files (.aux, .bbl, …) and compile again: for when an out-of-date one causes an error.'),
     onclick: () => compile(true, true) }, '↻ ', t('Compile from scratch'))
   const logBox = h('div', { class: 'logbox' }, logSplit, h('div', { class: 'ltabs' }, probTab, rawTab, h('span', { class: 'spacer' }), scratchBtn), problemList, logPre)
   const showLogView = (raw: boolean) => {
@@ -400,7 +400,7 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
       if (stopped) throw new CompileStopped()
       showProgress({ phase: 'download', percent: 0 })
       const res = await compileInBrowser(files, main,
-        { engine: r.meta.get('engine') || defaultEngine(files), bib: r.meta.get('bib') || 'auto' }, (p) => showProgress(p))
+        { engine: r.meta.get('engine') || defaultEngine(files), bib: r.meta.get('bib') || 'auto', fresh: fromScratch, project: r.keys.project }, (p) => showProgress(p))
       const secs = ((performance.now() - t0) / 1000).toFixed(1)
       const another = main !== mainFile(r) // shown here only: collaborators keep the main document
       pdfName = another ? main.slice(main.lastIndexOf('/') + 1).replace(/\.[^.]+$/, '') : null

@@ -143,6 +143,165 @@ ENV_MAPS_PATH = """            TEXMFDOTDIR: '.:' + this.project_dir,
         };
 """
 
+PASSES = """        let exit_code = 0;
+        let last_log = '';
+
+        ({ exit_code, log: last_log } = run(initial, this.error_messages_fatal));
+
+        if (exit_code == 0 && bibtex) {
+            if (bib_backend == 'biber' && this.biber != null)
+                exit_code = await this._run_biber(FS, tex_path, files, verbose_args_for('biber'), logs);
+            else
+                ({ exit_code } = run(bibtex8_cmd, this.error_messages_fatal));
+
+            if (exit_code == 0 && this.read_all_text(FS, bbl_path).trim() == '') {
+                this.print('$ # bibtex found no citation commands, skipping extra passes');
+                bibtex = false;
+            }
+        }
+
+        const makeindex_enabled = makeindex === null ? true : makeindex;
+        let makeindex_active = makeindex_enabled && exit_code == 0 && FS.analyzePath(idx_path).exists && this.read_all_text(FS, idx_path).trim() != '';
+        if (makeindex_active) {
+            ({ exit_code } = run(makeindex_cmd, this.error_messages_fatal));
+            if (exit_code == 0 && this.read_all_text(FS, ind_path).trim() == '') {
+                this.print('$ # makeindex produced no index entries, skipping extra passes');
+                makeindex_active = false;
+            }
+        } else if (makeindex === false) {
+            this.print('$ # makeindex disabled by caller');
+        }
+
+        const rerun_enabled = rerun === null ? true : rerun;
+        if (exit_code == 0) {
+            if (rerun_enabled) {
+                for (let pass = 0; pass < this.max_tex_passes; pass++) {
+                    const is_last_pass = pass === this.max_tex_passes - 1;
+                    const cmd = is_last_pass ? final_cmd : nonfinal;
+                    const error_messages = is_last_pass ? this.error_messages_all : this.error_messages_fatal;
+
+                    ({ exit_code, log: last_log } = run(cmd, error_messages));
+
+                    if (exit_code != 0)
+                        break;
+
+                    if (!this._needs_rerun(last_log)) {
+                        if (cmd !== final_cmd) {
+                            ({ exit_code, log: last_log } = run(final_cmd, this.error_messages_all));
+                        }
+                        break;
+                    }
+                }
+            } else {
+                this.print('$ # rerun disabled by caller, running final pass only');
+                // ({ exit_code, log: last_log } = run(final_cmd, this.error_messages_all));
+            }
+        }
+
+"""
+
+PASSES_KEPT = r"""        let exit_code = 0;
+        let last_log = '';
+
+        // texloom patch: earlier files v1. The caller may give the last compile's .aux, .toc, .bbl, … with the project
+        // (rerun = { kept: [their paths] }), so one TeX run is usually enough. TeX runs again while a file it reads back
+        // changed (or the log asks), BibTeX/biber only when the citations or the bibliography files changed, and an error
+        // inside a kept file starts again without them. Clean compiles stop as soon as nothing changes too.
+        const kept = rerun && typeof rerun === 'object' && Array.isArray(rerun.kept) ? new Set(rerun.kept) : new Set();
+        const sources = new Set(files.filter(f => f.contents != null && !kept.has(f.path)).map(f => f.path));
+        this.texloom_sources = sources; // read_project_files leaves them out: the caller has them
+        const key_path = tex_path.replace('.tex', '.texloom-bib');
+        const not_reread = /\.(pdf|log|synctex|synctex\.gz|xdv|dvi|blg|ilg|fls|texloom-bib)$/i;
+        const written = () => { // the files TeX made, which it may read back
+            const out = new Map();
+            const walk = d => {
+                for (const n of FS.readdir(d)) {
+                    if (n === '.' || n === '..') continue;
+                    const f = PATH.join(d, n);
+                    if (FS.isDir(FS.stat(f).mode)) walk(f);
+                    else if (!sources.has(f.slice(this.project_dir.length + 1)) && !not_reread.test(n)) out.set(f, FS.readFile(f));
+                }
+            };
+            walk(this.project_dir);
+            return out;
+        };
+        const same = (a, b) => a.size === b.size && [...a].every(([k, v]) => { const w = b.get(k); return w != null && w.length === v.length && w.every((x, i) => x === v[i]); });
+        const asks_rerun = log => ['Rerun to get', 'Rerun LaTeX', 'Label(s) may have changed', 'run LaTeX again', 'Please rerun LaTeX'].some(p => log.includes(p));
+        const text_of = c => typeof c === 'string' ? c : new TextDecoder().decode(c);
+        const bib_key = async () => { // what the bibliography is made from: the citations and styles TeX wrote, and the .bib/.bst files
+            const parts = [bib_backend];
+            if (bib_backend == 'biber')
+                parts.push(FS.analyzePath(tex_path.replace('.tex', '.bcf')).exists ? this.read_all_text(FS, tex_path.replace('.tex', '.bcf')) : '');
+            else
+                for (const [p, v] of written()) if (p.endsWith('.aux')) parts.push(p, ...text_of(v).split('\n').filter(l => /^\\(citation|bibdata|bibstyle)\{/.test(l)));
+            for (const f of files) if (f.contents != null && /\.(bib|bst)$/i.test(f.path)) parts.push(f.path, text_of(f.contents));
+            const all = new TextEncoder().encode(parts.join('\n'));
+            if (!(self.crypto && crypto.subtle)) return String(all.length) + ':' + parts.join('\n').slice(0, 100000);
+            return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', all)), b => b.toString(16).padStart(2, '0')).join('');
+        };
+        const error_in_kept = log => { // was the first error raised while TeX read a kept file (one a package no longer loaded wrote to, say)?
+            const e = log.search(/^! /m);
+            if (e < 0) return false;
+            const before = log.slice(0, e);
+            for (const p of kept) {
+                const name = p.slice(p.lastIndexOf('/') + 1);
+                const at = before.lastIndexOf(name);
+                if (at < 0) continue;
+                let depth = 1;
+                for (let i = at; i < before.length && depth > 0; i++) depth += before[i] == '(' ? 1 : before[i] == ')' ? -1 : 0;
+                if (depth > 0) return true;
+            }
+            return false;
+        };
+        const makeindex_enabled = makeindex === null ? true : makeindex;
+        const max_runs = rerun === false ? 1 : this.max_tex_passes + 1;
+        const passes = async () => {
+            let code = 0, log = '', bib_checked = !bibtex;
+            for (let pass = 0; pass < max_runs; pass++) {
+                const before = written();
+                ({ exit_code: code, log } = run(final_cmd, this.error_messages_all));
+                if (code != 0) break;
+                if (!bib_checked) {
+                    bib_checked = true;
+                    const key = await bib_key();
+                    if (key !== this.read_all_text(FS, key_path) || !FS.analyzePath(bbl_path).exists || /Please \(re\)run (Biber|BibTeX)/.test(log)) {
+                        if (bib_backend == 'biber' && this.biber != null)
+                            code = await this._run_biber(FS, tex_path, files, verbose_args_for('biber'), logs);
+                        else
+                            ({ exit_code: code } = run(bibtex8_cmd, this.error_messages_fatal));
+                        if (code != 0) break;
+                        FS.writeFile(key_path, key);
+                    }
+                }
+                if (makeindex_enabled && FS.analyzePath(idx_path).exists && this.read_all_text(FS, idx_path).trim() != '') {
+                    ({ exit_code: code } = run(makeindex_cmd, this.error_messages_fatal));
+                    if (code != 0) break;
+                }
+                if (!asks_rerun(log) && same(before, written())) break;
+            }
+            return { code, log };
+        };
+        ({ code: exit_code, log: last_log } = await passes());
+        if (exit_code != 0 && kept.size && error_in_kept(last_log)) {
+            this.print('$ # the error is in a file kept from the last compile: compiling again without them');
+            for (const f of written().keys()) this.remove(FS, f);
+            this.remove(FS, key_path);
+            kept.clear();
+            logs.length = 0;
+            ({ code: exit_code, log: last_log } = await passes());
+        }
+
+"""
+
+READ = """                } else {
+                    results.push({ path: full.slice(root.length + 1), contents: this.read_all_bytes(FS, full) });
+"""
+
+READ_MADE = """                } else if (!(root === this.project_dir && this.texloom_sources && this.texloom_sources.has(full.slice(root.length + 1)))) {
+                    // texloom patch: the compile's own files (only what TeX made: the caller has the project's files)
+                    results.push({ path: full.slice(root.length + 1), contents: this.read_all_bytes(FS, full) });
+"""
+
 PATCHES = [
     # (file, name, [texts it replaces], new text)
     ("busytex/busytex_biber.js", "bib files in folders v2", [ORIGINAL], V2),
@@ -151,6 +310,8 @@ PATCHES = [
     ("busytex/busytex.js", "font maps", [SAVED], SAVED_MAPS),
     ("busytex/busytex_pipeline.js", "project top searched", [ENV], ENV_DOTDIR),
     ("busytex/busytex_pipeline.js", "font maps path", [ENV_MAPS], ENV_MAPS_PATH),
+    ("busytex/busytex_pipeline.js", "earlier files v1", [PASSES], PASSES_KEPT),
+    ("busytex/busytex_pipeline.js", "the compile's own files", [READ], READ_MADE),
 ] + [(f"busytex/texlive-{level}.js", "download size", [TOTAL], TOTAL_PACKAGE) for level in ("basic", "recommended", "extra")]
 
 

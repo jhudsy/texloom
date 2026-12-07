@@ -276,9 +276,10 @@ download, rename, delete), and so does the PDF (go to source, download, compile)
 - **Problems:** after compiling, errors and warnings are listed under the PDF with their
   file and line; click one to go there. Biber and BibTeX errors (a missing `.bib`, say) are
   listed too. **Raw log** shows the whole log under the PDF; drag its top edge to resize. **Compile from scratch** deletes LaTeX's
-  working files (`.aux`, `.bbl`, …) first: in-browser compiles always start from scratch,
-  so it matters when a texloom helper compiles with your own TeX (it keeps them in
-  `.texloom/build`).
+  working files (`.aux`, `.bbl`, …) first, for when an out-of-date one causes an error. Compiles keep
+  them: in the browser, each compile starts from the last one's, so after an ordinary edit TeX runs once
+  and BibTeX or biber not at all (an error inside a kept file compiles again without them); a texloom
+  helper compiling with your own TeX keeps them in `.texloom/build`.
 - **Compiling another file:** **Compile** compiles the open file if it has its own `\documentclass`
   (a figure or a separate document), and otherwise the main file; right-click a file to compile it.
   Only the main file's PDF is shared with collaborators.

@@ -2,7 +2,7 @@ import type { Catalog } from '../../i18n'
 
 const pt: Catalog = {
   'The compile failed without a LaTeX error message: the raw log shows what happened.': 'A compilação falhou sem mensagem de erro do LaTeX: o log completo mostra o que aconteceu.',
-  'Delete LaTeX’s working files (.aux, .bbl, …) and compile again. In-browser compiles always start from scratch; this matters when compiling with your own TeX.': 'Excluir os arquivos de trabalho do LaTeX (.aux, .bbl, …) e compilar novamente. Compilações no navegador sempre começam do zero; isso importa ao compilar com seu próprio TeX.',
+  'Delete LaTeX’s working files (.aux, .bbl, …) and compile again: for when an out-of-date one causes an error.': 'Excluir os arquivos de trabalho do LaTeX (.aux, .bbl, …) e compilar novamente: para quando um desatualizado causa um erro.',
   'Compile from scratch': 'Compilar do zero',
   'No PDF yet.': 'Ainda não há PDF.',
   'Problems': 'Problemas',

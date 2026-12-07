@@ -2,7 +2,7 @@ import type { Catalog } from '../../i18n'
 
 const zh: Catalog = {
   'The compile failed without a LaTeX error message: the raw log shows what happened.': '编译失败，但没有 LaTeX 错误信息：请查看原始日志了解情况。',
-  'Delete LaTeX’s working files (.aux, .bbl, …) and compile again. In-browser compiles always start from scratch; this matters when compiling with your own TeX.': '删除 LaTeX 的中间文件（.aux、.bbl 等）并重新编译。浏览器内编译总是从头开始；此操作在使用自己的 TeX 编译时才有意义。',
+  'Delete LaTeX’s working files (.aux, .bbl, …) and compile again: for when an out-of-date one causes an error.': '删除 LaTeX 的中间文件（.aux、.bbl 等）并重新编译：用于过时的中间文件导致错误时。',
   'Compile from scratch': '从头编译',
   'No PDF yet.': '还没有 PDF。',
   'Problems': '问题',

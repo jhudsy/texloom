@@ -233,6 +233,14 @@ export function stopBrowserCompile() {
 }
 
 type CompileResult = { pdf: Uint8Array | null; log: string; synctex: Uint8Array | null; bbl: string | null }
+type CompileOptions = { engine?: string; bib?: string; fresh?: boolean; project?: string }
+
+/** What the last successful compile of a document made (.aux, .toc, .bbl, …), given to the next one with the project:
+ *  TeX then usually needs one run instead of three or four, and BibTeX or biber none (deploy/patch-busytex.py, "earlier
+ *  files"). Per project, main file, engine and bibliography tool; “Compile from scratch” forgets it. */
+const kept = new Map<string, { path: string; content: string | Uint8Array }[]>()
+const KEPT_MAX = 32 * 1024 * 1024 // more than this (pictures a package wrote out, say) isn't kept
+const NOT_KEPT = /\.(pdf|log|synctex|synctex\.gz|xdv|dvi|blg|ilg|fls)$/i // results, and logs TeX doesn't read back
 
 // The engine handles one call at a time: each one replaces its worker's message handler, so a
 // second call while one runs takes the first's result and leaves it waiting until busytex gives
@@ -242,7 +250,7 @@ let engineQueue: Promise<unknown> = Promise.resolve()
 export function compileInBrowser(
   files: Map<string, string | Uint8Array>,
   main: string,
-  opts: { engine?: string; bib?: string } = {},
+  opts: CompileOptions = {},
   onProgress?: (p: Progress) => void,
 ): Promise<CompileResult> {
   const mine: Job = { stopped: false, inEngine: false, stop: () => {} }
@@ -261,7 +269,7 @@ async function compiling(
   mine: Job,
   files: Map<string, string | Uint8Array>,
   main: string,
-  opts: { engine?: string; bib?: string },
+  opts: CompileOptions,
   onProgress?: (p: Progress) => void,
 ): Promise<CompileResult> {
   progressCb = onProgress
@@ -295,6 +303,8 @@ async function compiling(
       return [...out].map(([path, content]) => ({ path, content }))
     }
     const notes: string[] = []
+    const keptKey = `${opts.project ?? ''}\0${main}\0${driver} ${bibtex} ${biber}`
+    if (opts.fresh) { kept.delete(keptKey); auxCache.clear() }
     for (const doc of compileOrder(texts, main)) {
       const key = await auxKey(files, main, doc, `${driver} ${bibtex} ${biber}`)
       let aux = auxCache.get(doc)?.key === key ? auxCache.get(doc)!.aux : null
@@ -308,13 +318,22 @@ async function compiling(
       }
       if (aux) auxes.set(doc, aux)
     }
-    const res = await r.compile(input(main), main, bibtex, biber, makeindex, true, 'silent', driver, null, remote)
+    const earlier = (kept.get(keptKey) ?? []).filter((f) => !files.has(f.path))
+    const rerun = { kept: earlier.map((f) => f.path) } as unknown as boolean // (the engine's patch reads it; unpatched, it is just true)
+    const res = await r.compile([...input(main), ...earlier], main, bibtex, biber, makeindex, rerun, 'silent', driver, null, remote)
+    if (mine.stopped) throw new CompileStopped()
+    const made = await r.readProjectFiles()
+    if (res.success && res.pdf) {
+      const keep = made.filter((f) => !files.has(f.path) && !NOT_KEPT.test(f.path))
+      if (keep.reduce((n, f) => n + f.content.length, 0) <= KEPT_MAX) kept.set(keptKey, keep)
+      else kept.delete(keptKey)
+    }
     let log = res.log ?? ''
     if (!res.success) log = await withTexLog(r, main, log)
     if (notes.length) log = `${notes.join('\n')}\n\n${log}`
     let bbl: string | null = null // the compiled bibliography, which a submission needs (submission.ts)
     if (bibtex || biber) {
-      const f = (await r.readProjectFiles()).find((f) => f.path === main.replace(/\.tex$/i, '.bbl'))
+      const f = made.find((f) => f.path === main.replace(/\.tex$/i, '.bbl'))
       if (f) bbl = typeof f.content === 'string' ? f.content : new TextDecoder().decode(f.content)
     }
     return { pdf: res.success && res.pdf ? res.pdf : null, log, synctex: res.synctex ?? null, bbl }

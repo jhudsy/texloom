@@ -217,6 +217,15 @@ uv run --extra server --with playwright python scripts/check_web_listways.py  # 
 uv run --extra server --with playwright python scripts/check_web_dropbox.py # keeping a project in step with a Dropbox folder (stand-in: scripts/fakedropbox.py)
 ```
 
+Two use the real in-browser engine, so they need `tex-assets/` (deploy/install.sh downloads and
+patches it; not in CI). The check compiles from the last compile's files and from scratch and
+expects the same PDF; the benchmark prints how long compiles take after small edits:
+
+```bash
+uv run --extra server --with playwright --with pypdf python scripts/check_web_compile.py  # one TeX run after an ordinary edit; the same PDF as from scratch when references, citations, the index or packages change
+uv run --extra server --with playwright python scripts/bench_web_compile.py  # seconds and TeX runs per compile: BibTeX, biber, Beamer, XeLaTeX, a long document with TikZ
+```
+
 The same checks against a real deployment, such as a staging server tried before production:
 set `TEXLOOM_CHECK_SERVER` to its address and, if it asks for creation codes,
 `TEXLOOM_CHECK_CODE_FILE` to a file holding one. The browser opens it through a pass-through on
