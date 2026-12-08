@@ -2,7 +2,7 @@
 // mention of you may use (src/myname.ts); renaming back takes it off; the list from another browser
 // (as the project list carries it) replaces this one's; in a project, the name the owner gave your
 // personal link counts too, and a past name a collaborator's personal link has now doesn't
-// (src/mention.ts); the @ picker offers the people in the project now too (not agents). And when a comment last mentioned you (src/mentionscan.ts), for the start page.
+// (src/mention.ts); the @ picker offers whoever is in the project now too. And when a comment last mentioned you (src/mentionscan.ts), for the start page.
 import { browser, load, tally } from './lib.mjs'
 
 const store = new Map()
@@ -46,7 +46,7 @@ check('none: 0', mentionedAt(item('nobody', 10, [['still nobody', 30]]), names) 
 const present = new Map([[1, { user: { name: 'Bruno' } }], [2, { user: { name: 'Claude (agent)', agent: true } }], [3, { user: { name: 'anon-123' } }],
   [4, { user: { name: 'Sam Smith' } }], [5, {}], [9, { user: { name: 'Me here' } }]])
 const offered = collaborators({ members, awareness: { getStates: () => present }, doc: { clientID: 9 } }, [{ ...item('hi', 1, [['ok', 2]]), by: 'Alice' }], names)
-check('@ offers your collaborators: personal links, commenters, people here now; not you, agents or unnamed ones',
-  JSON.stringify(offered) === '["Samuel","Alice","Bruno","x"]', JSON.stringify(offered))
+check('@ offers your collaborators: personal links, commenters, whoever is here now (an agent too); not you, nor unnamed ones',
+  JSON.stringify(offered) === '["Claude (agent)","Samuel","Alice","Bruno","x"]', JSON.stringify(offered))
 
 report()
