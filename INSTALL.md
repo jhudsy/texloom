@@ -113,6 +113,10 @@ uv run texloom-server --config /etc/texloom/texloom.toml --texlive-init       # 
 uv run texloom-server --config /etc/texloom/texloom.toml --texlive-fetch-all  # optional: every package (~1.5 GB)
 ```
 
+Some fonts exist only as Metafont sources (bbm's blackboard bold among them): the server draws them for in-browser
+compiles with the system's Metafont, `texlive-binaries` on Debian and Ubuntu (`apt-get install --no-install-recommends
+texlive-binaries`, which `deploy/install.sh` does). Without it, documents using them don't compile in the browser.
+
 ### On your own computer
 
 For trying it out or working on it:

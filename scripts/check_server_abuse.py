@@ -330,6 +330,81 @@ async def texlive_image(tmp: Path) -> None:
             texlive_mod.IMAGES, texlive_mod.IMAGE_TLPDB_SHA512 = was
 
 
+# Metafont sources for the bitmap check: stand-ins for plain.mf and modes.mf (the real ones are TeX Live's), a font
+# whose sources input another package's file, and one that fails.
+MF_STUBS = {
+    "metafont/base/plain.mf": "numeric mode; newinternal resolution;\ndef -- = {curl 1}..{curl 1} enddef;\n"
+                              "def mode_setup = fontmaking:=1; hppp:=mode*mag/72.27; vppp:=hppp; enddef;\n",
+    "fonts/source/public/modes/modes.mf": "numeric ljfour; ljfour:=600;\n",
+    "fonts/source/public/tstbase/tstbase.mf": "picture p;\ndef tstchar(expr c) = charcode:=c; charwd:=5; charht:=7; chardp:=0;\n"
+                                              "  p:=nullpicture; addto p contour (0,0)--(20,0)--(20,30)--(0,30)--cycle; shipout p; enddef;\n",
+    "fonts/source/public/tst/tst10.mf": "input tstbase;\nmode_setup; designsize:=10;\ntstchar(65); tstchar(66);\nend\n",
+    "fonts/source/public/tst/bad10.mf": "mode_setup; designsize:=10;\nthis is not metafont;\nend\n",
+}
+
+
+async def texlive_bitmaps(tmp: Path) -> None:
+    """A font only Metafont can draw (bbm): the engine asks for <font>.<dpi>pk (format 1), which the server draws from
+    the release's sources, installing the packages they input; kept after. Nothing else is drawn."""
+    import shutil
+    packages = {"metafont": ["metafont/base/plain.mf"], "modes": ["fonts/source/public/modes/modes.mf"],
+                "tstbase": ["fonts/source/public/tstbase/tstbase.mf"],
+                "tst": ["fonts/source/public/tst/tst10.mf", "fonts/source/public/tst/bad10.mf"]}
+    record = "\n".join(f"name {name}\ncontainerchecksum abc\ncontainersize 10\nrunfiles size=1\n" + "".join(f" RELOC/{f}\n" for f in files)
+                        for name, files in packages.items())  # (each ends with a newline: a blank line between them)
+    root = tmp / "texlive-bitmaps"
+    root.mkdir()
+    tl = TexLive(root)
+    tl._write_index(record, "https://mirror.example/")
+    installed: list[str] = []
+
+    async def install(pkg: str) -> None:  # the files as if unpacked from the package
+        if tl.db.execute("SELECT installed FROM pkgs WHERE name=?", (pkg,)).fetchone() == (1,):
+            return
+        for f in packages[pkg]:
+            (tl.files / f).parent.mkdir(parents=True, exist_ok=True)
+            (tl.files / f).write_text(MF_STUBS[f])
+        with tl.db:
+            tl.db.execute("UPDATE pkgs SET installed=1 WHERE name=?", (pkg,))
+        installed.append(pkg)
+    tl.install = install
+    drawn: list[str] = []
+    draw = tl._draw
+
+    async def counted(font: str, dpi: int, out: Path) -> None:
+        drawn.append(f"{font}.{dpi}")
+        await draw(font, dpi, out)
+    tl._draw = counted
+    app = web.Application()
+    tl.routes(app)
+    async with TestClient(TestServer(app)) as c:
+        async def get(name: str) -> tuple[int, bytes]:
+            r = await c.get(f"/texlive/{RELEASE}/v2/1/{name}")
+            return r.status, await r.read()
+        if not (shutil.which("mf-nowin") or shutil.which("mf")) or not shutil.which("gftopk"):
+            status, _ = await get("tst10.600pk")
+            check("no Metafont on this server: a bitmap font is a miss", status == 404, status)
+            print("  (Metafont isn't installed here, texlive-binaries: drawing isn't checked)")
+            return
+        status, body = await get("tst10.600pk")
+        check("a font only Metafont can draw is drawn as a PK file, installing the package its sources input",
+              status == 200 and body[:2] == b"\xf7\x59" and installed == ["metafont", "modes", "tst", "tstbase"], (status, body[:4], installed))
+        status, body = await get("tst10.657pk")
+        check("at the size asked for (657 dpi: 10 pt at 10.95 pt)", status == 200 and body[:2] == b"\xf7\x59", status)
+        drawn.clear()
+        status, _ = await get("tst10.600pk")
+        check("drawn once, kept after", status == 200 and drawn == [], drawn)
+        for name, what in [("nosuch10.600pk", "a font with no sources"), ("plain.600pk", "Metafont's own files"),
+                           ("tst10.9999pk", "an absurd size"), ("tst10.600gf", "anything but a PK file"),
+                           ("..%2Ftst10.600pk", "a path")]:
+            status, _ = await get(name)
+            check(f"not drawn: {what}", status == 404 and not drawn, (status, drawn))
+        status, _ = await get("bad10.600pk")
+        drawn.clear()
+        again, _ = await get("bad10.600pk")
+        check("sources Metafont can't draw: a miss, not tried again for a while", status == 404 and again == 404 and drawn == [], (status, again, drawn))
+
+
 async def texlive_fetches(tmp: Path) -> None:
     """Many big packages asked for from one /64: only so many bytes an hour are fetched for it."""
     big = 200 * 1024 * 1024
@@ -729,7 +804,7 @@ async def addresses(tmp: Path) -> None:
 
 
 async def main() -> int:
-    for name, part in (("Revocations", revocations), ("TeX Live", texlive), ("TeX Live fetches", texlive_fetches), ("TeX Live, an older index", texlive_old_index), ("TeX Live, the release's image", texlive_image), ("TeX Live font maps", texlive_maps), ("Ids", ids),
+    for name, part in (("Revocations", revocations), ("TeX Live", texlive), ("TeX Live fetches", texlive_fetches), ("TeX Live, an older index", texlive_old_index), ("TeX Live, the release's image", texlive_image), ("TeX Live, bitmap fonts", texlive_bitmaps), ("TeX Live font maps", texlive_maps), ("Ids", ids),
                        ("Connections", connections), ("Apps too old", too_old), ("Unsigned messages", unsigned), ("Memory", memory),
                        ("Private servers", private), ("Allowances", quota), ("Replays", replays), ("Resends", resends), ("Project lists", lists),
                        ("Request bodies and headers", bodies),

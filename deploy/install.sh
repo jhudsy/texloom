@@ -103,6 +103,9 @@ pkgs=(nginx python3-venv rsync curl)
 for p in "${pkgs[@]}"; do dpkg -s "$p" >/dev/null 2>&1 || need+=("$p"); done
 command -v certbot >/dev/null || need+=(certbot python3-certbot-nginx)
 if ((${#need[@]})); then apt-get update -qq && apt-get install -y -qq "${need[@]}"; fi
+# Metafont (texlive-binaries, without the rest of TeX Live): the server draws the bitmap fonts some documents need for
+# in-browser compiles with it, bbm's blackboard bold among them (server/texlive.py, PK_FORMAT)
+dpkg -s texlive-binaries >/dev/null 2>&1 || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends texlive-binaries >/dev/null; }
 
 # user, directories, Python environment
 id texloom >/dev/null 2>&1 || useradd --system --home /var/lib/texloom --shell /usr/sbin/nologin texloom

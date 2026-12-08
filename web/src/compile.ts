@@ -334,6 +334,10 @@ async function compiling(
     }
     let log = res.log ?? ''
     if (!res.success) log = await withTexLog(r, main, log)
+    // a font only Metafont can draw (bbm): the server draws it for pdfLaTeX and XeLaTeX, but this engine's LuaTeX aborts
+    // on bitmap fonts, so it isn't given one (deploy/patch-busytex.py, "bitmap fonts")
+    const bitmap = /font 3_([A-Za-z0-9_+-]+) at \d+ not found/.exec(log)
+    if (bitmap) notes.push(`texloom: the font ${bitmap[1]} exists only as Metafont sources, which LuaLaTeX can't use in the browser: compile with pdfLaTeX or XeLaTeX, or on a computer.`)
     if (notes.length) log = `${notes.join('\n')}\n\n${log}`
     let bbl: string | null = null // the compiled bibliography, which a submission needs (submission.ts)
     if (bibtex || biber) {

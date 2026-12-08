@@ -897,7 +897,17 @@ them (and a third as a plain collaborator); with `TEXLOOM_NO_TURNS=1` it shows t
    its package adds (`X-TeXLive-Maps`, from the index's `execute addMap` lines); the engine
    (`deploy/patch-busytex.py`) fetches each once and puts its lines in a copy of `pdftex.map`
    that kpathsea looks in first. (`v2` in the path is for this: files cached before it lacked
-   the header.)
+   the header.) **Bitmap fonts:** a few fonts exist only as Metafont sources, bbm's blackboard bold the
+   best known: TeX has their metrics, but the PDF needs bitmaps, which TeX on a computer has Metafont
+   draw (`mktexpk`). The engine has no Metafont (and can't start programs), so pdfTeX stopped ("Font
+   bbm10 at 600 not found"). Now kpathsea looks for bitmaps in a folder of the engine's own first; a look
+   there for `<font>.<dpi>pk` that isn't there asks the server (format 1), which draws it with the
+   system's Metafont (`texlive-binaries`, which `install.sh` installs) from the release's sources, as
+   `mktexpk` would (mode `ljfour`, 600 dpi, magnified), installing the packages they input, and keeps it
+   (`pk/`, at most 256 MB). A server without Metafont answers 404, as before. pdfLaTeX and XeLaTeX use
+   them; this engine's LuaTeX aborts on any bitmap font (a write through a null pointer, in the
+   WebAssembly), so it isn't given one and stops with "font … not found", and the log says to compile
+   with pdfLaTeX or XeLaTeX.
    A request waits up to 25 s for a first install (the engine gives up after 30); a
    bigger package answers 503 and is there for the next compile. Servers without
    `--texlive` use the recommended (200 MB) and extra (340 MB) bundles instead, fetched when a

@@ -7,7 +7,8 @@ installing it: it keeps TeX Live's package index (texlive.tlpdb) in SQLite, and 
 time a file is asked for it downloads that one package from a mirror, checks it against
 the SHA-512 in the index, and unpacks only that package's run files. Disk grows with what
 people use, within a cap. Each file served names the font maps its package adds to pdftex.map
-(X-TeXLive-Maps), which the engine puts in its own (deploy/patch-busytex.py, "font maps").
+(X-TeXLive-Maps), which the engine puts in its own (deploy/patch-busytex.py, "font maps"). Fonts
+that exist only as Metafont sources (bbm) are drawn here, as bitmaps (PK_FORMAT).
 
 The packages must be the ones the engine was built with: its LaTeX format is fixed, and a
 package newer than it may need a newer LaTeX ("Your LaTeX release is too old") or have
@@ -73,6 +74,19 @@ TOUCH_EVERY = 3600  # seconds between recordings of a package's last use (for ev
 INSTALL_WINDOW = 3600
 INSTALLS_PER_ADDRESS = 400
 INSTALL_BYTES_PER_ADDRESS = 1024**3
+
+# Fonts that exist only as Metafont sources (bbm, …): TeX has their metrics, but the PDF needs bitmaps, which TeX on a
+# computer has Metafont draw (mktexpk). The engine has no Metafont, so it asks for them as format 1 (kpse_pk_format),
+# named <font>.<dpi>pk, and the server draws them with the system's Metafont (texlive-binaries) from the release's own
+# sources, as mktexpk would: mode ljfour, 600 dpi, magnified to the dpi asked for. Without Metafont they're misses.
+PK_FORMAT = 1
+PK_RE = re.compile(r"^([A-Za-z0-9_+-]{1,64})\.(\d{2,4})pk$")
+PK_DPI = (50, 4000)  # 600 dpi from 5 pt up to 33 pt, and some
+PK_MODE, PK_BASE_DPI = "ljfour", 600  # mktexpk's defaults, which the engine's pdfTeX, LuaTeX and xdvipdfmx ask for
+PK_RUNS = 6  # Metafont runs for one font, each after installing a package its sources input
+PK_SECONDS = 60  # the most one run may take
+PK_MAX = 256 * 1024**2  # bitmaps kept (DIR/pk); past it, the least recently drawn half goes
+MF_SOURCES = ("fonts/source/", "metafont/")
 
 # kpathsea format number -> (default suffixes, folders under texmf-dist in search order).
 # Numbers follow kpse_file_format_type in kpathsea/types.h.
@@ -208,6 +222,10 @@ class TexLive:
         self.fetched: dict[str, deque[tuple[float, int]]] = defaultdict(deque)  # address -> (when, bytes) of fetches asked for
         self.turnover: deque[tuple[float, int]] = deque()  # (when, bytes) of every fetch asked for
         self.copy = root / "archive"  # every package fetched, as fetched (<name>.tar.xz)
+        self.pk = root / "pk"  # bitmap fonts drawn (<font>.<dpi>pk)
+        self.mf = shutil.which("mf-nowin") or shutil.which("mf")
+        self.gftopk = shutil.which("gftopk")
+        self.drawing = asyncio.Semaphore(2)  # Metafont runs at once
         self._forget_other_release()
         self._open()
 
@@ -223,6 +241,7 @@ class TexLive:
                      meta.get("year"), meta.get("image") or "the live repository", IMAGE)
             shutil.rmtree(self.files, ignore_errors=True)
             shutil.rmtree(self.copy, ignore_errors=True)
+            shutil.rmtree(self.root / "pk", ignore_errors=True)
             (self.root / "index.db").unlink(missing_ok=True)
             (self.root / "repo.json").unlink(missing_ok=True)
 
@@ -573,6 +592,107 @@ class TexLive:
         self.turnover.append((now, size))
         return True
 
+    # --- bitmap fonts --------------------------------------------------------------------
+    def _mf_source(self, base: str) -> tuple[str, str] | None:
+        """(path, package) of a Metafont source file (base: its name with .mf) in the release, or None."""
+        rows = self.db.execute("SELECT path, pkg FROM files WHERE base=?", (base,)).fetchall()
+        rows = [r for r in rows if r[0].startswith(MF_SOURCES) and safe_path(r[0])]
+        return min(rows, key=lambda r: (len(r[0]), r[0])) if rows else None
+
+    async def _mf(self, cwd: Path, font: str, dpi: int) -> str:
+        """Run Metafont as mktexpk does (plain and modes.mf in place of the preloaded base); its log."""
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(cwd), "TEXMFCNF": str(cwd), "TEXMFOUTPUT": str(cwd),
+               "MFINPUTS": ":".join(f"{self.files / d}//" for d in MF_SOURCES),  # ("…//": every folder below)
+               "MKTEXMF": "0", "MKTEXTFM": "0", "MKTEXPK": "0"}  # (nothing made on the side)
+        (cwd / "texmf.cnf").write_text("% texloom: Metafont for bitmap fonts (server/texlive.py)\n")
+        proc = await asyncio.create_subprocess_exec(
+            self.mf, "-ini", f"-jobname={font}", f"\\input plain; input modes; mode:={PK_MODE}; mag:={dpi}/{PK_BASE_DPI}; batchmode; input {font}",
+            cwd=cwd, env=env, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+        try:
+            await asyncio.wait_for(proc.wait(), PK_SECONDS)
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()
+            raise RuntimeError(f"Metafont took too long over {font} at {dpi} dpi") from None
+        try:
+            return (cwd / f"{font}.log").read_text(errors="replace")
+        except OSError:
+            return ""
+
+    async def _draw(self, font: str, dpi: int, out: Path) -> None:
+        """Draw `font` at `dpi` into `out` (a PK file), installing the packages its sources need on the way."""
+        async with self.drawing:
+            for base in ("plain.mf", "modes.mf"):
+                if (hit := self._mf_source(base)) is not None:
+                    await self.install(hit[1])
+            tmp = Path(tempfile.mkdtemp(dir=self.root, prefix="mf."))
+            try:
+                for _ in range(PK_RUNS):
+                    text = await self._mf(tmp, font, dpi)
+                    gf = sorted(tmp.glob(f"{font}.*gf"))
+                    if gf:
+                        break
+                    missing = re.search(r"I can't find file `([^']+)'", text)
+                    hit = self._mf_source(missing[1] if missing[1].endswith(".mf") else missing[1] + ".mf") if missing else None
+                    if hit is None or self.db.execute("SELECT installed FROM pkgs WHERE name=?", (hit[1],)).fetchone() == (1,):
+                        why = re.search(r"^! (.*)$", text, re.M)
+                        raise RuntimeError(f"Metafont couldn't draw {font} at {dpi} dpi: {why[1] if why else 'no output'}")
+                    await self.install(hit[1])
+                else:
+                    raise RuntimeError(f"Metafont couldn't draw {font} at {dpi} dpi: its sources need too many packages")
+                pk = tmp / out.name
+                proc = await asyncio.create_subprocess_exec(self.gftopk, str(gf[0]), str(pk), cwd=tmp, stdin=asyncio.subprocess.DEVNULL,
+                                                            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+                if await asyncio.wait_for(proc.wait(), PK_SECONDS) != 0 or not pk.is_file():
+                    raise RuntimeError(f"gftopk couldn't convert {font} at {dpi} dpi")
+                self.pk.mkdir(exist_ok=True)
+                self._make_pk_room(pk.stat().st_size)
+                pk.replace(out)
+                log.info("drew %s (%d KB)", out.name, out.stat().st_size >> 10)
+            finally:
+                shutil.rmtree(tmp, ignore_errors=True)
+
+    def _make_pk_room(self, need: int) -> None:
+        """Keep the bitmaps under PK_MAX: past it, the least recently drawn half goes (each is drawn again if asked for)."""
+        kept = sorted(((f.stat().st_mtime, f.stat().st_size, f) for f in self.pk.glob("*pk")), key=lambda k: k[0])
+        if sum(k[1] for k in kept) + need <= PK_MAX:
+            return
+        for _, _, f in kept[:len(kept) // 2 + 1]:
+            f.unlink(missing_ok=True)
+        log.info("removed %d bitmap fonts (more than %d MB kept)", len(kept) // 2 + 1, PK_MAX >> 20)
+
+    async def bitmap(self, request: web.Request, name: str) -> web.StreamResponse:
+        """A bitmap font, <font>.<dpi>pk: drawn by Metafont the first time (see PK_FORMAT)."""
+        m = PK_RE.match(name)
+        if m is None or not PK_DPI[0] <= int(m[2]) <= PK_DPI[1] or not (self.mf and self.gftopk):
+            return self._miss()
+        out = self.pk / name
+        if not out.is_file():
+            hit = self._mf_source(m[1] + ".mf")
+            if hit is None or hit[0].startswith("metafont/"):  # (a font's sources are under fonts/source)
+                return self._miss()
+            key = f"pk:{name}"
+            if time.time() - self.failed.get(key, 0) < FAILED_WAIT:
+                return self._miss()
+            job = self.jobs.get(key)
+            if job is None or job.done():
+                if not self._may_fetch(client_address(request), hit[1]):
+                    return web.Response(status=503, text="too many TeX Live files asked for: try again later",
+                                        headers={"Retry-After": "600", "Cache-Control": "no-store"})
+                job = self.jobs[key] = asyncio.create_task(self._draw(m[1], int(m[2]), out))
+            try:
+                await asyncio.wait_for(asyncio.shield(job), WAIT)
+            except asyncio.TimeoutError:
+                return web.Response(status=503, text="drawing", headers={"Retry-After": "10", "Cache-Control": "no-store"})
+            except RuntimeError as e:
+                log.warning("%s", e)
+                self.failed[key] = time.time()
+                return self._miss()
+            if not out.is_file():
+                return self._miss()
+        return web.FileResponse(out, headers={"Cache-Control": "public, max-age=31536000, immutable",
+                                              "Content-Type": "application/octet-stream"})
+
     # --- HTTP ------------------------------------------------------------------------
     def routes(self, app: web.Application) -> None:
         """/texlive/<release>/v2/<format>/<name> (see info). A name may have folders in it (markdown.sty's
@@ -583,6 +703,8 @@ class TexLive:
         release, fmt, name = request.match_info["release"], request.match_info["fmt"], request.match_info["name"]
         if release != RELEASE or not fmt.isdigit() or len(fmt) > 3 or not NAME_RE.match(name) or any(p.startswith(".") for p in name.split("/")):
             return self._miss()
+        if int(fmt) == PK_FORMAT:
+            return await self.bitmap(request, name)
         hit = self.find(int(fmt), name)
         if hit is None:
             return self._miss()

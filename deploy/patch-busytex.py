@@ -440,6 +440,49 @@ BBL_GIVEN_V2 = """            // texloom patch: bibliography given v2: only the 
             const bbl_given = sources.has(main_bbl) && ![...sources].some(p => /\\.bib$/i.test(p));
 """
 
+# Fonts that exist only as Metafont sources (bbm, the blackboard bold many papers use): TeX has their metrics, but the
+# PDF needs bitmaps of them, which TeX on a computer has Metafont draw (mktexpk). The engine has no Metafont, so pdfTeX
+# stopped ("Font bbm10 at 600 not found"). kpathsea now looks for bitmaps in /tmp/texloom_pk first (PKFONTS, below);
+# a look there for <font>.<dpi>pk that isn't there asks the server, which draws it (server/texlive.py, PK_FORMAT), and
+# puts it there. Every look at a file passes FS.lookupPath, so that is where it is caught.
+LOOKUP = """  lookupPath(path, opts = {}) {
+        if (!path) {
+          throw new FS.ErrnoError(44);
+        }
+        opts.follow_mount ??= true
+  
+        if (!PATH.isAbs(path)) {
+          path = FS.cwd() + '/' + path;
+        }
+"""
+LOOKUP_PK = LOOKUP + """        // texloom patch: bitmap fonts (one only Metafont can draw, such as bbm's: drawn by the server, fetched once)
+        if (path.startsWith('/tmp/texloom_pk') && !FS.texloomPk && typeof KPSE_REMOTE !== 'undefined') {
+          FS.texloomPk = true;
+          try {
+            if (!FS.analyzePath('/tmp/texloom_pk').exists) FS.mkdirTree('/tmp/texloom_pk');
+            var pk = /^\\/tmp\\/texloom_pk\\/([A-Za-z0-9_+-]{1,64}\\.\\d{2,4}pk)$/.exec(path);
+            // (Not for LuaTeX, the one that asks for 3_<font>: it names a font after its metrics file, which the engine
+            // keeps as 3_<font>.tfm. This engine's LuaTeX aborts on any bitmap font, "Stack cookie has been
+            // overwritten", so it stops with "font … not found" instead, as before.)
+            if (pk && !/^(?:3|20)_/.test(pk[1]) && !FS.analyzePath(path).exists && !KPSE_REMOTE.isMiss(pk[1], 1)) {
+              var got = KPSE_REMOTE.lookup(pk[1], 1) || KPSE_REMOTE.fetch(pk[1], 1);
+              if (got) FS.symlink(got, path);
+            }
+          } catch (e) { } finally { FS.texloomPk = false; }
+        }
+"""
+
+# Where kpathsea looks for bitmap fonts: the folder above first, then as before (the trailing ":" stands for
+# texmf.cnf's PKFONTS).
+ENV_PK = """            TEXFONTMAPS: '/tmp/texloom_maps:'
+        };
+"""
+ENV_PK_PATH = """            TEXFONTMAPS: '/tmp/texloom_maps:',
+            // texloom patch: bitmap fonts path (those the server drew first)
+            PKFONTS: '/tmp/texloom_pk:'
+        };
+"""
+
 PATCHES = [
     # (file, name, [texts it replaces], new text)
     ("busytex/busytex_biber.js", "bib files in folders v2", [ORIGINAL], V2),
@@ -461,6 +504,8 @@ PATCHES = [
     ("busytex/busytex_pipeline.js", "bibliography carries on (result)", [PASSES_END], PASSES_END_GO_ON),
     ("busytex/busytex_pipeline.js", "biber's log isn't TeX's", [TEX_LOG], TEX_LOG_BIBER),
     ("busytex/busytex_pipeline.js", "bibliography given v2", [BBL_GIVEN], BBL_GIVEN_V2),
+    ("busytex/busytex.js", "bitmap fonts", [LOOKUP], LOOKUP_PK),
+    ("busytex/busytex_pipeline.js", "bitmap fonts path", [ENV_PK], ENV_PK_PATH),
 ] + [(f"busytex/texlive-{level}.js", "download size", [TOTAL], TOTAL_PACKAGE) for level in ("basic", "recommended", "extra")]
 
 
