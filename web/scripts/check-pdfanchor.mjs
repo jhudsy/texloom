@@ -70,6 +70,32 @@ for (const [source, near, want] of pdfCases) {
   const got = covered(boxes(source, near))
   check(`in the PDF: ${JSON.stringify(source)}`, got === want, `got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`)
 }
+// A word that is in the PDF more than once: SyncTeX's box is the whole paragraph, and a copy above it
+// (in the abstract) nearer its top than the one commented on, at the paragraph's end. The words
+// around it in the source say which (a comment on the intro's "completion" was shaded on the abstract's).
+const paper = 'We look at matrix completion with side information.\n\\end{abstract}\n\\section{Introduction}\n' +
+  'Many problems can be framed as recovering a matrix, and we take a fresh look at it, which motivates a new algorithm for completion.\n' +
+  '\\paragraph{Contributions.} We make three contributions: completion of a matrix with side information, and more.\n'
+const paperPage = [{ page: 1, runs: [
+  run('We look at matrix completion with side information.', 72, 100, true),
+  run('1 Introduction', 72, 130, true),
+  run('Many problems can be framed as recovering a matrix, and we take a', 72, 150, true),
+  run('fresh look at it, which motivates a new algorithm for completion.', 72, 162, true),
+  run('Contributions. We make three contributions: completion of a matrix', 72, 180, true),
+  run('with side information, and more.', 72, 192, true),
+] }]
+const para = { page: 1, x: 72, y: 145, w: 330, h: 30 }
+const aroundOf = (k, len) => [paper.slice(paper.lastIndexOf('\n', k - 300) + 1, k), paper.slice(k + len, k + len + 300)]
+for (const [what, k, want] of [
+  ['the intro\'s "completion", its paragraph\'s last word', paper.indexOf('completion.'), '1:162:342-392'],
+  ['"completion" in the abstract', paper.indexOf('completion'), '1:100:162-212'],
+  ['"completion" after the paragraph', paper.lastIndexOf('completion'), '1:180:292-342'],
+]) {
+  const got = covered(anchorInPdf('completion', paperPage, para, aroundOf(k, 'completion'.length)))
+  check(`a word twice: ${what}`, got === want, `got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`)
+}
+check('a comment on words not in the PDF still falls back', anchorInPdf('\\label{sec:x}', paperPage, para, aroundOf(paper.indexOf('Many'), 0)) === null, 'found')
+
 // A double-click in a Beamer frame: SyncTeX gives the \end{frame} line for everything in it (what
 // pdfLaTeX writes: see output.ts), so the clicked word is looked for in the frame's body.
 const slides = `\\documentclass{beamer}
@@ -124,4 +150,4 @@ check('a nested environment of the same name', nb && nested.slice(nb.from, nb.to
 check('words not in the frame', clickInSource(slides, environmentEnding(slides, 10), ['nothing', 'like', 'this'], 1) === null, 'found')
 check('a click far from any text', wordsAt(slide, 20, 300) === null, 'found words')
 
-report('pdfanchor', bad, `pdfanchor: all ${cases.length + 2 + pdfCases.length + clickCases.length + 6} cases found where they should be`)
+report('pdfanchor', bad, `pdfanchor: all ${cases.length + 2 + pdfCases.length + 4 + clickCases.length + 6} cases found where they should be`)

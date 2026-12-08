@@ -247,6 +247,19 @@ export interface TextRun { str: string; x: number; y: number; w: number; h: numb
 /** A box on a page, in PDF points from its top-left. */
 export interface PdfBox { page: number; x: number; y: number; w: number; h: number }
 
+const CONTEXT = 8 // words either side
+
+/** `want` (a comment's words) found with up to CONTEXT words of the source either side of it: the
+ *  stretch of `have` that the comment's own words matched, or null if they weren't (enough of them). */
+function inContext(want: string[], [before, after]: [string, string], have: Word[], near: number): { lo: number; hi: number } | null {
+  const b = sourceWords(before).slice(-CONTEXT).map((w) => w.w), a = sourceWords(after).slice(0, CONTEXT).map((w) => w.w)
+  if (!b.length && !a.length) return null
+  const f = fit([...b, ...want, ...a], have, near, false)
+  const mine = f?.pairs.slice(b.length, b.length + want.length).filter((j) => j >= 0) ?? []
+  if (mine.length < Math.ceil(want.length * 0.6)) return null
+  return { lo: Math.min(...mine), hi: Math.max(...mine) }
+}
+
 const NONE: TextRun = { str: '', x: 0, y: 0, w: 0, h: 0, eol: false } // (between pages)
 
 /** Where the words of `source` (LaTeX: a comment's text) are on `pages`: a box over each line of
@@ -254,8 +267,11 @@ const NONE: TextRun = { str: '', x: 0, y: 0, w: 0, h: 0, eol: false } // (betwee
  *  are there more than once. The same matching as a selection's, the other way round: words only
  *  the source has (a label's name, a citation key) and only the PDF has (a citation number) are
  *  allowed for. A word alone must be a whole word in the PDF (a comment on \usepackage{url} isn't on
- *  "curly"), and without SyncTeX's box to look near, a word or two isn't looked for at all. */
-export function anchorInPdf(source: string, pages: { page: number; runs: TextRun[] }[], near: PdfBox | null): PdfBox[] | null {
+ *  "curly"), and without SyncTeX's box to look near, a word or two isn't looked for at all.
+ *  `around`: the source just before and after it. Its words are matched too, when they can be, so that
+ *  of two copies of a word the one in the same surroundings is taken (SyncTeX's box can be a whole
+ *  paragraph, and a copy above it, in the abstract say, nearer its top). */
+export function anchorInPdf(source: string, pages: { page: number; runs: TextRun[] }[], near: PdfBox | null, around?: [string, string]): PdfBox[] | null {
   const want = sourceWords(source).map((w) => w.w).slice(0, 300)
   if (!want.length || (!near && want.length < 3)) return null
   // the pages' text as one string, each character knowing its run
@@ -277,7 +293,7 @@ export function anchorInPdf(source: string, pages: { page: number; runs: TextRun
     const k = have.findIndex((w) => { const o = owner[w.from]; return o.page > near.page || (o.page === near.page && o.run.y + o.run.h >= near.y) })
     if (k >= 0) at = have[k].from
   }
-  const f = fit(want, have, at, false)
+  const f = (around && inContext(want, around, have, at)) || fit(want, have, at, false)
   if (!f) return null
   // a box per line: the characters' share of their run's width
   const boxes: PdfBox[] = []

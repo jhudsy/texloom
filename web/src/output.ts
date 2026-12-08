@@ -24,6 +24,8 @@ import { presentControls } from './present' // present
 export type CompileOut = { ok: boolean; log: string } | null
 type Fail = (msg: (tr: typeof t) => string) => CompileOut
 /** t() without translating: the English text with its placeholders filled. */
+/** How much source either side of a comment the PDF shading also matches (from a line's start), to find the right copy of its words. */
+const AROUND = 300
 const english: typeof t = (en, vars) => (vars ? en.replace(/\{\{(\w+)\}\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m)) : en)
 
 export interface Output {
@@ -180,7 +182,8 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
       const begin = src.indexOf('\\begin{document}')
       if (begin >= 0 && rg.to <= begin) return [{ ...note, source: src.slice(rg.from, rg.to), near: null, whole: true }] // (pdfnotes.ts: its words on the first page, else a marker)
       const line = src.slice(0, rg.from).split('\n').length
-      return [{ ...note, source: src.slice(rg.from, rg.to), near: st?.toPdf(it.file, line) ?? null, whole: false }]
+      const around: [string, string] = [src.slice(src.lastIndexOf('\n', rg.from - AROUND) + 1, rg.from), src.slice(rg.to, rg.to + AROUND)]
+      return [{ ...note, source: src.slice(rg.from, rg.to), around, near: st?.toPdf(it.file, line) ?? null, whole: false }]
     })
   }
   let notesTimer: ReturnType<typeof setTimeout> | undefined

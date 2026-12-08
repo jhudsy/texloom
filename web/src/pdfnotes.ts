@@ -22,6 +22,7 @@ export interface PdfNote {
   text: string // the comment, or the suggested text
   quote: string // what a suggestion replaces
   source: string // the source text it's on, as it is now
+  around?: [string, string] // the source just before and after it: which copy, when its words are in the PDF more than once
   replies: { by: string; signed: string | null; at: number; text: string }[]
   near: PdfBox | null // SyncTeX's box for its first line
   whole: boolean // on the preamble (before \begin{document}): about the whole document, say
@@ -165,7 +166,7 @@ export class PdfNotes {
     const gen = this.gen, pages = this.host.doc()?.numPages ?? 0
     if (!pages) { this.draw(); return }
     for (const note of this.notes) {
-      const key = `${note.source}\n${note.near ? `${note.near.page}:${Math.round(note.near.y)}` : ''}`
+      const key = `${note.source}\n${note.near ? `${note.near.page}:${Math.round(note.near.y)}` : ''}\n${note.around?.join('\n') ?? ''}`
       const was = this.placed.get(note.id)
       if (was?.key === key) { was.note = note; continue }
       if (note.whole) {
@@ -180,7 +181,7 @@ export class PdfNotes {
       const around = note.near ? [note.near.page - 1, note.near.page, note.near.page + 1] : pages <= 60 ? Array.from({ length: pages }, (_, i) => i + 1) : []
       const text = await Promise.all(around.filter((p) => p >= 1 && p <= pages).map(async (page) => ({ page, runs: await this.pageText(page) })))
       if (gen !== this.gen) return
-      const boxes = anchorInPdf(note.source, text, note.near)
+      const boxes = anchorInPdf(note.source, text, note.near, note.around)
       this.placed.set(note.id, { note, key, boxes: boxes ?? (note.near ? [note.near] : []), exact: !!boxes, pin: false })
     }
     let i = 0
