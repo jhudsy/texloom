@@ -480,7 +480,7 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
   const resolvedChk = h('input', { type: 'checkbox', 'aria-label': t('Show resolved'), onchange: (e: any) => { showResolved = e.target.checked; render() } })
   // @name mentions (issue #3): the collaborators to pick from, and a filter for the ones naming you
   let onlyMine = false
-  const names = () => collaborators(r, allItems(r), host.userName())
+  const names = () => collaborators(r, allItems(r), host.mentionNames?.() ?? host.userName())
   const mineChk = h('input', { type: 'checkbox', 'aria-label': t('Mentions me'), onchange: (e: any) => { onlyMine = e.target.checked; render() } }) as HTMLInputElement
   // Several items at once: selected with ⌘/Ctrl-click or ⇧-click on a card, ⌘/Ctrl+A, or from the text
   // selected in the editor; each action one change, undone in one step (issues #34, #35)
