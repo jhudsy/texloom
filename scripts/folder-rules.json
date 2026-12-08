@@ -349,11 +349,6 @@
    "want": true
   },
   {
-   "path": "latin1.tex",
-   "hex": "636166e90a",
-   "want": false
-  },
-  {
    "path": "nul.tex",
    "hex": "610062",
    "want": false
@@ -379,6 +374,11 @@
    "want": false
   },
   {
+   "path": "notes.txt",
+   "hex": "4772f6df650a",
+   "want": false
+  },
+  {
    "path": "big.tex",
    "size": 4194304,
    "want": true
@@ -386,6 +386,76 @@
   {
    "path": "toobig.tex",
    "size": 4194305,
+   "want": false
+  },
+  {
+   "path": "latin1.tex",
+   "hex": "636166e90a",
+   "want": true,
+   "as": "café\n"
+  },
+  {
+   "path": "old.tex",
+   "hex": "5c7573657061636b6167655b6c6174696e315d7b696e707574656e637d0a4772f6df650a",
+   "want": true,
+   "as": "\\usepackage[utf8]{inputenc}\nGröße\n"
+  },
+  {
+   "path": "euro.tex",
+   "hex": "5c7573657061636b6167655b54315d7b666f6e74656e637d0a5c7573657061636b6167655b6c6174696e395d7b696e707574656e637d0aa4205c696e707574656e636f64696e677b6c6174696e397d0a",
+   "want": true,
+   "as": "\\usepackage[T1]{fontenc}\n\\usepackage[utf8]{inputenc}\n€ \\inputencoding{utf8}\n"
+  },
+  {
+   "path": "chapter.tex",
+   "hex": "4b61706974656c3a204772f6df6520e7e36f20e96ce876650d0a",
+   "want": true,
+   "as": "Kapitel: Größe ção élève\n"
+  },
+  {
+   "path": "c1.sty",
+   "hex": "5c7573657061636b6167655b616e73696e65775d7b696e707574656e637d0a81e90a",
+   "want": true,
+   "as": "\\usepackage[utf8]{inputenc}\né\n"
+  },
+  {
+   "path": "sjis.tex",
+   "hex": "93fa967b8cea82cc95b68f9182c582b70a",
+   "want": false
+  },
+  {
+   "path": "sjis-short.tex",
+   "hex": "91e6318fcd0a",
+   "want": false
+  },
+  {
+   "path": "euc.tex",
+   "hex": "c6fccbdcb8ec0a",
+   "want": false
+  },
+  {
+   "path": "gbk.tex",
+   "hex": "d6d0cec4cec4b5b50a",
+   "want": false
+  },
+  {
+   "path": "cp1251.tex",
+   "hex": "5c7573657061636b6167655b6370313235315d7b696e707574656e637d0aece8f00a",
+   "want": false
+  },
+  {
+   "path": "broken.tex",
+   "hex": "5c7573657061636b6167655b757466385d7b696e707574656e637d0ae90a",
+   "want": false
+  },
+  {
+   "path": "two.tex",
+   "hex": "5c7573657061636b6167655b6c6174696e315d7b696e707574656e637d5c696e707574656e636f64696e677b6c6174696e397de90a",
+   "want": false
+  },
+  {
+   "path": "quotes.tex",
+   "hex": "9351756f74656494209620746578740a",
    "want": false
   }
  ],

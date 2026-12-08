@@ -384,13 +384,48 @@ async def leftovers() -> None:
         check("a link is never followed or deleted, and the file it points to stays", link.is_symlink() and (root / "main.tex").exists())
 
 
+# ---- files from before UTF-8 ---------------------------------------------------------------------
+
+async def legacy() -> None:
+    """A .tex in Latin-1 is the project's text (folderrules.as_text): before 0.5.5 it was kept byte for byte, as a
+    binary file nobody could edit, which the compiler didn't take for a document. It's read as UTF-8 text with its
+    inputenc made utf8, the folder's file becomes that too (as the project has it: it compiles the same), and it
+    isn't read in again as a change.
+    """
+    old = "\\documentclass{article}\n\\usepackage[latin1]{inputenc}\n\\begin{document}\nGr\u00f6\u00dfe\n\\end{document}\n"
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        (root / ".texloom").mkdir()
+        (root / "main.tex").write_bytes(old.encode("latin-1"))
+        r = Replica(root / ".texloom", Keys.generate(), "http://127.0.0.1:1")
+        fs = FolderSync(root, r)
+        fs._later = lambda paths: None
+        async with r.lock:
+            await fs.ingest_all()
+            await fs.write_out()
+        want = old.replace("[latin1]", "[utf8]")
+        check("a Latin-1 .tex is the project's text, in UTF-8, its inputenc utf8", str(r.files.get("main.tex")) == want and "main.tex" not in r.bin)
+        check("the folder's file is converted too", (root / "main.tex").read_bytes() == want.encode())
+        async with r.lock:
+            await fs.ingest_all()
+        check("read again, nothing changes", str(r.files["main.tex"]) == want)
+        await receive(r, fs, remote_edit(r, "main.tex", "% edited\n"))
+        async with r.lock:
+            await fs.write_out()
+        check("changed in the project: written in UTF-8", (root / "main.tex").read_bytes() == (want + "% edited\n").encode())
+        async with r.lock:
+            await fs.ingest_all()
+        check("and not read in again as a change", str(r.files["main.tex"]) == want + "% edited\n")
+
+
 async def main() -> int:
     for name, part in (("A file deleted or renamed while a change arrives", deletions),
                        ("Every file gone from the folder at once", emptied),
                        ("A file read while it's being saved", reads),
                        ("A folder renamed or deleted", renames),
                        ("Files written in one step (settings, project files)", settings),
-                       ("What a crash mid-write left behind", leftovers)):
+                       ("What a crash mid-write left behind", leftovers),
+                       ("A file from before UTF-8 (Latin-1)", legacy)):
         print(f"{name}:", flush=True)
         await part()
     return summary("folder regressions")

@@ -34,6 +34,7 @@ from .scan import SCANNED, added, allowed, binaries_on_disk, programs_of, shell_
 from .xr import compile_order, external_documents
 from .paths import STATE, latexmk_command, main_file, project_dot_dirs, remove_stale_temp, replace_file, restricted_programs, safe_rel, tex_env, tex_names_refused
 from .folderrules import (
+    as_text,
     Bases,
     conflict_copy,
     crlf,
@@ -723,8 +724,8 @@ class FolderSync:
             h = sha(data)
             if self.known.get(rel, {}).get("h") == h:
                 self._remember(rel, h, crlf(data), st=before)  # touched, not changed
-                if is_text(rel, data):
-                    self.base[rel] = lf(data.decode("utf-8"))
+                if (was := as_text(rel, data)) is not None:
+                    self.base[rel] = lf(was)
                 continue
             if data and is_text(rel, data) and self._stale(rel, h):  # (an empty file is an editor halfway through saving, not a replay)
                 # An older version came back (an editor saved or reloaded a stale copy). It
@@ -736,8 +737,8 @@ class FolderSync:
                 self._rewrite = True
                 continue
             windows = None
-            if is_text(rel, data):
-                new, windows = lf(data.decode("utf-8")), crlf(data)
+            if (read := as_text(rel, data)) is not None:
+                new, windows = lf(read), crlf(data)
                 def edit(rel=rel, new=new):
                     if rel in self.r.bin:
                         del self.r.bin[rel]
@@ -809,8 +810,8 @@ class FolderSync:
             if self._look(rel) != (before.st_size, before.st_mtime_ns):
                 continue  # still being written
             yt, b = self.r.files.get(rel), self.r.bin.get(rel)
-            if yt is not None and is_text(rel, data):
-                text = lf(data.decode("utf-8"))
+            if yt is not None and (read := as_text(rel, data)) is not None:
+                text = lf(read)
                 if text != str(yt):
                     continue
                 self._remember(rel, sha(data), crlf(data), st=before, wrote=False)

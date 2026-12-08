@@ -25,6 +25,7 @@ for (const c of v.synced) check('synced', `${c.path} (main ${c.main})`, syncedPa
 for (const c of v.text) {
   const data = 'size' in c ? new Uint8Array(c.size).fill(97) : bytes(c.hex)
   check('text', c.path, isText(c.path, data) !== null, c.want)
+  if ('as' in c) check('text', `${c.path} as`, isText(c.path, data), c.as)
 }
 for (const c of v.merge) check('merge', c.what, merge3(c.base, c.theirs, c.ours), c.want)
 for (const c of v.settle) check('settle', `${c.size} bytes, ${c.times} times`, Math.round(settleFor(c.size, c.times)) / 1000, c.want)

@@ -4,7 +4,8 @@ web/src/foldersync.ts) must apply alike, as inputs and what they must give. Chec
 scripts/check_folder_rules.py and web/scripts/check-folder-rules.mjs.
 
 - synced: whether a file at a path in the folder is one of the project's files;
-- text: whether a file is kept as text (editable, merged by lines) or byte for byte;
+- text: whether a file is kept as text (editable, merged by lines) or byte for byte, and ("as") the text a TeX
+  source in Latin-1 or Windows-1252 becomes;
 - merge: a file saved in the folder while the project changed too (three-way, by lines);
 - settle: how long a changed file must stay unchanged before it's read;
 - crlf / onDisk: Windows line endings, noticed on reading and kept on writing;
@@ -73,12 +74,30 @@ text = [
     ("data.csv", b"a,b\n1,2\n".hex(), True),
     ("fig.svg", b"<svg xmlns='http://www.w3.org/2000/svg'/>".hex(), True),
     ("empty.tex", "", True),
-    ("latin1.tex", "caf\u00e9\n".encode("latin-1").hex(), False),  # not UTF-8: kept byte for byte
     ("nul.tex", b"a\x00b".hex(), False),
     ("plot.pdf", b"%PDF-1.4\n%plain ascii\n".hex(), False),  # never text, whatever it holds
     ("photo.JPG", b"ascii".hex(), False),
     ("font.woff2", b"ascii".hex(), False),
     ("bin", bytes([0xFF, 0xFE, 0x41]).hex(), False),
+    ("notes.txt", "Gr\u00f6\u00dfe\n".encode("latin-1").hex(), False),  # not UTF-8, and not a TeX source: byte for byte
+]
+# TeX sources from before UTF-8: converted when the file says it's Latin-1/Latin-9/Windows-1252 (its inputenc made
+# utf8), or says nothing and reads like Latin text; kept byte for byte when it could be another encoding.
+legacy = [
+    ("latin1.tex", "caf\u00e9\n".encode("latin-1"), "caf\u00e9\n"),
+    ("old.tex", "\\usepackage[latin1]{inputenc}\nGr\u00f6\u00dfe\n".encode("latin-1"), "\\usepackage[utf8]{inputenc}\nGr\u00f6\u00dfe\n"),
+    ("euro.tex", "\\usepackage[T1]{fontenc}\n\\usepackage[latin9]{inputenc}\n\u20ac \\inputencoding{latin9}\n".encode("iso8859_15"),
+     "\\usepackage[T1]{fontenc}\n\\usepackage[utf8]{inputenc}\n\u20ac \\inputencoding{utf8}\n"),
+    ("chapter.tex", "Kapitel: Gr\u00f6\u00dfe \u00e7\u00e3o \u00e9l\u00e8ve\r\n".encode("cp1252"), "Kapitel: Gr\u00f6\u00dfe \u00e7\u00e3o \u00e9l\u00e8ve\n"),
+    ("c1.sty", b"\\usepackage[ansinew]{inputenc}\n\x81\xe9\n", "\\usepackage[ansinew]{inputenc}\n\u0081\u00e9\n".replace("ansinew", "utf8")),  # undefined in windows-1252: as browsers read it
+    ("sjis.tex", "\u65e5\u672c\u8a9e\u306e\u6587\u66f8\u3067\u3059\n".encode("shift_jis"), None),
+    ("sjis-short.tex", "\u7b2c1\u7ae0\n".encode("shift_jis"), None),
+    ("euc.tex", "\u65e5\u672c\u8a9e\n".encode("euc_jp"), None),
+    ("gbk.tex", "\u4e2d\u6587\u6587\u6863\n".encode("gbk"), None),
+    ("cp1251.tex", "\\usepackage[cp1251]{inputenc}\n\u043c\u0438\u0440\n".encode("cp1251"), None),  # another encoding named
+    ("broken.tex", b"\\usepackage[utf8]{inputenc}\n\xe9\n", None),  # says UTF-8, isn't
+    ("two.tex", "\\usepackage[latin1]{inputenc}\\inputencoding{latin9}\u00e9\n".encode("latin-1"), None),
+    ("quotes.tex", "\u201cQuoted\u201d \u2013 text\n".encode("cp1252"), None),  # punctuation only: could be Shift-JIS
 ]
 big = [("big.tex", MB4, True), ("toobig.tex", MB4 + 1, False)]  # a file of this many "a"s
 
@@ -123,7 +142,8 @@ moves = [
 out = {
     "about": "Made by scripts/make_folder_rules.py; checked by scripts/check_folder_rules.py and web/scripts/check-folder-rules.mjs.",
     "synced": [{"path": p, "main": m, "want": w} for p, m, w in synced],
-    "text": [{"path": p, "hex": h, "want": w} for p, h, w in text] + [{"path": p, "size": n, "want": w} for p, n, w in big],
+    "text": [{"path": p, "hex": h, "want": w} for p, h, w in text] + [{"path": p, "size": n, "want": w} for p, n, w in big]
+    + [{"path": p, "hex": d.hex(), "want": a is not None, **({"as": a} if a is not None else {})} for p, d, a in legacy],
     "merge": [{"what": w, "base": b, "theirs": t, "ours": o, "want": x} for w, b, t, o, x in merge],
     "settle": [{"size": s, "times": n, "want": w} for s, n, w in settle],
     "crlf": [{"hex": d.hex(), "want": w} for d, w in crlf],

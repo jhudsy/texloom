@@ -6,6 +6,7 @@ isText in projectfiles.ts and merge3 in diff.ts): scripts/folder-rules.json chec
 
 from __future__ import annotations
 
+import codecs
 import difflib
 import re
 from pathlib import Path
@@ -119,19 +120,57 @@ MAX_FILE = 50 * 1024 * 1024
 
 
 def is_text(path: str, data: bytes) -> bool:
-    """Whether a file is kept as text (editable, merged by lines): UTF-8, not too big, no NUL near
-    the start, and not a kind that's never text. Anything else (a .tex in Latin-1, say) is kept as
-    it is, byte for byte. Same rule as isText in web/src/projectfiles.ts; scripts/folder-rules.json
-    checks both."""
+    """Whether a file is kept as text (editable, merged by lines): see as_text."""
+    return as_text(path, data) is not None
+
+
+def as_text(path: str, data: bytes) -> str | None:
+    """The file as text, or None if it's kept as it is, byte for byte: UTF-8, not too big, no NUL near the start,
+    and not a kind that's never text; or a TeX source in Latin-1 or Windows-1252 (legacy_text). Same rule as isText
+    in web/src/projectfiles.ts; scripts/folder-rules.json checks both."""
     if len(data) > MAX_TEXT or b"\x00" in data[:8192]:
-        return False
+        return None
     if Path(path).suffix.lower() in BINARY_SUFFIXES:
-        return False
+        return None
     try:
-        data.decode("utf-8")
-        return True
+        return data.decode("utf-8")
     except UnicodeDecodeError:
-        return False
+        return legacy_text(path, data)
+
+
+# TeX sources that may be in an 8-bit encoding from before UTF-8 (\usepackage[latin1]{inputenc}).
+LEGACY_SUFFIXES = {".tex", ".ltx", ".sty", ".cls", ".bib", ".bst", ".bbx", ".cbx", ".lbx", ".dtx", ".ins", ".def",
+                   ".cfg", ".clo", ".fd"}
+# inputenc's names for the encodings converted, by WHATWG name (what browsers decode; latin1 is windows-1252 there)
+LEGACY_ENCODINGS = {"latin1": "windows-1252", "ansinew": "windows-1252", "cp1252": "windows-1252", "latin9": "iso-8859-15"}
+INPUTENC = re.compile(r"(\\usepackage\s*\[)([^\]]*)(\]\s*\{inputenc\})|(\\inputencoding\s*\{)([^}]*)(\})")
+
+
+def legacy_text(path: str, data: bytes) -> str | None:
+    """A TeX source in Latin-1, Latin-9 or Windows-1252, as UTF-8 text, its inputenc option made utf8 to match, so
+    it compiles as before. Converted when the file says it is in one of those (inputenc), or says nothing and reads
+    like Latin text: mostly accented letters (0xC0-0xFF), a non-ASCII byte next to another only in a word's few
+    letters ("Größe", "ção"). Text in Shift-JIS (a lead byte 0x81-0x9F, then another), EUC or GBK (long runs) isn't
+    converted, nor one whose only non-ASCII characters are punctuation (“ ” –: it could be Shift-JIS). Anything else
+    stays as it is."""
+    if Path(path).suffix.lower() not in LEGACY_SUFFIXES:
+        return None
+    said = {o.strip().lower() for m in INPUTENC.finditer(data.decode("latin-1")) for o in (m[2] or m[5]).split(",") if o.strip()}
+    named = {LEGACY_ENCODINGS[o] for o in said if o in LEGACY_ENCODINGS}
+    if len(named) > 1 or said - set(LEGACY_ENCODINGS):
+        return None  # two encodings, or another one (utf8 with bytes that aren't, koi8-r, applemac, …)
+    if not named:
+        runs = re.findall(rb"[\x80-\xff]+", data)
+        high = b"".join(runs)
+        if any(len(r) > 1 and (len(r) > 3 or min(r) < 0xC0) for r in runs) or 2 * sum(b >= 0xC0 for b in high) <= len(high):
+            return None
+    text = data.decode("iso8859_15") if named == {"iso-8859-15"} else data.decode("cp1252", "texloom-c1")
+    return INPUTENC.sub(lambda m: (m[1] + ",".join("utf8" if o.strip().lower() in LEGACY_ENCODINGS else o for o in m[2].split(",")) + m[3])
+                        if m[1] else (m[4] + "utf8" + m[6]), text)
+
+
+# windows-1252 as browsers decode it (WHATWG): the five bytes it leaves undefined are the C1 controls of the same number
+codecs.register_error("texloom-c1", lambda e: (chr(e.object[e.start]), e.start + 1))
 
 
 def lines_of(s: str) -> list[str]:

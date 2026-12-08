@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from texloom.folder import settle_for
-from texloom.folderrules import crlf, is_text, merge3, on_disk, pick_moves, synced_file
+from texloom.folderrules import as_text, crlf, is_text, lf, merge3, on_disk, pick_moves, synced_file
 
 v = json.loads((ROOT / "scripts/folder-rules.json").read_text())
 bad: list[str] = []
@@ -33,6 +33,8 @@ for c in v["synced"]:
 for c in v["text"]:
     data = b"a" * c["size"] if "size" in c else bytes.fromhex(c["hex"])
     check("text", c["path"], is_text(c["path"], data), c["want"])
+    if "as" in c:
+        check("text", f"{c['path']} as", lf(as_text(c["path"], data) or ""), c["as"])
 for c in v["merge"]:
     check("merge", c["what"], merge3(c["base"], c["theirs"], c["ours"]), c["want"])
 for c in v["settle"]:

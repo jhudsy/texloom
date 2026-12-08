@@ -41,10 +41,45 @@ export function cleanPath(input: string): string | null {
   return p
 }
 
+/** The file as text (editable, merged by lines), or null if it's kept as it is, byte for byte: UTF-8, not too big, no
+ *  NUL near the start, and not a kind that's never text; or a TeX source in Latin-1 or Windows-1252 (legacyText).
+ *  Same rule as as_text in texloom/folderrules.py; scripts/folder-rules.json checks both. */
 export function isText(path: string, data: Uint8Array): string | null {
   if (data.length > 4 * 1024 * 1024 || data.subarray(0, 8192).includes(0)) return null
   if (/\.(png|jpe?g|gif|pdf|eps|webp|zip|gz|ttf|otf|woff2?|bmp|tiff?)$/i.test(path)) return null
-  try { return lf(new TextDecoder('utf-8', { fatal: true }).decode(data)) } catch { return null }
+  try { return lf(new TextDecoder('utf-8', { fatal: true }).decode(data)) } catch { return legacyText(path, data) }
+}
+
+// inputenc's names for the encodings converted, by the name TextDecoder knows (latin1 is windows-1252 there)
+const LEGACY_ENCODINGS: Record<string, string> = { latin1: 'windows-1252', ansinew: 'windows-1252', cp1252: 'windows-1252', latin9: 'iso-8859-15' }
+const INPUTENC = /(\\usepackage\s*\[)([^\]]*)(\]\s*\{inputenc\})|(\\inputencoding\s*\{)([^}]*)(\})/g
+
+/** A TeX source in Latin-1, Latin-9 or Windows-1252, as UTF-8 text, its inputenc option made utf8 to match, so it
+ *  compiles as before. Converted when the file says it is in one of those (inputenc), or says nothing and reads like
+ *  Latin text: mostly accented letters (0xC0-0xFF), a non-ASCII byte next to another only in a word's few letters
+ *  ("Größe", "ção"). Text in Shift-JIS (a lead byte 0x81-0x9F, then another), EUC or GBK (long runs) isn't converted,
+ *  nor one whose only non-ASCII characters are punctuation (“ ” –: it could be Shift-JIS). Same as legacy_text in
+ *  texloom/folderrules.py. */
+function legacyText(path: string, data: Uint8Array): string | null {
+  if (!/\.(tex|ltx|sty|cls|bib|bst|bbx|cbx|lbx|dtx|ins|def|cfg|clo|fd)$/i.test(path)) return null
+  const raw = new TextDecoder('iso-8859-1').decode(data) // (windows-1252 there: only for finding ASCII text)
+  const said = new Set([...raw.matchAll(INPUTENC)].flatMap((m) => (m[2] ?? m[5]).split(',').map((o) => o.trim().toLowerCase()).filter(Boolean)))
+  const named = new Set([...said].filter((o) => o in LEGACY_ENCODINGS).map((o) => LEGACY_ENCODINGS[o]))
+  if (named.size > 1 || [...said].some((o) => !(o in LEGACY_ENCODINGS))) return null // two, or another (utf8 with bytes that aren't, koi8-r, …)
+  if (!named.size) {
+    let letters = 0, high = 0, run: number[] = []
+    const ends = () => { const bad = run.length > 1 && (run.length > 3 || Math.min(...run) < 0xc0); run = []; return bad }
+    for (const b of data) {
+      if (b < 0x80) { if (ends()) return null; continue }
+      high++; if (b >= 0xc0) letters++
+      run.push(b)
+    }
+    if (ends() || 2 * letters <= high) return null
+  }
+  const text = new TextDecoder(named.has('iso-8859-15') ? 'iso-8859-15' : 'windows-1252').decode(data)
+  return lf(text.replace(INPUTENC, (_all, a, opts, b, c, _o, d) => a !== undefined
+    ? a + opts.split(',').map((o: string) => (o.trim().toLowerCase() in LEGACY_ENCODINGS ? 'utf8' : o)).join(',') + b
+    : c + 'utf8' + d))
 }
 
 
