@@ -2,7 +2,7 @@
 import { showShortcuts } from './shortcuts'
 import { DOWNLOAD_APP, openInApp, sourceNote } from './openinapp'
 import type { Replica, StorageMode, SyncMode } from './replica'
-import { engineCached, clearEngineCache } from './compile'
+import { engineCached, clearEngineCache, defaultEngine } from './compile'
 import { h, dialog } from './dom'
 import { myName } from './myname'
 import { detectMain } from './projectfiles'
@@ -139,6 +139,8 @@ export async function settingsDialog(r: Replica, link: (write: boolean) => strin
   const texFiles = [...r.files.keys()].filter((p) => p.endsWith('.tex')).sort()
   // the compiler's rule when no main file is chosen
   const detectedMain = detectMain(texFiles, (p) => r.files.get(p)?.toString() ?? '') ?? texFiles[0] ?? ''
+  // and its engine when none is chosen (LuaLaTeX for markdown, XeLaTeX for fontspec, …): shown as it is
+  const detectedEngine = defaultEngine(new Map([...r.files.keys()].map((p) => [p, /\.(tex|sty|cls|ltx)$/i.test(p) ? r.files.get(p)?.toString() ?? '' : new Uint8Array()])))
   const sel = (key: string, options: [string, string][], def: string) =>
     h('select', { disabled: !w, onchange: (e: any) => r.meta.set(key, e.target.value) },
       ...options.map(([v, l]) => h('option', { value: v, ...(String(r.meta.get(key) ?? def) === v ? { selected: true } : {}) }, l)))
@@ -199,7 +201,7 @@ export async function settingsDialog(r: Replica, link: (write: boolean) => strin
       whose(w ? t('Shared with everyone in the project.') : t('Shared with everyone in the project. This link can only read them.')),
       h('div', { class: 'grid' },
         h('span', {}, t('Main file')), sel('main', texFiles.map((p) => [p, p]), detectedMain),
-        h('span', {}, t('Engine')), sel('engine', [['pdflatex', 'pdfLaTeX'], ['xelatex', 'XeLaTeX'], ['lualatex', 'LuaLaTeX']], 'pdflatex'),
+        h('span', {}, t('Engine')), sel('engine', [['pdflatex', 'pdfLaTeX'], ['xelatex', 'XeLaTeX'], ['lualatex', 'LuaLaTeX']], detectedEngine),
         h('span', {}, t('Bibliography')), sel('bib', [['auto', t('Detect automatically')], ['bibtex', 'BibTeX'], ['biber', 'Biber'], ['none', t('None')]], 'auto'),
         h('span', {}, t('Spelling')), sel('lang', [['', t('Browser’s language')], ['en-GB', t('English (UK)')], ['en-US', t('English (US)')], ['de', t('German')], ['fr', t('French')],
           ['es', t('Spanish')], ['it', t('Italian')], ['nl', t('Dutch')], ['pt', t('Portuguese')], ['sv', t('Swedish')], ['pl', t('Polish')]], ''),

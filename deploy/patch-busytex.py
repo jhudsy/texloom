@@ -93,6 +93,16 @@ ENV_DOTDIR = """            TEXLIVE_REMOTE_ENDPOINT: '',
         };
 """
 
+# markdown.sty does \input markdown/markdown: a name with a folder in it, which the engine never asked the server
+# for (it took any '/' for a path of its own). The server finds such a name in a folder ending so (server/texlive.py);
+# the engine keeps what it fetched under a flattened name already (KPSE_REMOTE.pathFor). Names from the top of the
+# file system, or with a part starting with a dot (.., .git), are still not asked for.
+REMOTE_NAME = """          if (!name || name.indexOf('/') !== -1 || name.length > 255) return 0;
+"""
+REMOTE_NAME_FOLDERS = """          // texloom patch: names with folders
+          if (!name || name.length > 255 || name.split('/').some(function (p) { return !p || p.charAt(0) === '.'; })) return 0;
+"""
+
 # The engine's pdftex.map (which XeLaTeX's xdvipdfmx reads too) was made with updmap from the release's first image,
 # but files fetched from the server come from TeX Live as it is now: a font package updated since (sourcesans 3.2,
 # whose fonts are now SourceSans3-…) has metrics pdfTeX finds and no map line for them, so pdfTeX looks for a bitmap
@@ -309,6 +319,7 @@ PATCHES = [
     ("busytex/busytex_biber.js", "bib files in folders v2", [ORIGINAL], V2),
     ("busytex/busytex_biber.js", "biber accents", [ARGV], ARGV_NODECODE),
     ("busytex/busytex.js", "fetch notice", [FETCH], FETCH_NOTICE),
+    ("busytex/busytex.js", "names with folders", [REMOTE_NAME], REMOTE_NAME_FOLDERS),
     ("busytex/busytex.js", "font maps", [SAVED], SAVED_MAPS),
     ("busytex/busytex_pipeline.js", "project top searched", [ENV], ENV_DOTDIR),
     ("busytex/busytex_pipeline.js", "font maps path", [ENV_MAPS], ENV_MAPS_PATH),
