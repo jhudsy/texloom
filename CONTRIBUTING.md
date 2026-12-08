@@ -224,6 +224,7 @@ expects the same PDF; the benchmark prints how long compiles take after small ed
 ```bash
 uv run --extra server --with playwright --with pypdf python scripts/check_web_compile.py  # one TeX run after an ordinary edit; the same PDF as from scratch when references, citations, the index or packages change
 uv run --extra server --with playwright python scripts/bench_web_compile.py  # seconds and TeX runs per compile: BibTeX, biber, Beamer, XeLaTeX, a long document with TikZ
+uv run --extra server --with playwright python scripts/corpus_web_compile.py [--arxiv 4]  # real documents (TeX Live's samples and manuals, arXiv papers) in the browser against TeX on this computer: which fail in the browser only (slow: an hour or more; results kept in ~/.cache/texloom-corpus)
 ```
 
 The same checks against a real deployment, such as a staging server tried before production:
