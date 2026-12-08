@@ -432,6 +432,14 @@ TEX_LOG_BIBER = """        // texloom patch: biber's log isn't TeX's: TeX's last
         const is_tex_log = entry => !entry.cmd.startsWith('bibtex') && !entry.cmd.startsWith('biber') && !entry.cmd.startsWith('makeindex') && !entry.cmd.startsWith('xdvipdfmx');
 """
 
+BBL_GIVEN = """            const bbl_given = sources.has(main_bbl) && !files.some(f => f.contents != null && /\\.bib$/i.test(f.path));
+"""
+
+BBL_GIVEN_V2 = """            // texloom patch: bibliography given v2: only the project's own .bib files count, not one a compile wrote (revtex's
+            // <main>Notes.bib, given back with the next compile's files)
+            const bbl_given = sources.has(main_bbl) && ![...sources].some(p => /\\.bib$/i.test(p));
+"""
+
 PATCHES = [
     # (file, name, [texts it replaces], new text)
     ("busytex/busytex_biber.js", "bib files in folders v2", [ORIGINAL], V2),
@@ -452,6 +460,7 @@ PATCHES = [
     ("busytex/busytex_pipeline.js", "bibliography carries on (error)", [BIB_STOP], BIB_STOP_GO_ON),
     ("busytex/busytex_pipeline.js", "bibliography carries on (result)", [PASSES_END], PASSES_END_GO_ON),
     ("busytex/busytex_pipeline.js", "biber's log isn't TeX's", [TEX_LOG], TEX_LOG_BIBER),
+    ("busytex/busytex_pipeline.js", "bibliography given v2", [BBL_GIVEN], BBL_GIVEN_V2),
 ] + [(f"busytex/texlive-{level}.js", "download size", [TOTAL], TOTAL_PACKAGE) for level in ("basic", "recommended", "extra")]
 
 

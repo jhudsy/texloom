@@ -136,9 +136,13 @@ def main() -> None:
         # arXiv's way: the project brings its .bbl and no .bib, which is used as it is (BibTeX would make it empty)
         bbl = ("\\begin{thebibliography}{1}\n\\bibitem[Given(2020)]{ref1} A.~Given.\n\\newblock A reference given in the .bbl.\n"
                "\\newblock {\\em Journal}, 2020.\n\\end{thebibliography}\n")
-        use(page, "pdflatex", {"main.tex": doc(NATBIB, sections(3, " \\citep{ref1}") + "\\bibliographystyle{plainnat}\\bibliography{refs}"),
+        notes = "\\newwrite\\notes\\immediate\\openout\\notes=\\jobname Notes.bib\\immediate\\write\\notes{@CONTROL{x}}\\immediate\\closeout\\notes"
+        use(page, "pdflatex", {"main.tex": doc(NATBIB + "\n" + notes, sections(3, " \\citep{ref1}") + "\\bibliographystyle{plainnat}\\bibliography{refs}"),
                                "main.bbl": bbl})
-        same_as_fresh("a .bbl the project brings, with no .bib: used as it is", ["A reference given in the .bbl", "Given, 2020"])
+        compile_once(page)  # it writes mainNotes.bib, as revtex does, given back with the next compile's files
+        edit("\\section{Part 1}", "\\section{Prologue}\\label{sec:pro} See Section~\\ref{sec:3}.\n\\section{Part 1}")  # so TeX runs again
+        same_as_fresh("a .bbl the project brings, with no .bib: used as it is (a .bib the compile wrote doesn't count)",
+                      ["A reference given in the .bbl", "Given, 2020", "1 Prologue"])
 
         # an index, chapters in their own files (each with its own .aux, in a folder)
         use(page, "pdflatex", {

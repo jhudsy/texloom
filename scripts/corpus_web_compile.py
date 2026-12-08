@@ -12,7 +12,7 @@ The browser's engine gets TeX Live files from a local server that fetches packag
 engine the browser used (no rc files, no shell escape: arXiv sources aren't ours).
 
     cd web && npm run build && cd ..
-    uv run --extra server --with playwright python scripts/corpus_web_compile.py [--only TEXT] [--arxiv N] [--arxiv-only]
+    uv run --extra server --with playwright python scripts/corpus_web_compile.py [--only TEXT[,TEXT…]] [--arxiv N] [--arxiv-only]
         [--again | --redo VERDICT,…] [--no-reference]
 
 Results go to $TEXLOOM_CORPUS (default ~/.cache/texloom-corpus)/results.json, one entry per document, written as each
@@ -299,7 +299,7 @@ def main() -> None:
     results: dict[str, dict] = json.loads(RESULTS.read_text()) if RESULTS.exists() else {}
     groups = ([] if "--arxiv-only" in args else tex_live_groups()) + (arxiv_groups(arxiv) if arxiv else [])
     redo = set(args[args.index("--redo") + 1].split(",")) if "--redo" in args else set()
-    todo = [(g, folder, m) for g, folder, mains in groups for m in mains if only in f"{g}/{m}" and (
+    todo = [(g, folder, m) for g, folder, mains in groups for m in mains if any(o in f"{g}/{m}" for o in only.split(",")) and (
             again or f"{g}/{m}".rstrip("/") not in results or results[f"{g}/{m}".rstrip("/")]["verdict"] in redo)]
     print(f"{len(todo)} documents to compile ({len(results)} done before)", flush=True)
     if not todo:
