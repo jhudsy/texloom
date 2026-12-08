@@ -94,6 +94,29 @@ for (const [what, k, want] of [
   const got = covered(anchorInPdf('completion', paperPage, para, aroundOf(k, 'completion'.length)))
   check(`a word twice: ${what}`, got === want, `got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`)
 }
+// A sentence written twice, the same for more than eight words either side of the word commented on:
+// more of the source around it is matched until only one copy fits, whichever SyncTeX's box is nearer.
+const S = 'We found that the results hold in general and that the bound is tight for every input we tried in the experiments described above.'
+const twice = `Alpha begins here. ${S}\n\nBeta begins here. ${S}\n`
+const twicePage = [{ page: 1, runs: [
+  run('Alpha begins here. We found that the results hold in general and that the bound is', 72, 100, true),
+  run('tight for every input we tried in the experiments described above.', 72, 112, true),
+  run('Beta begins here. We found that the results hold in general and that the bound is', 72, 124, true),
+  run('tight for every input we tried in the experiments described above.', 72, 136, true),
+] }]
+const twiceAround = (k) => [twice.slice(0, k), twice.slice(k + 'tight'.length)]
+for (const [what, k, near, want] of [
+  ['the second copy, SyncTeX\'s box at the first', twice.lastIndexOf('tight'), { page: 1, x: 72, y: 95, w: 330, h: 24 }, '1:136:72-97'],
+  ['the first copy, SyncTeX\'s box at the second', twice.indexOf('tight'), { page: 1, x: 72, y: 119, w: 330, h: 24 }, '1:112:72-97'],
+]) {
+  const got = covered(anchorInPdf('tight', twicePage, near, twiceAround(k)))
+  check(`a sentence twice: ${what}`, got === want, `got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`)
+}
+const t = S.indexOf('tight'), only = [S.slice(0, t), S.slice(t + 5)] // all the source there is around it: the sentence
+for (const [y, want] of [[95, '1:112:72-97'], [119, '1:136:72-97']]) {
+  const got = covered(anchorInPdf('tight', twicePage, { page: 1, x: 72, y, w: 330, h: 24 }, only))
+  check(`nothing more around it to tell them apart: the copy nearest SyncTeX's box (${y})`, got === want, `got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`)
+}
 check('a comment on words not in the PDF still falls back', anchorInPdf('\\label{sec:x}', paperPage, para, aroundOf(paper.indexOf('Many'), 0)) === null, 'found')
 
 // A double-click in a Beamer frame: SyncTeX gives the \end{frame} line for everything in it (what
@@ -150,4 +173,4 @@ check('a nested environment of the same name', nb && nested.slice(nb.from, nb.to
 check('words not in the frame', clickInSource(slides, environmentEnding(slides, 10), ['nothing', 'like', 'this'], 1) === null, 'found')
 check('a click far from any text', wordsAt(slide, 20, 300) === null, 'found words')
 
-report('pdfanchor', bad, `pdfanchor: all ${cases.length + 2 + pdfCases.length + 4 + clickCases.length + 6} cases found where they should be`)
+report('pdfanchor', bad, `pdfanchor: all ${cases.length + 2 + pdfCases.length + 8 + clickCases.length + 6} cases found where they should be`)

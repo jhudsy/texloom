@@ -24,8 +24,8 @@ import { presentControls } from './present' // present
 export type CompileOut = { ok: boolean; log: string } | null
 type Fail = (msg: (tr: typeof t) => string) => CompileOut
 /** t() without translating: the English text with its placeholders filled. */
-/** How much source either side of a comment the PDF shading also matches (from a line's start), to find the right copy of its words. */
-const AROUND = 300
+/** How much source either side of a comment the PDF shading may also match (from a line's start), to find the right copy of its words (pdfanchor.ts: as much as it takes). */
+const AROUND = 2000
 const english: typeof t = (en, vars) => (vars ? en.replace(/\{\{(\w+)\}\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m)) : en)
 
 export interface Output {

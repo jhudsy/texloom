@@ -100,8 +100,9 @@ function lineSpan(src: string, first: number, last: number): [number, number] {
 /** Fit the PDF's words `want` into the source's words `have`: all of want, any stretch of have.
  *  Matching words score; a word only one side has costs a little. The first and last selected
  *  words may be cut short (a selection can start or end inside a word). `near` breaks ties: the
- *  source offset to stay closest to. Null when too few words match. */
-function fit(want: string[], have: Word[], near: number, loose = true): { lo: number; hi: number; matched: number; pairs: number[] } | null {
+ *  source offset to stay closest to. Null when too few words match. `ties`: how many places score
+ *  as well as the one taken (1: it is the only one). */
+function fit(want: string[], have: Word[], near: number, loose = true): { lo: number; hi: number; matched: number; pairs: number[]; ties: number } | null {
   const n = want.length, m = have.length
   if (!n || !m) return null
   const MATCH = 2, SKIP_PDF = -1, SKIP_SRC = -0.5
@@ -122,11 +123,12 @@ function fit(want: string[], have: Word[], near: number, loose = true): { lo: nu
       score[i * W + j] = best; how[i * W + j] = h
     }
   }
-  let endJ = 0, top = -Infinity
+  let endJ = 0, top = -Infinity, ties = 0
   // how far a match ending at j starts from `near` (about n words back), where the text begins: a match before it is further off
   const dist = (j: number) => { const d = have[Math.max(0, j - n)].from - near; return d >= 0 ? d : -3 * d }
   for (let j = 1; j <= m; j++) {
     const s = score[n * W + j]
+    if (s > top) ties = 1; else if (s === top) ties++
     if (s > top || (s === top && dist(j) < dist(endJ))) { top = s; endJ = j }
   }
   let i = n, j = endJ, matched = 0, lo = -1, hi = -1
@@ -139,7 +141,7 @@ function fit(want: string[], have: Word[], near: number, loose = true): { lo: nu
   }
   // enough of the selection found, in about as many source words as it has
   if (lo < 0 || matched < Math.max(1, Math.ceil(n * 0.6)) || hi - lo + 1 > n * 3 + 10) return null
-  return { lo, hi, matched, pairs }
+  return { lo, hi, matched, pairs, ties }
 }
 
 /** Where `selected` (text from the PDF) is in `src`, near lines `first` to `last` (from SyncTeX). */
@@ -247,17 +249,25 @@ export interface TextRun { str: string; x: number; y: number; w: number; h: numb
 /** A box on a page, in PDF points from its top-left. */
 export interface PdfBox { page: number; x: number; y: number; w: number; h: number }
 
-const CONTEXT = 8 // words either side
+const CONTEXT = 8, MAX_CONTEXT = 256 // words either side: at first, and at most
 
-/** `want` (a comment's words) found with up to CONTEXT words of the source either side of it: the
- *  stretch of `have` that the comment's own words matched, or null if they weren't (enough of them). */
+/** `want` (a comment's words) found with the source's words either side of it: the stretch of
+ *  `have` that the comment's own words matched, or null if they weren't (enough of them). CONTEXT
+ *  words either side at first, twice as many while that fits more than one place equally well (a
+ *  sentence written twice), until it fits one or there are no more; then the copy nearest `near`. */
 function inContext(want: string[], [before, after]: [string, string], have: Word[], near: number): { lo: number; hi: number } | null {
-  const b = sourceWords(before).slice(-CONTEXT).map((w) => w.w), a = sourceWords(after).slice(0, CONTEXT).map((w) => w.w)
-  if (!b.length && !a.length) return null
-  const f = fit([...b, ...want, ...a], have, near, false)
-  const mine = f?.pairs.slice(b.length, b.length + want.length).filter((j) => j >= 0) ?? []
-  if (mine.length < Math.ceil(want.length * 0.6)) return null
-  return { lo: Math.min(...mine), hi: Math.max(...mine) }
+  const bw = sourceWords(before).map((w) => w.w), aw = sourceWords(after).map((w) => w.w)
+  let found: { lo: number; hi: number } | null = null
+  for (let k = CONTEXT; k <= MAX_CONTEXT; k *= 2) {
+    const b = bw.slice(-k), a = aw.slice(0, k)
+    if (!b.length && !a.length) break
+    const f = fit([...b, ...want, ...a], have, near, false)
+    const mine = f?.pairs.slice(b.length, b.length + want.length).filter((j) => j >= 0) ?? []
+    if (!f || mine.length < Math.ceil(want.length * 0.6)) break // more of it isn't in the PDF (a figure, a footnote): the last fit stands
+    found = { lo: Math.min(...mine), hi: Math.max(...mine) }
+    if (f.ties <= 1 || (b.length < k && a.length < k)) break
+  }
+  return found
 }
 
 const NONE: TextRun = { str: '', x: 0, y: 0, w: 0, h: 0, eol: false } // (between pages)
@@ -270,7 +280,8 @@ const NONE: TextRun = { str: '', x: 0, y: 0, w: 0, h: 0, eol: false } // (betwee
  *  "curly"), and without SyncTeX's box to look near, a word or two isn't looked for at all.
  *  `around`: the source just before and after it. Its words are matched too, when they can be, so that
  *  of two copies of a word the one in the same surroundings is taken (SyncTeX's box can be a whole
- *  paragraph, and a copy above it, in the abstract say, nearer its top). */
+ *  paragraph, and a copy above it, in the abstract say, nearer its top): as many of them as it takes
+ *  to tell the copies apart (see inContext). */
 export function anchorInPdf(source: string, pages: { page: number; runs: TextRun[] }[], near: PdfBox | null, around?: [string, string]): PdfBox[] | null {
   const want = sourceWords(source).map((w) => w.w).slice(0, 300)
   if (!want.length || (!near && want.length < 3)) return null
