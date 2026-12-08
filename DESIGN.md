@@ -899,7 +899,10 @@ them (and a third as a plain collaborator); with `TEXLOOM_NO_TURNS=1` it shows t
    problems listed; BibTeX, biber and the reruns go on too. Only a run that made no output (a fatal
    error) stops the compile (`deploy/patch-busytex.py`, "errors carry on"). A `.bib` the document
    writes as it runs (`filecontents`) is given to biber, which runs in its own module ("bib files
-   TeX wrote"); BibTeX runs in TeX's and always saw it.
+   TeX wrote"); BibTeX runs in TeX's and always saw it. A BibTeX or biber error doesn't stop TeX's
+   reruns either, so cross-references still settle ("bibliography carries on"). A `.bbl` the project
+   brings with no `.bib` (arXiv's sources, an imported arXiv paper) is used as it is, as latexmk does,
+   rather than BibTeX making an empty one.
 2. **Native:** a helper with `--compile` (or the desktop app, per folder) runs `latexmk`.
    Full TeX Live: shell-escape, minted, etc. It finds TeX the way a terminal would
    (`use_tex_on_path`: /etc/paths.d on macOS, TeX Live's and MiKTeX's usual folders), since

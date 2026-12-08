@@ -395,6 +395,43 @@ RESULT_GO_ON = """        // texloom patch: errors carry on (result): the PDF Te
         const synctex = made_pdf ? this.read_all_bytes(FS, tex_path.replace('.tex', '.synctex.gz')) : null;
 """
 
+BIB_STEP = """            let code = 0, log = '', bib_checked = !bibtex;
+"""
+
+BIB_STEP_GO_ON = """            // texloom patch: bibliography carries on (given): a .bbl the project brings with no .bib (as arXiv's sources do) is
+            // used as it is, as latexmk does, rather than BibTeX making an empty one; and a BibTeX or biber error doesn't
+            // stop TeX's runs (references still settle), though the compile still ends with errors.
+            const main_bbl = (dirname === '.' ? '' : dirname + '/') + bbl_path;
+            const bbl_given = sources.has(main_bbl) && !files.some(f => f.contents != null && /\\.bib$/i.test(f.path));
+            let code = 0, log = '', bib_checked = !bibtex || bbl_given, bib_code = 0;
+            if (bbl_given && bibtex) this.print('$ # the project brings its .bbl and no .bib: it is used as it is');
+"""
+
+BIB_STOP = """                        if (code != 0) break;
+                        FS.writeFile(key_path, key);
+"""
+
+BIB_STOP_GO_ON = """                        // texloom patch: bibliography carries on (error): TeX runs on; the bibliography is made again next time
+                        if (code != 0) { bib_code = code; code = 0; } else FS.writeFile(key_path, key);
+"""
+
+PASSES_END = """                if (!asks_rerun(log) && same(before, written())) break;
+            }
+            return { code, log };
+"""
+
+PASSES_END_GO_ON = """                if (!asks_rerun(log) && same(before, written())) break;
+            }
+            return { code: code || bib_code, log }; // texloom patch: bibliography carries on (result)
+"""
+
+TEX_LOG = """        const is_tex_log = entry => !entry.cmd.startsWith('bibtex') && !entry.cmd.startsWith('makeindex') && !entry.cmd.startsWith('xdvipdfmx');
+"""
+
+TEX_LOG_BIBER = """        // texloom patch: biber's log isn't TeX's: TeX's last log is kept when biber ran after it
+        const is_tex_log = entry => !entry.cmd.startsWith('bibtex') && !entry.cmd.startsWith('biber') && !entry.cmd.startsWith('makeindex') && !entry.cmd.startsWith('xdvipdfmx');
+"""
+
 PATCHES = [
     # (file, name, [texts it replaces], new text)
     ("busytex/busytex_biber.js", "bib files in folders v2", [ORIGINAL], V2),
@@ -411,6 +448,10 @@ PATCHES = [
     ("busytex/busytex_pipeline.js", "errors carry on (passes)", [PASS], PASS_GO_ON),
     ("busytex/busytex_pipeline.js", "errors carry on (dvi)", [DVI], DVI_GO_ON),
     ("busytex/busytex_pipeline.js", "errors carry on (result)", [RESULT], RESULT_GO_ON),
+    ("busytex/busytex_pipeline.js", "bibliography carries on (given)", [BIB_STEP], BIB_STEP_GO_ON),
+    ("busytex/busytex_pipeline.js", "bibliography carries on (error)", [BIB_STOP], BIB_STOP_GO_ON),
+    ("busytex/busytex_pipeline.js", "bibliography carries on (result)", [PASSES_END], PASSES_END_GO_ON),
+    ("busytex/busytex_pipeline.js", "biber's log isn't TeX's", [TEX_LOG], TEX_LOG_BIBER),
 ] + [(f"busytex/texlive-{level}.js", "download size", [TOTAL], TOTAL_PACKAGE) for level in ("basic", "recommended", "extra")]
 
 

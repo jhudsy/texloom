@@ -123,6 +123,23 @@ def main() -> None:
         edit("A paper on topic 3", "Another title", "refs.bib")
         same_as_fresh("biblatex: an entry changed in the .bib", ["Another title"])
 
+        # a bibliography that can't be made (biber finds no .bib): TeX runs on, so references settle, and its log is kept
+        use(page, "pdflatex", {"main.tex": doc("\\usepackage{biblatex}\n\\addbibresource{missing.bib}", sections(4, " \\cite{ref1}") + "\\printbibliography")})
+        _, _, made = compile_once(page, scratch=True)
+        latest = page.evaluate("() => __texloom.r.out.get('latest')")
+        text = text_of(page) if made else ""
+        log = page.evaluate("async () => { const r = __texloom.r; return new TextDecoder().decode(await r.getBlob(r.out.get('latest').log)) }") if made else ""
+        s.check("biber fails: the PDF is made, marked as having errors, its references resolved, TeX's own log kept",
+                made and latest.get("ok") is False and "??" not in text and "Output written on main.pdf" in log,
+                f"{made} {latest.get('ok')} {'??' in text} {'Output written on main.pdf' in log}")
+
+        # arXiv's way: the project brings its .bbl and no .bib, which is used as it is (BibTeX would make it empty)
+        bbl = ("\\begin{thebibliography}{1}\n\\bibitem[Given(2020)]{ref1} A.~Given.\n\\newblock A reference given in the .bbl.\n"
+               "\\newblock {\\em Journal}, 2020.\n\\end{thebibliography}\n")
+        use(page, "pdflatex", {"main.tex": doc(NATBIB, sections(3, " \\citep{ref1}") + "\\bibliographystyle{plainnat}\\bibliography{refs}"),
+                               "main.bbl": bbl})
+        same_as_fresh("a .bbl the project brings, with no .bib: used as it is", ["A reference given in the .bbl", "Given, 2020"])
+
         # an index, chapters in their own files (each with its own .aux, in a folder)
         use(page, "pdflatex", {
             "main.tex": doc("\\usepackage{makeidx}\\makeindex", "\\tableofcontents\\include{ch/one}\\include{ch/two}\\printindex", "report"),
