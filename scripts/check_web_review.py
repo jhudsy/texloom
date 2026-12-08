@@ -14,6 +14,7 @@
 - Several at once (issues #34, #35): Resolve all resolves every open comment, and Undo reopens
   them all; ⌘/Ctrl-click and ⇧-click select cards; Select in text picks up the comments on the
   editor's selection; the bar's actions resolve and accept as one change, undone in one step.
+- Last changed: a comment changes when the start page says the project last changed, as an edit does.
 - Mentions (issue #3): typing @ in a reply offers the project's collaborators, and Enter puts the
   name in without sending the reply; a comment naming you gets an @ count on the Review tab, which
   shows just those.
@@ -522,6 +523,19 @@ def mentions(s: webcheck.Session) -> None:
     page.close()
 
 
+def last_changed(s: webcheck.Session) -> None:
+    start = 1_796_678_700_000
+    page = s.project(PAPER, at=start)
+    changed = "() => JSON.parse(localStorage.getItem('texloom.recent'))[0].modified"
+    page.wait_for_function(f"() => ({changed})() >= {start}", timeout=10000)  # the files, put in
+    page.clock.run_for(10 * 60_000)  # (it's noted at most every five minutes)
+    page.click("button.tab:has-text('Review')")
+    add_comments(page, [("main.tex", "MAINMIDDLE")])
+    got = page.evaluate(changed)
+    s.check("a comment counts as a change on the start page", got >= start + 10 * 60_000, f"{(got - start) / 60_000:.1f} min after the files")
+    page.close()
+
+
 if __name__ == "__main__":
     with webcheck.Session() as s:
         order(s)
@@ -534,4 +548,5 @@ if __name__ == "__main__":
         drafts(s)
         several(s)
         mentions(s)
+        last_changed(s)
     s.done()

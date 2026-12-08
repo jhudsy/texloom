@@ -136,10 +136,14 @@ class Session:
         p.add_init_script(f"try {{ for (const [k, v] of Object.entries({json.dumps(items)})) localStorage.setItem(k, v) }} catch {{}}")  # (none on about:blank)
         return p
 
-    def project(self, files: dict[str, str] | None = None, storage: dict[str, str] | None = None, name: str = "Tester", **kw):
-        """A new project (not compiled in the browser), with these files, open in a new page (`kw`: the page's, as for page())."""
+    def project(self, files: dict[str, str] | None = None, storage: dict[str, str] | None = None, name: str = "Tester",
+                at: int | None = None, **kw):
+        """A new project (not compiled in the browser), with these files, open in a new page (`kw`: the page's, as for page());
+        `at`: the page's clock starts then (ms), to be run forward with p.clock.run_for."""
         from texloom.crypto import Keys
         p = self.page(storage, **kw)
+        if at is not None:
+            p.clock.install(time=at / 1000)  # (seconds, in Python)
         p.link = Keys.generate().link(self.urls["texloom"])  # (for a collaborator to open)
         p.goto(p.link)
         p.wait_for_selector("dialog[open] button:has-text('Start')", timeout=30000)

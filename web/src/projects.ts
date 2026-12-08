@@ -17,7 +17,7 @@ export interface Recent {
   name: string // shared project name
   at: number // last opened (ms)
   created?: number // when this project joined the list (ms): made here, or first opened
-  modified?: number // when its files last changed, as far as this device saw (ms)
+  modified?: number // when its files or comments last changed, as far as this device saw (ms)
   writable: boolean
   nick?: string // private label, only in this browser
   docTitle?: string // \title{…} of the main file

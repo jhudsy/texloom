@@ -767,6 +767,7 @@ export async function openProject(keys: Keys, server: string) {
     projects.update(keys.project, { modified: lastTouched })
   }
   r.files.observeDeep(touched); r.bin.observe(touched); r.dirs.observe(touched)
+  r.review.observeDeep(touched) // a comment, reply or suggestion is a change too, and one people may want to answer
 
   const renderMeta = () => {
     const name: string = r.meta.get('name') || ''
