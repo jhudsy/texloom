@@ -11,6 +11,7 @@ import { h } from './dom'
 import { getString, setString } from './store'
 import { anchorInPdf, sourceWords, type PdfBox, type TextRun } from './pdfanchor'
 import { quiet } from './quiet'
+import { mentionPicker } from './mention'
 
 /** A comment or suggestion as the PDF shows it. */
 export interface PdfNote {
@@ -45,6 +46,8 @@ interface Host {
   pages(): { wrap: HTMLElement; points: number; ratio: number }[]
   doc(): PDFDocumentProxy | null
   pointAt(e: MouseEvent): { page: number; x: number; y: number } | null
+  /** The names typing @ in a reply offers. */
+  names?(): string[]
 }
 
 const KEY = 'texloom.pdfNotes' // shown (the default) or hidden, remembered in this browser
@@ -263,6 +266,7 @@ export class PdfNotes {
     const head = h('div', { class: 'row pdf-note-head' })
     const reply = h('textarea', { class: 'rreply-in', rows: 1, placeholder: t('Reply…'), 'aria-label': t('Reply'), title: t('Enter to send, Shift+Enter for a new line') }) as HTMLTextAreaElement
     const buttons = h('div', { class: 'row end' })
+    mentionPicker(reply, () => this.host.names?.() ?? []) // (its keys come before the reply's own Enter-to-send)
     // (the reply box stays put as the card is filled again, when someone else replies, say: it keeps what's typed and the focus)
     const box = h('div', { class: 'pdf-comment pdf-note-card', role: 'dialog', 'aria-label': t('Comment') }, head, body, this.actions?.reply ? reply : null, buttons) as HTMLDivElement
     const close = () => {

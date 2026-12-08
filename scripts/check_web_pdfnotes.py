@@ -2,7 +2,7 @@
 """Comments shaded in the PDF (web/src/pdfnotes.ts), in headless Chromium.
 
 A project's open comments are shaded over their words in the PDF; clicking the shading opens the
-comment beside it, to read, reply to and resolve without leaving the PDF. One button in the PDF's
+comment beside it, to read, reply to (@ offers the collaborators) and resolve without leaving the PDF. One button in the PDF's
 toolbar hides or shows them and says how many there are. The download button then offers the PDF
 with the comments in it as the PDF's own (highlights with a note), for any PDF reader.
 
@@ -86,6 +86,19 @@ def main() -> None:
         except Exception:  # noqa: BLE001
             pass
         s.check("clicking it opens the comment beside it", card.is_visible() and "Too dramatic?" in card.inner_text(), card.inner_text() if card.count() else "no card")
+        # @ in its reply box offers the collaborators, as in the Review tab: here someone seen in the project
+        # before who hasn't commented (the start page's "Shared with")
+        page.evaluate("""() => { const l = JSON.parse(localStorage.getItem('texloom.recent'))
+            l.find((x) => x.project === __texloom.r.keys.project).people = ['Bruno Yun']
+            localStorage.setItem('texloom.recent', JSON.stringify(l)) }""")
+        card.locator("textarea").click()
+        page.keyboard.type("@Br")
+        try:
+            page.wait_for_selector(".mention-menu", timeout=3000)
+        except Exception:  # noqa: BLE001
+            pass
+        offered = page.eval_on_selector_all(".mention-choice", "cs => cs.map(c => c.textContent)")
+        s.check("@ in a reply on the PDF offers the collaborators, those seen in the project before too", offered == ["@Bruno Yun"], offered)
         card.locator("textarea").fill("Fair, I'll tone it down.")
         card.locator("textarea").press("Enter")
         page.wait_for_timeout(500)

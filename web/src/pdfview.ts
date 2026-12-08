@@ -11,6 +11,7 @@ import { h } from './dom'
 import { icon } from './icons'
 import { openContextMenu, type MenuItem } from './contextmenu'
 import { quiet } from './quiet'
+import { mentionPicker } from './mention'
 import { getString, setString } from './store'
 import { PdfNotes, placeBeside } from './pdfnotes'
 
@@ -122,6 +123,8 @@ export class PdfView {
   onPick: ((page: number, x: number, y: number) => void) | null = null
   /** Comments on selected text: where in the source one would go (or why it can't). Unset: no commenting. */
   onComment: ((sel: PdfSelection) => Promise<CommentTarget | string>) | null = null
+  /** The names typing @ in a comment or reply offers (the project's collaborators). */
+  mentionNames: () => string[] = () => []
   /** Comment boxes open over this view. */
   private boxes = new Set<{ place: () => void; close: () => void; area: HTMLTextAreaElement }>()
   /** More right-click items, after “Go to source here”. */
@@ -160,7 +163,7 @@ export class PdfView {
     this.el = document.createElement('div')
     this.el.className = 'pdf'
     this.el.tabIndex = 0 // so that, once clicked, the arrow keys turn its pages
-    this.notes = new PdfNotes({ el: this.el, pages: () => this.pages, doc: () => this.doc, pointAt: (e) => this.pointAt(e) })
+    this.notes = new PdfNotes({ el: this.el, pages: () => this.pages, doc: () => this.doc, pointAt: (e) => this.pointAt(e), names: () => this.mentionNames() })
     const saved = savedZoom()
     if (saved === 'page') this.fitPage = true; else this.zoom = saved
     // Re-render at the new width after the pane is resized (canvases scale via CSS meanwhile).
@@ -318,6 +321,7 @@ export class PdfView {
     const note = h('p', { class: 'muted small', hidden: true })
     const area = h('textarea', { class: 'review-write', rows: 3, placeholder: t('Write your comment…'), 'aria-label': t('Add a comment') }) as HTMLTextAreaElement
     const add = h('button', { class: 'primary', disabled: true }, t('Add comment')) as HTMLButtonElement
+    mentionPicker(area, () => this.mentionNames())
     const box = h('div', { class: 'pdf-comment', role: 'dialog', 'aria-label': t('Add a comment') },
       h('b', {}, t('Add a comment')), quote, note, area,
       h('div', { class: 'row end' }, h('span', { class: 'muted small spacer' }, t('⌘Enter or Ctrl+Enter to save')),

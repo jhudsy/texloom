@@ -48,7 +48,7 @@ import { folderFiles, folderPermission, folderSyncSupported, pickFolder, remembe
 import { applyTemplate, importDialog, TEMPLATES } from './templates'
 import { createOutlinePanel, createSearchPanel, blankNonProse, countWords } from './navigate'
 import { allItems, createReviewPanel, reviewExtension, type ReviewPanel } from './review'
-import { mentionsMe, namesOfMe } from './mention'
+import { collaborators, mentionsMe, namesOfMe } from './mention'
 import { pastNames } from './myname'
 import { suggestMode } from './suggestmode'
 import { quiet, quieted } from './quiet'
@@ -77,6 +77,7 @@ export async function openProject(keys: Keys, server: string) {
   if (writable && r.clients.get(String(r.doc.clientID)) !== me.name) r.clients.set(String(r.doc.clientID), me.name) // for "who wrote this"
   autoSave(r, () => me.name)
   const mentionNames = () => namesOfMe(r, prefs.name, pastNames.get()) // (an anon- name isn't yours to be mentioned by)
+  const mentionChoices = () => collaborators(r, allItems(r), mentionNames(), projects.list().find((p) => p.project === keys.project)?.people ?? [])
   const named = takeString(`texloom.newName.${keys.project}`) // the name given in Create project
   if (named && writable && !r.meta.get('name')) r.meta.set('name', named)
   if (writable && !r.meta.get('name')) r.meta.set('name', UNTITLED)
@@ -110,6 +111,7 @@ export async function openProject(keys: Keys, server: string) {
       : t('Fix this problem from the compile log: {{message}}', { message: p.message }))
   }
   const output = createOutput(r, writable, () => device, () => me.name, gotoSource, () => tree.current(), askAbout)
+  output.pdfView.mentionNames = mentionChoices // (@ in a comment or reply on the PDF, as in the Review tab)
   suggestMode.start(keys.project, writable, () => me.name) // before the editor, which reads it
   const editor = createEditorPane(r, writable, index, {
     onCompile: () => output.compile(),
@@ -253,7 +255,7 @@ export async function openProject(keys: Keys, server: string) {
       onAsk: (ask) => { askAssistant = ask },
     }),
     review: () => (reviewPanel = createReviewPanel({
-      replica: r, writable, userName: () => me.name, mentionNames, selection: () => editor.selection(), suggesting: suggestMode,
+      replica: r, writable, userName: () => me.name, mentionNames, mentionChoices, selection: () => editor.selection(), suggesting: suggestMode,
       reveal: revealAt,
     })).el,
     history: () => createHistoryPanel({

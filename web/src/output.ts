@@ -189,7 +189,7 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
   let notesTimer: ReturnType<typeof setTimeout> | undefined
   const showNotes = () => {
     clearTimeout(notesTimer) // (many changes at once, a collaborator's save, say: once)
-    notesTimer = setTimeout(() => notes().then((n) => { pdfView.notes.set(n); pdfWindow.notes(n, writable) }).catch(console.error), 200)
+    notesTimer = setTimeout(() => notes().then((n) => { pdfView.notes.set(n); pdfWindow.notes(n, writable, pdfView.mentionNames()) }).catch(console.error), 200)
   }
   r.review.observeDeep(showNotes)
   function noteAct(id: string, act: 'reply' | 'resolve' | 'source', text = '') {

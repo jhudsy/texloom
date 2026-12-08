@@ -22,7 +22,7 @@ type Message =
   | { t: 'located'; id: string; where?: string; quote?: string; exact?: boolean; error?: string } // editor: there (or why not)
   | { t: 'save'; id: string; text: string } // window: add the comment
   | { t: 'saved'; id: string; error: string | null } // editor: done (or why not)
-  | { t: 'notes'; notes: PdfNote[]; writable: boolean; from: string } // editor -> window: the comments to shade
+  | { t: 'notes'; notes: PdfNote[]; writable: boolean; from: string; names?: string[] } // editor -> window: the comments to shade (and the names @ offers in a reply)
   | { t: 'note'; id: string; act: NoteAct; text?: string; to: string } // window -> that editor (not every tab of the project: one reply): reply to one, resolve it, or show it in the source
 type NoteAct = 'reply' | 'resolve' | 'source'
 
@@ -81,7 +81,7 @@ export function pdfWindowLink(project: string, name: () => string, onPick: (at: 
       return !!win
     },
     pdf(data: Uint8Array) { latest = data; send() },
-    notes(list: PdfNote[], writable: boolean) { notes = { t: 'notes', notes: list, writable, from: me }; if (connected) say(notes) },
+    notes(list: PdfNote[], writable: boolean, names: string[] = []) { notes = { t: 'notes', notes: list, writable, from: me, names }; if (connected) say(notes) },
     /** A window is open and wants each new PDF. */
     connected: () => connected,
     mark(page: number, x: number, y: number, w: number, boxH: number) { if (connected) say({ t: 'mark', page, x, y, w, h: boxH }) },
@@ -142,6 +142,7 @@ export function openPdfWindow(project: string) {
       view.notes.actions = m.writable
         ? { source: (id) => { act(id, 'source'); toEditor() }, reply: (id, text) => act(id, 'reply', text), resolve: (id) => act(id, 'resolve') }
         : { source: (id) => { act(id, 'source'); toEditor() } }
+      view.mentionNames = () => (Array.isArray(m.names) ? m.names.filter((n): n is string => typeof n === 'string').slice(0, 200) : [])
       view.notes.set(m.notes)
     } else if (m.t === 'mark') view.highlight(m.page, m.x, m.y, m.w, m.h)
     else if (m.t === 'ready') say({ t: 'ask' })

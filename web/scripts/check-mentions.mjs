@@ -49,4 +49,7 @@ const offered = collaborators({ members, awareness: { getStates: () => present }
 check('@ offers your collaborators: personal links, commenters, whoever is here now (an agent too); not you, nor unnamed ones',
   JSON.stringify(offered) === '["Claude (agent)","Samuel","Alice","Bruno","x"]', JSON.stringify(offered))
 
+const seen = collaborators({ members: new Map(), awareness: { getStates: () => new Map() }, doc: { clientID: 1 } }, [], names, ['Bruno Yun', 'Bruno', 'anon-7', 'Sam'])
+check('and those this browser saw in the project before (Shared with), not your own names', JSON.stringify(seen) === '["Bruno Yun","Bruno"]', JSON.stringify(seen))
+
 report()
