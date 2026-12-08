@@ -283,6 +283,8 @@ download, rename, delete), and so does the PDF (go to source, download, compile)
   helper compiling with your own TeX keeps them in `.texloom/build`.
 - **Compiling another file:** **Compile** compiles the open file if it has its own `\documentclass`
   (a figure or a separate document), and otherwise the main file; right-click a file to compile it.
+  A chapter that names its document, `% !TeX root = ../thesis.tex` (as TeXstudio, TeXShop and VS Code's
+  LaTeX Workshop read it), compiles that document, even when its examples show a `\documentclass`.
   Only the main file's PDF is shared with collaborators.
 - **PDFs are fetched when you look at them:** a collaborator's (or your folder's) new PDF is downloaded only while this
   browser shows the PDF tab (or has it popped out), and only the newest one. Elsewhere it waits until you open the tab. The
@@ -322,8 +324,10 @@ download, rename, delete), and so does the PDF (go to source, download, compile)
   a print that keeps the PDF's own text, download it and print that.
 - **Downloads:** **Download** in the header (under ⋯ in small windows) has the PDF, the source as a `.zip`, and a `.zip`
   for arXiv or a journal; **PDF** above the PDF downloads it too.
-- **Engine:** chosen in ⚙ Settings → Project. If none is chosen, a document using ctex, xeCJK or fontspec
-  compiles with XeLaTeX in the browser, so Chinese works without changing anything. The in-browser TeX
+- **Engine:** chosen in ⚙ Settings → Project. If none is chosen, the one the main file names in a first-lines comment
+  such as `% !TeX program = xelatex` (pdflatex, xelatex or lualatex; anything else there, options included, is
+  ignored), and otherwise a document using ctex, xeCJK or fontspec compiles with XeLaTeX in the browser, so Chinese
+  works without changing anything. The in-browser TeX
   engine is downloaded once per browser and shared by all projects (about 125 MB up front; larger package
   sets load only if a document needs them), and can be removed under ⚙ Settings → Compiling.
 

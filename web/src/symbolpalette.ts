@@ -4,7 +4,7 @@ import type { EditorView } from '@codemirror/view'
 import { h } from './dom'
 import { t } from './i18n'
 import { mathAt } from './mathpreview'
-import { isDocument, isTexFile, mainFile } from './projectfiles'
+import { isDocument, rootOf, isTexFile, mainFile } from './projectfiles'
 import type { Replica } from './replica'
 import { SYMBOLS, type Symbol } from './symbols'
 import { stripComments } from './texscan'
@@ -66,7 +66,7 @@ export function createSymbolPalette({ r, view, file, inserted }: PaletteHost): {
     h('p', { class: 'muted small' }, t('A dot means the symbol needs a package, which is added to your document when you use it.')))
 
   /** The document a package belongs in: the open one, else the main file. */
-  const target = () => (isDocument(r, file()) ? file() : mainFile(r))
+  const target = () => rootOf(r, file()) ?? (isDocument(r, file()) ? file() : mainFile(r))
 
   /** Is the cursor inside maths ($…$, \\[…\\], an equation environment), not on its delimiters? */
   function inMath(v: EditorView, pos: number): boolean {

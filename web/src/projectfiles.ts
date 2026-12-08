@@ -96,6 +96,21 @@ export function detectMain(paths: Iterable<string>, textOf: (p: string) => strin
 export const isDocument = (r: Replica, path: string | null | undefined): path is string =>
   isTexFile(path) && r.files.has(path!) && /^[^%\n]*\\documentclass/m.test(r.files.get(path!)!.toString())
 
+/** The document a chapter names as its root, `% !TeX root = ../thesis.tex` (as TeXstudio, TeXShop and LaTeX Workshop
+ *  read it, relative to the chapter's folder): what is compiled while the chapter is open, even when its examples show
+ *  a \documentclass (tcolorbox's manual). null without one, or when it names no document in the project. */
+export function rootOf(r: Replica, path: string | null | undefined): string | null {
+  if (!isTexFile(path) || !r.files.has(path!)) return null
+  const m = /^[ \t]*%[ \t]*![ \t]*tex[ \t]+root[ \t]*=[ \t]*(\S(?:.*\S)?)[ \t]*$/im.exec(r.files.get(path!)!.toString().slice(0, 4000))
+  if (!m) return null
+  const parts = path!.split('/').slice(0, -1)
+  for (const seg of m[1].replace(/\\/g, '/').split('/')) {
+    if (seg === '..') { if (!parts.length) return null; parts.pop() } else if (seg && seg !== '.') parts.push(seg)
+  }
+  const root = parts.join('/')
+  return root !== path && isDocument(r, root) ? root : null
+}
+
 /** The file compiled as the document: the chosen one, else detectMain(). */
 export function mainFile(r: Replica): string | null {
   const m = r.meta.get('main')

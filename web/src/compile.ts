@@ -115,11 +115,27 @@ export function requestedFiles(files: Map<string, string | Uint8Array>): string[
   return [...out].filter((n) => !local.has(n))
 }
 
-/** The engine for `main` when the project hasn't chosen one, from the files it uses (not another document's in the
- *  project: slides with fontspec don't make the paper beside them XeLaTeX). ctex, xeCJK and fontspec can't work on
- *  pdfLaTeX, where they stop with an error that doesn't say what to do; markdown and luacode need Lua (on pdfLaTeX
- *  markdown would run Lua through shell escape, which no engine here has). */
+/** The engine a document names in an editor's magic comment, `% !TeX program = xelatex` (TeXShop's `TS-program` too),
+ *  as TeXstudio, TeXShop and LaTeX Workshop read it. Only an engine this app has, by its name alone: a comment can
+ *  choose among them and do nothing more. Anything else (options such as --shell-escape, a command, arara, latexmk)
+ *  is ignored; nothing else about the compile changes (browser compiles never run programs). From the file's start. */
+export function namedEngine(text: string): 'lualatex' | 'xelatex' | 'pdflatex' | null {
+  const m = /^[ \t]*%[ \t]*![ \t]*tex[ \t]+(?:ts-)?program[ \t]*=[ \t]*([A-Za-z]+)[ \t\r]*$/im.exec(text.slice(0, 4000))
+  return (m && ENGINE_NAMES.get(m[1].toLowerCase())) ?? null
+}
+const ENGINE_NAMES = new Map<string, 'lualatex' | 'xelatex' | 'pdflatex'>([ // (a Map: no names from Object's prototype)
+  ['pdflatex', 'pdflatex'], ['pdftex', 'pdflatex'], ['xelatex', 'xelatex'], ['xetex', 'xelatex'],
+  ['lualatex', 'lualatex'], ['luatex', 'lualatex'], ['luahblatex', 'lualatex'],
+])
+
+/** The engine for `main` when the project hasn't chosen one: the one its magic comment names, else from the files it
+ *  uses (not another document's in the project: slides with fontspec don't make the paper beside them XeLaTeX).
+ *  ctex, xeCJK and fontspec can't work on pdfLaTeX, where they stop with an error that doesn't say what to do;
+ *  markdown and luacode need Lua (on pdfLaTeX markdown would run Lua through shell escape, which no engine here has). */
 export function defaultEngine(files: Map<string, string | Uint8Array>, main: string): 'lualatex' | 'xelatex' | 'pdflatex' {
+  const text = files.get(main)
+  const named = typeof text === 'string' ? namedEngine(text) : null
+  if (named) return named
   const asked = requestedFiles(new Map(usedFiles(files, main).flatMap((p) => { const v = files.get(p); return v === undefined ? [] : [[p, v] as const] })))
   if (asked.some((n) => /^(?:markdown|luacode)\.sty$/.test(n))) return 'lualatex'
   return asked.some((n) => /^(?:ctex(?:art|rep|book|beamer)?|xeCJK|fontspec)\.(?:cls|sty)$/.test(n)) ? 'xelatex' : 'pdflatex'
@@ -338,6 +354,9 @@ async function compiling(
     // on bitmap fonts, so it isn't given one (deploy/patch-busytex.py, "bitmap fonts")
     const bitmap = /font 3_([A-Za-z0-9_+-]+) at \d+ not found/.exec(log)
     if (bitmap) notes.push(`texloom: the font ${bitmap[1]} exists only as Metafont sources, which LuaLaTeX can't use in the browser: compile with pdfLaTeX or XeLaTeX, or on a computer.`)
+    // REVTeX 4.2f expands the 2026 longtable's cell ends in an \edef: TeX Live 2026 itself, not the browser
+    if (/^! Incomplete \\iffalse/m.test(log) && /revtex4-2\.cls/.test(log) && /longtable\.sty/.test(log))
+      notes.push('texloom: REVTeX 4.2 and longtable don’t work together in TeX Live 2026, which compiles here (TeX Live 2025 and older are fine): "Incomplete \\iffalse" at \\begin{document}. Until REVTeX is updated, use table* with tabular in place of longtable.')
     if (notes.length) log = `${notes.join('\n')}\n\n${log}`
     let bbl: string | null = null // the compiled bibliography, which a submission needs (submission.ts)
     if (bibtex || biber) {

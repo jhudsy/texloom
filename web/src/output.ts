@@ -13,7 +13,7 @@ import { openContextMenu } from './contextmenu'
 import * as Y from 'yjs'
 import { pdfWindowLink } from './pdfwindow'
 import { compileInBrowser, defaultEngine, browserCompileAvailable, type Progress, CompileStopped, EngineFailed, stopBrowserCompile } from './compile'
-import { allFiles, fileBase, mainFile, isDocument } from './projectfiles'
+import { allFiles, fileBase, mainFile, isDocument, rootOf } from './projectfiles'
 import { parseLog, type Problem } from './latexlog'
 import { SyncTex } from './synctex'
 import { t, tn, locale } from './i18n'
@@ -466,7 +466,7 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
   /** What a compile applies to: `file`, else the open file if it is a document in its own right, else the main file. */
   function target(file?: string): string | null {
     const wanted = file ?? selected()
-    return isDocument(r, wanted) ? wanted : mainFile(r)
+    return rootOf(r, wanted) ?? (isDocument(r, wanted) ? wanted : mainFile(r))
   }
 
   // optional auto-compile after a pause in typing (local edits only)

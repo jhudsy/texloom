@@ -61,7 +61,15 @@ DOCUMENT = re.compile(r"^[^%\n]*\\documentclass", re.M)
 MAGIC = re.compile(r"^%\s*!\s*TE?X\s+(?:TS-)?program\s*=\s*(\w+)", re.M | re.I)
 
 
-def documents_in(text: str) -> bool:
+ROOT = re.compile(r"^[ \t]*%[ \t]*![ \t]*tex[ \t]+root[ \t]*=[ \t]*(\S(?:.*\S)?)", re.I | re.M)
+
+
+def documents_in(text: str, name: str = "") -> bool:
+    """A document: \\documentclass and \\begin{document}, and no `% !TeX root` naming another file (a chapter whose
+    examples show a \\documentclass, as in tcolorbox's manual: the web app compiles the root)."""
+    root = ROOT.search(text[:4000])
+    if root and Path(root.group(1)).name != name:
+        return False
     return bool(DOCUMENT.search(text)) and "\\begin{document}" in text
 
 
@@ -96,7 +104,7 @@ def tex_live_groups() -> list[tuple[str, Path, list[str]]]:
             print(f"(no {root} in this TeX Live)")
             continue
         for folder in sorted({p.parent for p in base.rglob("*.tex")}):
-            mains = [p.name for p in sorted(folder.glob("*.tex")) if documents_in(read(p))]
+            mains = [p.name for p in sorted(folder.glob("*.tex")) if documents_in(read(p), p.name)]
             if mains:
                 groups.append((f"texlive/{folder.relative_to(DOC).as_posix()}", folder, mains))
     return groups
@@ -151,7 +159,7 @@ def detect_main(folder: Path) -> str | None:
 def real_main(folder: Path) -> str | None:
     """The document a person means: a .tex that is one (\\documentclass outside a comment, \\begin{document}), the
     biggest if several."""
-    docs = [p for p in folder.rglob("*.tex") if documents_in(read(p))]
+    docs = [p for p in folder.rglob("*.tex") if documents_in(read(p), p.name)]
     return max(docs, key=lambda p: p.stat().st_size).relative_to(folder).as_posix() if docs else None
 
 

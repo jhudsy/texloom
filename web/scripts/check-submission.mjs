@@ -96,6 +96,19 @@ eq('blank lines stay (paragraphs)', strip('a\n\n% c\n\nb'), 'a\n\n\nb')
   eq('engine: a package the document loads through its own .sty', defaultEngine(files, 'paper.tex'), 'lualatex')
   eq('engine: fontspec', defaultEngine(files, 'slides.tex'), 'xelatex')
   eq('engine: not from another document in the project', defaultEngine(files, 'plain.tex'), 'pdflatex')
+  // `% !TeX program = …`: an engine by name, nothing more; the project's own choice (r.meta) is checked before this.
+  const named = (first, body = '') => defaultEngine(new Map([['m.tex', first + '\n' + doc(body)]]), 'm.tex')
+  eq('engine: named in a magic comment', named('% !TeX program = xelatex'), 'xelatex')
+  eq('engine: named in any case, TeXShop’s TS-program, with spaces', named('  %  !TEX  TS-program=LuaLaTeX  '), 'lualatex')
+  eq('engine: a named engine wins over packages', named('% !TeX program = pdflatex', '\\usepackage{fontspec}'), 'pdflatex')
+  eq('engine: plain TeX names map to the LaTeX engine', named('% !TeX program = xetex'), 'xelatex')
+  for (const hostile of ['% !TeX program = pdflatex --shell-escape', '% !TeX program = xelatex; rm -rf ~', '% !TeX program = bash',
+    '% !TeX program = /usr/bin/lualatex', '% !TeX program = latexmk', '% !TeX program = constructor', '% !TeX program = toString',
+    '\\def\\x{1} % !TeX program = xelatex', '%% !TeX program = xelatex extra']) {
+    eq(`engine: not named by ${JSON.stringify(hostile)}`, named(hostile, '\\usepackage{fontspec}'), 'xelatex')
+    eq(`engine: not named by ${JSON.stringify(hostile)} (plain)`, named(hostile), 'pdflatex')
+  }
+  eq('engine: only near the file’s start', named('%\n'.repeat(3000) + '% !TeX program = xelatex'), 'pdflatex')
 }
 
 report('submission', bad, 'submission: all cases agree')
