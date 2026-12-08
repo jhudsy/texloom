@@ -173,7 +173,7 @@ async def texlive(tmp: Path) -> None:
         raise RuntimeError("no network in this check")
     tl.install = no_network
     app = web.Application()
-    app.router.add_get("/texlive/{year}/{fmt}/{name}", tl.handle)
+    tl.routes(app)
     async with TestClient(TestServer(app)) as c:
         r = await c.get(f"/texlive/{YEAR}/26/secret.toml")
         check("a file outside the cache isn't served", r.status == 404 and "SECRET" not in await r.text(), r.status)
@@ -185,25 +185,37 @@ async def texlive_maps(tmp: Path) -> None:
     """A package's font maps (execute addMap, as updmap adds them) are named with each of its files; served as v2 too."""
     record = ("name fonty\nexecute addMap Fonty.map\nexecute addMixedMap FontyMixed.map\nexecute AddFormat name=x\n"
               "containerchecksum abc\ncontainersize 10\nrunfiles size=1\n RELOC/fonts/tfm/fonty/fonty.tfm\n"
-              "\nname plain\ncontainerchecksum abc\ncontainersize 10\nrunfiles size=1\n RELOC/tex/latex/plain/plain.sty")
-    check("the index reads a package's font maps", [r[4] for r in parse_tlpdb(record)] == [["Fonty.map", "FontyMixed.map"], []])
+              "\nname plain\ncontainerchecksum abc\ncontainersize 10\nrunfiles size=1\n RELOC/tex/latex/plain/plain.sty"
+              "\n\nname markdown\ncontainerchecksum abc\ncontainersize 10\nrunfiles size=1\n RELOC/tex/generic/markdown/markdown.tex"
+              "\n RELOC/tex/latex/markdown/markdown.sty\n RELOC/tex/generic/other/markdown.tex")
+    check("the index reads a package's font maps", [r[4] for r in parse_tlpdb(record)] == [["Fonty.map", "FontyMixed.map"], [], []])
     root = tmp / "texlive-maps"
     root.mkdir()
     tl = TexLive(root)
     tl._write_index(record, "https://mirror.example/")
-    for path in ("fonts/tfm/fonty/fonty.tfm", "tex/latex/plain/plain.sty"):
+    for path in ("fonts/tfm/fonty/fonty.tfm", "tex/latex/plain/plain.sty", "tex/generic/markdown/markdown.tex", "tex/generic/other/markdown.tex"):
         (root / "texmf" / path).parent.mkdir(parents=True, exist_ok=True)
-        (root / "texmf" / path).write_bytes(b"x")
+        (root / "texmf" / path).write_bytes(path.encode())
     tl.db.execute("UPDATE pkgs SET installed=1")
     app = web.Application()
-    app.router.add_get("/texlive/{year}/{fmt}/{name}", tl.handle)
-    app.router.add_get("/texlive/{year}/v2/{fmt}/{name}", tl.handle)
+    tl.routes(app)
     async with TestClient(TestServer(app)) as c:
         r = await c.get(f"/texlive/{YEAR}/v2/3/fonty")
         check("a font's file names its package's maps", r.status == 200 and r.headers.get("X-TeXLive-Maps") == "Fonty.map FontyMixed.map",
               (r.status, r.headers.get("X-TeXLive-Maps")))
         r = await c.get(f"/texlive/{YEAR}/26/plain.sty")
         check("a package without maps names none (and the path from before still works)", r.status == 200 and "X-TeXLive-Maps" not in r.headers, r.status)
+        # \input markdown/markdown (markdown.sty): a name with a folder in it, as the engine sends it (encodeURIComponent)
+        r = await c.get(f"/texlive/{YEAR}/v2/26/markdown%2Fmarkdown")
+        check("a name with a folder in it is the file in a folder ending so", r.status == 200 and await r.text() == "tex/generic/markdown/markdown.tex",
+              (r.status, await r.text()))
+        r = await c.get(f"/texlive/{YEAR}/26/other/markdown.tex")
+        check("and not another of that name", r.status == 200 and await r.text() == "tex/generic/other/markdown.tex", r.status)
+        r = await c.get(f"/texlive/{YEAR}/v2/26/nowhere%2Fmarkdown")
+        check("a folder it isn't in is a miss", r.status == 404, r.status)
+        for bad in ("..%2F..%2Fsecret.toml", "markdown%2F..%2Fmarkdown", ".git%2Fconfig", "%2Fetc%2Fpasswd"):
+            r = await c.get(f"/texlive/{YEAR}/v2/26/{bad}")
+            check(f"no way out of the cache: {bad}", r.status == 404, r.status)
     check("the endpoint offered is v2", tl.info()["endpoint"] == f"/texlive/{YEAR}/v2")
 
 
@@ -239,7 +251,7 @@ async def texlive_fetches(tmp: Path) -> None:
         raise RuntimeError("no network in this check")
     tl.install = no_network
     app = web.Application()
-    app.router.add_get("/texlive/{year}/{fmt}/{name}", tl.handle)
+    tl.routes(app)
     async with TestClient(TestServer(app)) as c:
         for i in range(7):
             await c.get(f"/texlive/{YEAR}/26/p{i}.sty", headers={"X-Real-IP": f"2001:db8:5:6::{i + 1}"})

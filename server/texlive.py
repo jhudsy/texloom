@@ -48,7 +48,7 @@ HISTORIC = [  # where a past year's final repository lives
     "https://ftp.math.utah.edu/pub/tex/historic/systems/texlive/{year}/tlnet-final/",
     "https://ftp.tu-chemnitz.de/pub/tug/historic/systems/texlive/{year}/tlnet-final/",
 ]
-NAME_RE = re.compile(r"^[A-Za-z0-9._+-]{1,255}$")
+NAME_RE = re.compile(r"^(?:[A-Za-z0-9._+-]{1,255}/){0,8}[A-Za-z0-9._+-]{1,255}$")  # a name, or a path ending in one (\input markdown/markdown)
 MAX_PACKAGE = 300 * 1024 * 1024  # bigger containers (a few font collections) aren't fetched
 WAIT = 25  # seconds a request waits for an install (the engine gives up after 30)
 FAILED_WAIT = 600  # seconds a package that couldn't be fetched isn't tried again (each try asks every mirror)
@@ -323,18 +323,20 @@ class TexLive:
 
     # --- finding a file ------------------------------------------------------------
     def find(self, fmt: int, name: str) -> tuple[str, str] | None:
-        """(path under texmf-dist, package) for what kpathsea would find, or None."""
+        """(path under texmf-dist, package) for what kpathsea would find, or None. A name with folders in it
+        (markdown.sty's \\input markdown/markdown) is a file of that name in a folder ending so."""
         spec = FORMATS.get(fmt)
         if spec is None or self.db is None:
             return None
         suffixes, folders = spec
+        sub, _, name = name.rpartition("/")
         names = [name] if not suffixes or name.endswith(suffixes) else [name + s for s in suffixes] + [name]
         q = ",".join("?" * len(names))
         rows = self.db.execute(f"SELECT base, path, pkg FROM files WHERE base IN ({q})", names).fetchall()
         best = None
         for base, path, pkg in rows:
             rank = next((i for i, f in enumerate(folders) if path.startswith(f)), None)
-            if rank is None:
+            if rank is None or (sub and not path.endswith(f"/{sub}/{base}")):
                 continue
             key = (names.index(base), rank, len(path), path)
             if best is None or key < best[0]:
@@ -489,9 +491,15 @@ class TexLive:
         return True
 
     # --- HTTP ------------------------------------------------------------------------
+    def routes(self, app: web.Application) -> None:
+        """/texlive/<year>/[v2/]<format>/<name> (v2: see info). A name may have folders in it (markdown.sty's
+        \\input markdown/markdown): the format, digits, keeps v2/ from being taken for one."""
+        app.router.add_get(r"/texlive/{year}/{fmt:\d{1,3}}/{name:.+}", self.handle)
+        app.router.add_get(r"/texlive/{year}/v2/{fmt:\d{1,3}}/{name:.+}", self.handle)
+
     async def handle(self, request: web.Request) -> web.StreamResponse:
         year, fmt, name = request.match_info["year"], request.match_info["fmt"], request.match_info["name"]
-        if year != str(YEAR) or not fmt.isdigit() or len(fmt) > 3 or not NAME_RE.match(name) or name.startswith("."):
+        if year != str(YEAR) or not fmt.isdigit() or len(fmt) > 3 or not NAME_RE.match(name) or any(p.startswith(".") for p in name.split("/")):
             return self._miss()
         hit = self.find(int(fmt), name)
         if hit is None:

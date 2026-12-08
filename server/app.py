@@ -163,8 +163,7 @@ def make_app(s: Settings) -> web.Application:
     app.router.add_put("/api/list/{id}", http.put_list)
     app.router.add_delete("/api/list/{id}", http.delete_list)
     if texlive:
-        app.router.add_get("/texlive/{year}/{fmt}/{name}", texlive.handle)
-        app.router.add_get("/texlive/{year}/v2/{fmt}/{name}", texlive.handle)  # (see TexLive.info)
+        texlive.routes(app)
     app.router.add_post("/api/code", http.check_code)
     app.router.add_post("/api/changed", http.changes)
     if s.arxiv:  # importing a paper's source (arXiv has no CORS, so the relay fetches it)

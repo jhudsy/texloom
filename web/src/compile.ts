@@ -116,10 +116,12 @@ export function requestedFiles(files: Map<string, string | Uint8Array>): string[
 }
 
 /** The engine when the project hasn't chosen one. ctex, xeCJK and fontspec can't work on pdfLaTeX,
- *  where they stop with an error that doesn't say what to do. */
-export function defaultEngine(files: Map<string, string | Uint8Array>): 'xelatex' | 'pdflatex' {
-  const needsUnicode = /^(?:ctex(?:art|rep|book|beamer)?|xeCJK|fontspec)\.(?:cls|sty)$/
-  return requestedFiles(files).some((n) => needsUnicode.test(n)) ? 'xelatex' : 'pdflatex'
+ *  where they stop with an error that doesn't say what to do; markdown and luacode need Lua (on
+ *  pdfLaTeX markdown would run Lua through shell escape, which no engine here has). */
+export function defaultEngine(files: Map<string, string | Uint8Array>): 'lualatex' | 'xelatex' | 'pdflatex' {
+  const asked = requestedFiles(files)
+  if (asked.some((n) => /^(?:markdown|luacode)\.sty$/.test(n))) return 'lualatex'
+  return asked.some((n) => /^(?:ctex(?:art|rep|book|beamer)?|xeCJK|fontspec)\.(?:cls|sty)$/.test(n)) ? 'xelatex' : 'pdflatex'
 }
 
 /** The one optional bundle this project needs. */
