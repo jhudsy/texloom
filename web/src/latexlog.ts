@@ -26,8 +26,18 @@ function bibFile(path: string, files: string[]): string | null {
   return files.find((f) => ends(f, p)) ?? files.find((f) => ends(f.toLowerCase(), p.toLowerCase())) ?? null
 }
 
+/** The in-browser engine's log holds every program a compile ran, each after a "$ command" line. A TeX run
+ *  before the last saw the document unfinished (every citation undefined before BibTeX had run, references
+ *  not yet known): only the last TeX run is kept, with the other programs' (BibTeX's warnings, say). */
+export function lastTexRun(log: string): string {
+  const runs = log.split(/^(?=\$ )/m)
+  const tex = runs.map((r) => /^\$ \S*latex\s/.test(r))
+  const last = tex.lastIndexOf(true)
+  return last < 0 ? log : runs.filter((_, i) => !tex[i] || i === last).join('')
+}
+
 export function parseLog(log: string, files: string[]): Problem[] {
-  const lines = log.split('\n')
+  const lines = lastTexRun(log).split('\n')
   const out: Problem[] = []
   const seen = new Set<string>()
   const add = (p: Problem) => {
