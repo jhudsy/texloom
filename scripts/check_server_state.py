@@ -27,6 +27,7 @@ The kinds of state:
 from __future__ import annotations
 
 import ast
+import re
 import sys
 from pathlib import Path
 
@@ -100,6 +101,7 @@ ROUTES = {
     "GET /ws/{project}": "project", "PUT /blob/{project}/{id}": "project", "GET /blob/{project}/{id}": "project",
     "DELETE /blob/{project}/{id}": "project",
     "GET /api/info": "any", "GET /api/health": "any", "GET /metrics": "any", "POST /api/code": "any", "GET /api/arxiv/{id}": "any", "GET /admin": "any",
+    "POST /api/changed": "any",
     "GET /api/list/{id}": "any", "PUT /api/list/{id}": "any", "DELETE /api/list/{id}": "any",  # compare-and-swap in the database
     "GET /texlive/{year}/{fmt}/{name}": "any", "GET /texlive/{year}/v2/{fmt}/{name}": "any", "STATIC /core": "any", "GET /": "any", "STATIC /": "any",
 }
@@ -131,13 +133,15 @@ def found_state() -> set[str]:
 
 
 def found_routes() -> set[str]:
-    tree = ast.parse((SERVER / "app.py").read_text())
+    """The addresses app.py and texlive.py (its routes()) add, a {part:regex} written as {part}."""
     out = set()
-    for n in ast.walk(tree):
-        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr.startswith("add_") \
-                and n.args and isinstance(n.args[0], ast.Constant) and isinstance(n.args[0].value, str):
-            verb = n.func.attr.removeprefix("add_").upper()
-            out.add(f"{verb} {n.args[0].value}")
+    for f in ("app.py", "texlive.py"):
+        for n in ast.walk(ast.parse((SERVER / f).read_text())):
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr.startswith("add_") \
+                    and n.args and isinstance(n.args[0], ast.Constant) and isinstance(n.args[0].value, str):
+                verb = n.func.attr.removeprefix("add_").upper()
+                path = re.sub(r"{(\w+):[^/]*}", r"{\1}", n.args[0].value)
+                out.add(f"{verb} {path}")
     return out
 
 
