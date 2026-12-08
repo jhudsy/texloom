@@ -15,8 +15,8 @@
   them all; ⌘/Ctrl-click and ⇧-click select cards; Select in text picks up the comments on the
   editor's selection; the bar's actions resolve and accept as one change, undone in one step.
 - Last changed: a comment changes when the start page says the project last changed, as an edit does.
-- Mentions (issue #3): typing @ in a reply offers the project's collaborators (those who have only
-  edited too), and Enter puts the
+- Mentions (issue #3): typing @ in a reply offers the project's collaborators (and those in the
+  project now, not the names edits were made under), and Enter puts the
   name in without sending the reply; a comment naming you gets an @ count on the Review tab, which
   shows just those.
 - Mentions on the start page (issue 60): a collaborator's comment naming you, made while you weren't
@@ -509,15 +509,19 @@ def mentions(s: webcheck.Session) -> None:
     page.keyboard.press("Enter")  # now it sends
     page.wait_for_timeout(400)
     s.check("the next Enter sends it", page.locator(".rreply").count() == 1)
-    # someone who has only edited, through a shared edit link ("who wrote this" has their name)
-    page.evaluate("() => window.__texloom.r.clients.set('4242', 'Bruno Silva')")
+    # someone here now who hasn't commented (a shared edit link), and an AI agent here: only the person
+    other = collaborator(s, page)
+    other.evaluate("() => __texloom.r.awareness.setLocalStateField('user', { name: 'Bruno Silva', color: '#336699' })")
+    page.evaluate("() => window.__texloom.r.clients.set('4242', 'Claude (checking compile)')")  # (edits made under a name: not offered)
+    page.wait_for_function("() => [...__texloom.r.awareness.getStates().values()].some((x) => x?.user?.name === 'Bruno Silva')", timeout=10000)
     reply.click()
-    page.keyboard.type("and @br")
+    page.keyboard.type("and @")
     page.wait_for_selector(".mention-menu", timeout=3000)
     offered = page.eval_on_selector_all(".mention-choice", "cs => cs.map(c => c.textContent)")
-    s.check("and those who have only edited", offered == ["@Bruno Silva"], offered)
+    s.check("and those here now, not the names edits were made under", "@Bruno Silva" in offered and not any("Claude" in o for o in offered), offered)
     page.keyboard.press("Escape")
     reply.fill("")
+    other.close()
 
     s.check("nothing mentions you yet: no @ on the Review tab", page.locator(".mention-badge").count() == 0)
     add_comments(page, [("main.tex", "MAINEND")])

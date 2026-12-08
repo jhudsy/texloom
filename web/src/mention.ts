@@ -10,10 +10,12 @@ const WORDISH = /[\p{L}\p{N}_]/u
 const ANON = /^anon-\d+$/ // no name given: a new one each visit
 
 /** The project's collaborators by name: its personal links (as granted), everyone who has written a
- *  comment or reply, and everyone who has edited under a name ("who wrote this": an edit link shared
- *  with someone who never commented), without `me` (your names: namesOfMe), unnamed editors (anon-…)
- *  and duplicates (ignoring case), longest first. */
-export function collaborators(r: Pick<Replica, 'members' | 'clients'>, items: Item[], me: string | string[] = ''): string[] {
+ *  comment or reply, and the people in the project now (someone given a shared edit link who hasn't
+ *  commented; not AI agents), without `me` (your names: namesOfMe), unnamed ones (anon-…) and
+ *  duplicates (ignoring case), longest first. (Not the names edits were made under, "who wrote
+ *  this": those are every program's that edits too, an agent's or a folder copy's, and your
+ *  other devices'.) */
+export function collaborators(r: Pick<Replica, 'members' | 'awareness' | 'doc'>, items: Item[], me: string | string[] = ''): string[] {
   const mine = new Set((Array.isArray(me) ? me : [me]).map((n) => n.trim().toLowerCase()))
   const names = new Map<string, string>()
   const add = (n: unknown) => {
@@ -22,7 +24,7 @@ export function collaborators(r: Pick<Replica, 'members' | 'clients'>, items: It
   }
   r.members.forEach((m) => add(m?.name))
   for (const it of items) { add(it.by); for (const rp of it.replies) add(rp.by) }
-  r.clients.forEach(add)
+  r.awareness.getStates().forEach((st, id) => { if (id !== r.doc.clientID && st?.user && !st.user.agent) add(st.user.name) })
   return [...names.values()].sort((a, b) => b.length - a.length || a.localeCompare(b))
 }
 
