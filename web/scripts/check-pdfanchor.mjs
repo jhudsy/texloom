@@ -117,6 +117,24 @@ for (const [y, want] of [[95, '1:112:72-97'], [119, '1:136:72-97']]) {
   const got = covered(anchorInPdf('tight', twicePage, { page: 1, x: 72, y, w: 330, h: 24 }, only))
   check(`nothing more around it to tell them apart: the copy nearest SyncTeX's box (${y})`, got === want, `got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`)
 }
+// A comment on no words, a symbol (\\triangle): between the words either side of it in the source, next to
+// each other in the PDF (or with a word the symbol made between them: α), not the whole line SyncTeX names;
+// where the PDF's text has nothing there, a mark at that place.
+const sym = 'looks for $R\'\\subseteq A\\times A$ minimising $|R\\,\\triangle\\,R\'|$ such that $T\\in\\sigma(\\langle A,R\'\\rangle)$ and $\\alpha$ holds.\n'
+const symPage = (s) => [{ page: 1, runs: [run(s, 72, 100, true)] }]
+const symLine = 'looks for R′ ⊆ A × A minimising |R △ R′| such that T ∈ σ(⟨A, R′⟩) and α holds.'
+const on = (what) => { const k = sym.indexOf(what); return [sym.slice(k, k + what.length), [sym.slice(0, k), sym.slice(k + what.length)]] }
+const lineBox = { page: 1, x: 72, y: 95, w: 400, h: 12 }
+for (const [what, page, want] of [
+  ['\\triangle', symPage(symLine), '1:100:247-252'],
+  ['\\alpha', symPage(symLine), '1:100:422-427'],
+  ['\\triangle', symPage(symLine.replace('△ ', '')), '1:100:247-249'], // not in the PDF's text: a mark
+]) {
+  const [source, around] = on(what)
+  const got = covered(anchorInPdf(source, page, lineBox, around))
+  check(`a symbol: ${what}${page[0].runs[0].str.includes('△') ? '' : ', not in the PDF’s text'}`, got === want, `got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`)
+}
+check('a symbol without the source around it: not placed (its line instead)', anchorInPdf('\\triangle', symPage(symLine), lineBox) === null, 'placed')
 check('a comment on words not in the PDF still falls back', anchorInPdf('\\label{sec:x}', paperPage, para, aroundOf(paper.indexOf('Many'), 0)) === null, 'found')
 
 // A double-click in a Beamer frame: SyncTeX gives the \end{frame} line for everything in it (what
@@ -173,4 +191,4 @@ check('a nested environment of the same name', nb && nested.slice(nb.from, nb.to
 check('words not in the frame', clickInSource(slides, environmentEnding(slides, 10), ['nothing', 'like', 'this'], 1) === null, 'found')
 check('a click far from any text', wordsAt(slide, 20, 300) === null, 'found words')
 
-report('pdfanchor', bad, `pdfanchor: all ${cases.length + 2 + pdfCases.length + 8 + clickCases.length + 6} cases found where they should be`)
+report('pdfanchor', bad, `pdfanchor: all ${cases.length + 2 + pdfCases.length + 12 + clickCases.length + 6} cases found where they should be`)

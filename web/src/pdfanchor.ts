@@ -270,6 +270,25 @@ function inContext(want: string[], [before, after]: [string, string], have: Word
   return found
 }
 
+/** A comment on no words (a symbol, \\triangle say): where it is in the PDF's text, from the words
+ *  either side of it in the source, found next to each other (or with a word or two between, which
+ *  the symbol may have made: α) and in one place only, as inContext finds them. The characters
+ *  between those words, or null. */
+function between([before, after]: [string, string], have: Word[], near: number): { from: number; to: number } | null {
+  const bw = sourceWords(before).map((w) => w.w), aw = sourceWords(after).map((w) => w.w)
+  let found: { from: number; to: number } | null = null
+  for (let k = CONTEXT; k <= MAX_CONTEXT; k *= 2) {
+    const b = bw.slice(-k), a = aw.slice(0, k)
+    if (!b.length || !a.length) break
+    const f = fit([...b, ...a], have, near, false)
+    const x = f?.pairs[b.length - 1] ?? -1, y = f?.pairs[b.length] ?? -1
+    if (!f || x < 0 || y <= x || y - x > 3) break // the words either side not found, or not next to each other
+    found = { from: have[x].to, to: have[y].from }
+    if (f.ties <= 1 || (b.length < k && a.length < k)) break
+  }
+  return found
+}
+
 const NONE: TextRun = { str: '', x: 0, y: 0, w: 0, h: 0, eol: false } // (between pages)
 
 /** Where the words of `source` (LaTeX: a comment's text) are on `pages`: a box over each line of
@@ -284,7 +303,7 @@ const NONE: TextRun = { str: '', x: 0, y: 0, w: 0, h: 0, eol: false } // (betwee
  *  to tell the copies apart (see inContext). */
 export function anchorInPdf(source: string, pages: { page: number; runs: TextRun[] }[], near: PdfBox | null, around?: [string, string]): PdfBox[] | null {
   const want = sourceWords(source).map((w) => w.w).slice(0, 300)
-  if (!want.length || (!near && want.length < 3)) return null
+  if (want.length ? !near && want.length < 3 : !around) return null
   // the pages' text as one string, each character knowing its run
   let text = ''
   const owner: { page: number; run: TextRun; i: number }[] = []
@@ -304,13 +323,27 @@ export function anchorInPdf(source: string, pages: { page: number; runs: TextRun
     const k = have.findIndex((w) => { const o = owner[w.from]; return o.page > near.page || (o.page === near.page && o.run.y + o.run.h >= near.y) })
     if (k >= 0) at = have[k].from
   }
-  const f = (around && inContext(want, around, have, at)) || fit(want, have, at, false)
-  if (!f) return null
+  let from: number, to: number
+  if (!want.length) { // no words (\triangle, $\le$): what is between the words either side of it
+    const g = around && between(around, have, at)
+    if (!g) return null
+    ;({ from, to } = g)
+    while (from < to && /\s/.test(text[from])) from++
+    while (to > from && /\s/.test(text[to - 1])) to--
+    if (from === to) { // nothing there in the PDF's text: a mark where it would be
+      const { page, run, i } = owner[Math.max(0, from - 1)]
+      return run.str.length ? [{ page, x: run.x + (run.w * Math.min(i + 1, run.str.length)) / run.str.length, y: run.y, w: 2, h: run.h }] : null
+    }
+  } else {
+    const f = (around && inContext(want, around, have, at)) || fit(want, have, at, false)
+    if (!f) return null
+    from = have[f.lo].from; to = have[f.hi].to
+  }
   // a box per line: the characters' share of their run's width
   const boxes: PdfBox[] = []
-  for (let c = have[f.lo].from; c < have[f.hi].to; c++) {
+  for (let c = from; c < to; c++) {
     const { page, run, i } = owner[c]
-    if (i >= run.str.length || !run.str.length) continue
+    if (i >= run.str.length || !run.str.length || /\s/.test(text[c])) continue
     const x = run.x + (run.w * i) / run.str.length, w = run.w / run.str.length
     const last = boxes[boxes.length - 1]
     if (last && last.page === page && Math.abs(last.y - run.y) < run.h / 2 && x <= last.x + last.w + run.h) {
