@@ -1,4 +1,4 @@
-"""TeX Live files on demand for the in-browser TeX engine (/texlive/<year>/<format>/<name>).
+"""TeX Live files on demand for the in-browser TeX engine (/texlive/<year>/v2/<format>/<name>).
 
 The engine (texlyre-busytex) asks for any file it can't find locally as
 GET <endpoint>/<kpathsea format number>/<file name>; a 200 response is the file, a 404 a
@@ -16,7 +16,7 @@ redirector, then any configured); a checksum mismatch means a mirror holds a dif
 version of the package, and if every mirror differs the index is refreshed.
 
     texloom-server --texlive DIR --texlive-init     # once (and to refresh): build the index
-    texloom-server --texlive DIR …                  # serve /texlive/<year>/…
+    texloom-server --texlive DIR …                  # serve /texlive/<year>/v2/…
 """
 
 from __future__ import annotations
@@ -492,9 +492,8 @@ class TexLive:
 
     # --- HTTP ------------------------------------------------------------------------
     def routes(self, app: web.Application) -> None:
-        """/texlive/<year>/[v2/]<format>/<name> (v2: see info). A name may have folders in it (markdown.sty's
-        \\input markdown/markdown): the format, digits, keeps v2/ from being taken for one."""
-        app.router.add_get(r"/texlive/{year}/{fmt:\d{1,3}}/{name:.+}", self.handle)
+        """/texlive/<year>/v2/<format>/<name> (v2: see info). A name may have folders in it (markdown.sty's
+        \\input markdown/markdown)."""
         app.router.add_get(r"/texlive/{year}/v2/{fmt:\d{1,3}}/{name:.+}", self.handle)
 
     async def handle(self, request: web.Request) -> web.StreamResponse:
@@ -542,6 +541,6 @@ class TexLive:
 
     def info(self) -> dict | None:
         # v2: responses name their package's font maps (X-TeXLive-Maps). A new path, since browsers keep the files
-        # they fetched (the URL names the release): those from before would be used without it. /texlive/<year>/… is
-        # still served, to open copies of the app from before.
+        # they fetched (the URL names the release): those from before would be used without it. /texlive/<year>/…
+        # without v2 is no longer served (2026-12-08): every web app open since asks for v2.
         return {"endpoint": f"/texlive/{YEAR}/v2", "year": YEAR} if self.ready else None

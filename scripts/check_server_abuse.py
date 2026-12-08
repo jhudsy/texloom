@@ -175,9 +175,9 @@ async def texlive(tmp: Path) -> None:
     app = web.Application()
     tl.routes(app)
     async with TestClient(TestServer(app)) as c:
-        r = await c.get(f"/texlive/{YEAR}/26/secret.toml")
+        r = await c.get(f"/texlive/{YEAR}/v2/26/secret.toml")
         check("a file outside the cache isn't served", r.status == 404 and "SECRET" not in await r.text(), r.status)
-        r = await c.get(f"/texlive/{YEAR}/{'9' * 5000}/a.sty")
+        r = await c.get(f"/texlive/{YEAR}/v2/{'9' * 5000}/a.sty")
         check("a format number too long to read is just a miss", r.status == 404, r.status)
 
 
@@ -203,13 +203,15 @@ async def texlive_maps(tmp: Path) -> None:
         r = await c.get(f"/texlive/{YEAR}/v2/3/fonty")
         check("a font's file names its package's maps", r.status == 200 and r.headers.get("X-TeXLive-Maps") == "Fonty.map FontyMixed.map",
               (r.status, r.headers.get("X-TeXLive-Maps")))
+        r = await c.get(f"/texlive/{YEAR}/v2/26/plain.sty")
+        check("a package without maps names none", r.status == 200 and "X-TeXLive-Maps" not in r.headers, r.status)
         r = await c.get(f"/texlive/{YEAR}/26/plain.sty")
-        check("a package without maps names none (and the path from before still works)", r.status == 200 and "X-TeXLive-Maps" not in r.headers, r.status)
+        check("the address from before v2 isn't served", r.status == 404, r.status)
         # \input markdown/markdown (markdown.sty): a name with a folder in it, as the engine sends it (encodeURIComponent)
         r = await c.get(f"/texlive/{YEAR}/v2/26/markdown%2Fmarkdown")
         check("a name with a folder in it is the file in a folder ending so", r.status == 200 and await r.text() == "tex/generic/markdown/markdown.tex",
               (r.status, await r.text()))
-        r = await c.get(f"/texlive/{YEAR}/26/other/markdown.tex")
+        r = await c.get(f"/texlive/{YEAR}/v2/26/other/markdown.tex")
         check("and not another of that name", r.status == 200 and await r.text() == "tex/generic/other/markdown.tex", r.status)
         r = await c.get(f"/texlive/{YEAR}/v2/26/nowhere%2Fmarkdown")
         check("a folder it isn't in is a miss", r.status == 404, r.status)
@@ -254,9 +256,9 @@ async def texlive_fetches(tmp: Path) -> None:
     tl.routes(app)
     async with TestClient(TestServer(app)) as c:
         for i in range(7):
-            await c.get(f"/texlive/{YEAR}/26/p{i}.sty", headers={"X-Real-IP": f"2001:db8:5:6::{i + 1}"})
+            await c.get(f"/texlive/{YEAR}/v2/26/p{i}.sty", headers={"X-Real-IP": f"2001:db8:5:6::{i + 1}"})
         check("one /64 can't have every package fetched (5 of 200 MB, of 7 asked for)", len(tried) == 5, len(tried))
-        await c.get(f"/texlive/{YEAR}/26/p7.sty", headers={"X-Real-IP": "2001:db8:5:7::1"})
+        await c.get(f"/texlive/{YEAR}/v2/26/p7.sty", headers={"X-Real-IP": "2001:db8:5:7::1"})
         check("another address still can", len(tried) == 6, len(tried))
 
 
