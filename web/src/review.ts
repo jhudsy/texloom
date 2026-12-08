@@ -419,6 +419,8 @@ export interface ReviewHost {
   /** Suggest mode: typing in the editor makes suggestions. */
   suggesting: { on(): boolean; set(on: boolean): void; watch(f: () => void): void }
   userName: () => string
+  /** The names a mention of you may use (namesOfMe): yours, and those before it. */
+  mentionNames?: () => string[]
   selection: () => { file: string; from: number; to: number; text: string } | null
   reveal: (file: string, from: SharedPos, to: SharedPos) => void
 }
@@ -700,7 +702,7 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
       : it.outcome === 'accepted' ? t('Accepted while you were replying: your reply can still be sent.')
       : it.outcome === 'rejected' ? t('Rejected while you were replying: your reply can still be sent.') : t('Withdrawn while you were replying: your reply can still be sent.')
     const open = !it.resolved && !gone
-    return h('div', { class: `rcard ${it.kind}${it.merge ? ' merge' : ''} ${gone ? 'gone' : cut ? 'interrupted' : it.resolved ? 'resolved' : ''} ${it.id === focused ? 'focused' : ''}${selected.has(it.id) ? ' selected' : ''}${mentionsMe(it, host.userName()) ? ' mentions-me' : ''}`, 'data-id': it.id,
+    return h('div', { class: `rcard ${it.kind}${it.merge ? ' merge' : ''} ${gone ? 'gone' : cut ? 'interrupted' : it.resolved ? 'resolved' : ''} ${it.id === focused ? 'focused' : ''}${selected.has(it.id) ? ' selected' : ''}${mentionsMe(it, host.mentionNames?.() ?? host.userName()) ? ' mentions-me' : ''}`, 'data-id': it.id,
       'aria-selected': host.writable && !it.resolved ? String(selected.has(it.id)) : null },
       h('div', { class: 'rhead', onclick: () => { anchor = it.id; go() }, title: found ? t('Show in the editor') : t('The text it referred to was deleted') },
         h('span', { class: 'rkind' }, it.merge ? t('⚠ Check merge') : it.kind === 'comment' ? t('💬 Comment') : t('✎ Suggestion')),
@@ -727,7 +729,7 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
       else if (r.review.has(id)) see(id) // (as last seen, for putting it back)
     }
     const gone = [...replies.keys()].filter(deleted).map((id) => replies.get(id)!.was!.item)
-    const items = [...allItems(r).filter((i) => (showResolved || !i.resolved || interrupted(i)) && (!onlyMine || mentionsMe(i, host.userName()))), ...gone]
+    const items = [...allItems(r).filter((i) => (showResolved || !i.resolved || interrupted(i)) && (!onlyMine || mentionsMe(i, host.mentionNames?.() ?? host.userName()))), ...gone]
     // in the order the document reads (following \\input), not by file name, with the comments being written
     // among them, where each will be once saved (after any on the same spot); one whose text has gone, at the
     // end of its file

@@ -179,6 +179,10 @@ async def steps(url: str, tmp: Path) -> list:
     await store.append(a, b"and another", b"s" * 64)
     later = await store.db.fetchval("SELECT at FROM changed WHERE project=$1", a)
     ok(again == 1 and later > time.time() - 60, "a project's last change is written at most once a minute, not on every keypress")
+    told = await store.changed_at([a, b, c, a])
+    used = await store.db.fetchval("SELECT bytes FROM usage WHERE project=$1", a)
+    ok(note("told", sorted(told)) == sorted([a, c]) and told[a] == (later, used) and used > 0,
+       "link holders are told when a project last changed, and its size (not one deleted)")
     ok(note("admin", (modes, sorted((p, o) for p, _, o, _, _ in projects), sorted((x, v, n) for x, v, n, _ in apps), snaps))
        == ({c: False}, sorted([(a, OWNER), (d, OTHER)]), [("desktop", "0.4.50", 1), ("web", "0.4.51", 2)], {a: 500}),
        "the admin page's rows: modes, projects, app versions, snapshot sizes")

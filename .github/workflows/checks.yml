@@ -39,6 +39,8 @@ jobs:
         run: uv run python scripts/check_settings.py
       - name: Comment authors can't fake the verified mark (security review)
         run: uv run python scripts/check_comment_names.py
+      - name: "@mentions of you under names you went by before (issue 60): the app, texloom comments, the language server"
+        run: uv run python scripts/check_past_names.py
       - name: Compiles can't carry files from outside the project into the PDF (skips without TeX; security review)
         run: uv run python scripts/check_confine.py
       - name: Positions can't be mixed up (textpos, mypy)

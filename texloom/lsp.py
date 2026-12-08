@@ -31,9 +31,9 @@ from pathlib import Path
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
-from .comments import Comment, add, author, md, plain_name, read, reply, resolve
+from .comments import Comment, add, author, md, names_of_me, plain_name, read, reply, resolve
 from .config import browser_link, config_path, load, load_config, side_replica
-from .listsync import name_in
+from .listsync import name_in, names_in
 from .replica import Replica
 from .textpos import length_u16
 
@@ -93,6 +93,7 @@ class Lsp:
         self.folder = folder
         self.replica: Replica | None = None
         self.name = ""
+        self.my_names: list[str] = []
         self.docs: dict[str, str] = {}  # open buffers by uri
         self.seen: object = None
         self.changed = asyncio.Event()  # the project changed: look again at its comments
@@ -129,6 +130,7 @@ class Lsp:
             return
         keys, server = load(self.folder)
         self.name = name_in(self.folder) or getpass.getuser()
+        self.my_names = [self.name, *names_in(self.folder)]  # (and the past ones: a mention of any is of you)
         self.replica = side_replica("lsp", keys, server, load_config(self.folder)["create_code"] or None)
         self.replica.on_remote = self.remote
         self.tasks += [asyncio.create_task(self.replica.run()), asyncio.create_task(self.watch())]
@@ -198,13 +200,17 @@ class Lsp:
     def comments_in(self, rel: str) -> list[Comment]:
         return [c for c in read(self.replica) if c.file == rel] if self.replica else []
 
+    def mentioned(self) -> list[str]:
+        """The names a mention of you may use (names_of_me): yours, your link's, those before."""
+        return names_of_me(self.replica, self.my_names) if self.replica else self.my_names
+
     def range_of(self, c: Comment, text: str | None) -> dict:
         a, b = self.place(c, text)
         t = text or ""
         return {"start": position(t, a), "end": position(t, b)}
 
     def diagnostic(self, c: Comment, text: str | None) -> dict:
-        mine = c.mentions(self.name)
+        mine = c.mentions(self.mentioned())
         first = (c.text.strip().splitlines() or [""])[0][:160]
         if c.kind == "suggestion":
             msg = f"{who(c.by, c.verified)} suggests: " + (f"“{c.quote[:60]}” → “{first[:60]}”" if c.quote else f"insert “{first[:60]}”")
@@ -242,7 +248,7 @@ class Lsp:
 
     def describe(self, c: Comment, text: str | None) -> dict:
         return {"id": c.id, "kind": c.kind, "by": plain_name(c.by), "verified": c.verified, "at": c.at, "text": c.text, "quote": c.quote,
-                "mentionsMe": c.mentions(self.name), "range": self.range_of(c, text), "placed": c.span is not None,
+                "mentionsMe": c.mentions(self.mentioned()), "range": self.range_of(c, text), "placed": c.span is not None,
                 "replies": [{"by": plain_name(rp.by), "verified": rp.verified, "at": rp.at, "text": rp.text} for rp in c.replies]}
 
     # --- requests

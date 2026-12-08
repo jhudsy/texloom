@@ -167,6 +167,7 @@ const zh: Catalog = {
   'The assistant is working…': '助手正在处理…',
   'The assistant is waiting for you to apply or reject a change': '助手正在等你应用或拒绝一项修改',
   'The assistant has answered': '助手已回复',
+  '{{n}} comments mention you since you last opened it': { other: '自你上次打开以来，有 {{n}} 条评论提到了你' },
   '{{n}} open comments mention you': { other: '有 {{n}} 条未处理的评论提到了你' },
   "This list is on all your devices": "此列表在你的所有设备上",
   "This list is only in this browser": "此列表仅在此浏览器中",

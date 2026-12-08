@@ -48,7 +48,8 @@ import { folderFiles, folderPermission, folderSyncSupported, pickFolder, remembe
 import { applyTemplate, importDialog, TEMPLATES } from './templates'
 import { createOutlinePanel, createSearchPanel, blankNonProse, countWords } from './navigate'
 import { allItems, createReviewPanel, reviewExtension, type ReviewPanel } from './review'
-import { mentionsMe } from './mention'
+import { mentionsMe, namesOfMe } from './mention'
+import { pastNames } from './myname'
 import { suggestMode } from './suggestmode'
 import { quiet, quieted } from './quiet'
 import { openedByApp, appCompiles, inAppKey, APP, UNTITLED, brand, programWhat, onRefresh } from './appinfo'
@@ -75,6 +76,7 @@ export async function openProject(keys: Keys, server: string) {
   r.awareness.setLocalStateField('user', { ...me, colorLight: me.color + '33' })
   if (writable && r.clients.get(String(r.doc.clientID)) !== me.name) r.clients.set(String(r.doc.clientID), me.name) // for "who wrote this"
   autoSave(r, () => me.name)
+  const mentionNames = () => namesOfMe(r, prefs.name, pastNames.get()) // (an anon- name isn't yours to be mentioned by)
   const named = takeString(`texloom.newName.${keys.project}`) // the name given in Create project
   if (named && writable && !r.meta.get('name')) r.meta.set('name', named)
   if (writable && !r.meta.get('name')) r.meta.set('name', UNTITLED)
@@ -251,7 +253,7 @@ export async function openProject(keys: Keys, server: string) {
       onAsk: (ask) => { askAssistant = ask },
     }),
     review: () => (reviewPanel = createReviewPanel({
-      replica: r, writable, userName: () => me.name, selection: () => editor.selection(), suggesting: suggestMode,
+      replica: r, writable, userName: () => me.name, mentionNames, selection: () => editor.selection(), suggesting: suggestMode,
       reveal: revealAt,
     })).el,
     history: () => createHistoryPanel({
@@ -269,7 +271,7 @@ export async function openProject(keys: Keys, server: string) {
   // and, with an @, how many of those mention you (issue #3): click it to see just those
   const countOpen = () => {
     const open = allItems(r).filter((i) => !i.resolved)
-    const n = open.length, mine = open.filter((i) => mentionsMe(i, me.name)).length
+    const names = mentionNames(), n = open.length, mine = open.filter((i) => mentionsMe(i, names)).length
     tabBtns.review.textContent = n ? t('Review ({{n}})', { n }) : t('Review')
     tabBtns.review.title = mine ? tn(mine, '{{n}} open comment mentions you', '{{n}} open comments mention you') : t('Comments and suggested changes')
     if (mine) tabBtns.review.append(h('span', { class: 'mention-badge', onclick: (e: Event) => { e.stopPropagation(); showTab('review'); reviewPanel?.showMentions() } }, `@${mine}`))

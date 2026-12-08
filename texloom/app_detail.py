@@ -102,7 +102,7 @@ class ProjectDetailPart:
         from .replica import Replica
         for d, st in list(self.engine.daemon.states.items()):
             if isinstance(st.replica, Replica):
-                self.engine.submit(counts(st.replica, listsync.name_in(d)), functools.partial(self.got_comments, d))
+                self.engine.submit(counts(st.replica, listsync.names_in(d)), functools.partial(self.got_comments, d))
 
     def got_comments(self, d: Path, res, err) -> None:
         if err or res is None:

@@ -71,7 +71,7 @@ async def _run(d: Path, compile_: bool, once: bool, shell_escape: bool | str, gi
             "confine": cfg["confine"] is not False,
             "label": cfg["label"] or f"latexmk on {platform.node().split('.')[0]}"}
     fs = FolderSync(d, replica, compile_ or cfg["compile"], opts)
-    from .listsync import name_in
+    from .listsync import name_in, names_in
     name = name_in(d) or f"folder copy on {platform.node().split('.')[0]}"
     from .merges import MergeWatch
     merges = MergeWatch(replica, lambda: name, state_dir(d))  # before ingesting: edits made while stopped count as apart
@@ -112,7 +112,7 @@ async def _run(d: Path, compile_: bool, once: bool, shell_escape: bool | str, gi
         await replica.synced.wait()
         while True:
             try:
-                write_overview(d, replica, name)
+                write_overview(d, replica, [name, *names_in(d)])
             except OSError as e:
                 log.debug("comments overview not written: %s", e)
             await asyncio.sleep(OVERVIEW_EVERY)
@@ -120,7 +120,7 @@ async def _run(d: Path, compile_: bool, once: bool, shell_escape: bool | str, gi
         await asyncio.wait_for(replica.synced.wait(), 30)
         await asyncio.sleep(3)  # let acks and peers' replies (relay-only projects) arrive
         from .comments import write_overview
-        write_overview(d, replica, name)
+        write_overview(d, replica, [name, *names_in(d)])
         if bridge:
             async with replica.lock:
                 await fs.write_out()
@@ -153,8 +153,8 @@ def comments_command(a: argparse.Namespace) -> None:
     """`texloom comments DIR` lists from this computer's copy of the project (as up to date as its
     last sync); `reply` and `resolve` connect with a copy of their own, as `texloom mcp` does, so
     they work while the app or `texloom run` is syncing the folder."""
-    from .comments import author, read, reply, resolve
-    from .listsync import name_in
+    from .comments import author, names_of_me, read, reply, resolve
+    from .listsync import name_in, names_in
     act = a.args[0] if a.args[0] in ("reply", "resolve") else "list"
     rest = a.args[1:] if act != "list" else a.args
     if not rest or (act == "reply" and len(rest) < 3) or (act == "resolve" and len(rest) != 2):
@@ -164,7 +164,8 @@ def comments_command(a: argparse.Namespace) -> None:
     name = name_in(d) or getpass.getuser()
     if act == "list":
         r = Replica(state_dir(d), keys, server)
-        items = [c for c in read(r, a.all) if not a.mine or c.mentions(name)]
+        mine = names_of_me(r, [name, *names_in(d)])
+        items = [c for c in read(r, a.all) if not a.mine or c.mentions(mine)]
         if not items:
             print("Nothing open." if not a.mine else f"Nothing mentions @{name}.")
         for c in items:

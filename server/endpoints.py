@@ -10,6 +10,7 @@ import json
 import mmap
 import logging
 import tempfile
+import time
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
@@ -20,6 +21,7 @@ from texloom.crypto import signer
 from .files import FilesError
 from .lists import MAX_LIST, RETIRED, Lists
 from .policy import UNLIMITED, KiB, MiB, Policy
+from .store import CHANGED_EVERY
 from .wire import b64d, blob_id, canonical_id, verify
 
 if TYPE_CHECKING:
@@ -34,6 +36,7 @@ MAX_BLOB = 50 * MiB  # uploaded over HTTP (streamed: see put_blob)
 # client_max_size. Uploads are read a piece at a time and checked against MAX_BLOB instead.
 MAX_BODY = MAX_LIST + 4 * KiB
 MAX_CODE_BODY = 4 * KiB
+MAX_ASKED = 1000  # projects one /api/changed asks about
 UPLOAD_TIME = 600  # seconds an upload may take; slow ones use only a connection and a temporary file
 
 
@@ -281,6 +284,21 @@ class Endpoints:
             raise web.HTTPForbidden(text="bad signature")
         await lists.retire(lid)
         return web.Response(status=204)
+
+    async def changes(self, request: web.Request) -> web.Response:
+        """When each of the projects asked about last changed, and how big it is: {"now", "every", "changed": {id: [at, bytes]}}.
+        For the start page, which looks in those that changed since it last looked (new @mentions; web/src/mentionscan.ts).
+        A project's id already lets anyone fetch its encrypted data and see it change, so this tells them nothing new.
+        `every`: how late a time can be (Store.note_change writes one a minute)."""
+        body = await request.content.read(MAX_ASKED * 50 + 100)
+        try:
+            asked = json.loads(body).get("projects")
+        except (ValueError, AttributeError):
+            raise web.HTTPBadRequest() from None
+        if not isinstance(asked, list) or len(asked) > MAX_ASKED or not all(canonical_id(p) for p in asked):
+            raise web.HTTPBadRequest()
+        got = await self.store.changed_at(list(dict.fromkeys(asked)))
+        return web.json_response({"now": time.time(), "every": CHANGED_EVERY, "changed": {p: [at, n] for p, (at, n) in got.items()}})
 
     async def check_code(self, request: web.Request) -> web.Response:
         body = await request.content.read(MAX_CODE_BODY + 1)

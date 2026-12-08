@@ -12,7 +12,7 @@ import { b64d, b64e } from './crypto'
 import { canon, emptyList, emptySettings, emptyTags, forgetOldRemovals, hmac, ListKey, mergeLists, mergeRegistry, mergeSettings, mergeTags, noSlots, padded, passwordSecret, signPut, slotHash, tidyTags, type ListDoc, type Registry, type SettingsDoc, type Slot, type TagDoc } from './listcore'
 import { projects } from './projects'
 import { creationCode } from './replica'
-import { myName, NAME_CHANGED } from './myname'
+import { myName, NAME_CHANGED, pastNames } from './myname'
 import { zoteroAccount } from './zotero'
 import { githubAccount, otherAccounts } from './github'
 import { dropboxAccount } from './dropbox'
@@ -177,7 +177,7 @@ async function exchangeTags(secret: Uint8Array, list: ListDoc): Promise<boolean>
 // ---- settings: the creation code follows the list -----------------------------------------
 const settingsKey = async (secret: Uint8Array) => ListKey.of(await hmac(secret, 'texloom list settings'))
 
-/** Settings that follow the list: your name, and Zotero and git hosts' accounts, each with when
+/** Settings that follow the list: your name (and those before it), and Zotero and git hosts' accounts, each with when
  *  it was set (one from before that was recorded counts as older than any that was). */
 /** An account (accounts.ts) as a setting: JSON, '' for none. */
 const accountSetting = (s: AccountStore<object>) => ({
@@ -188,6 +188,7 @@ const accountSetting = (s: AccountStore<object>) => ({
 
 const SETTINGS: Record<string, { get(): string; at(): number; set(v: string, at: number): void }> = {
   name: { get: () => myName.get(), at: () => myName.at(), set: (v, at) => myName.set(v, at, true) },
+  pastNames: { get: () => pastNames.text(), at: () => pastNames.at(), set: (v, at) => pastNames.setText(v, at) },
   zotero: accountSetting(zoteroAccount),
   github: accountSetting(githubAccount),
   git: accountSetting(otherAccounts), // GitLab, Gitea and Forgejo accounts

@@ -26,6 +26,7 @@ import { chooseTemplate, type NewProject } from './templates'
 import { quiet } from './quiet'
 import { inAppKey, APP, UNTITLED, brand, refreshProjects, onRefresh } from './appinfo'
 import { getString, readJson, setString } from './store'
+import { newMentions, scanMentions } from './mentionscan'
 
 /** Logos of the Dropbox folder or git repository this browser keeps a project in step with (what it has approved). */
 function keptIn(project: string): HTMLElement[] {
@@ -110,6 +111,21 @@ export function landing() {
     tagline.hidden = !!projects.list().length
     list.replaceChildren(projectList())
   })
+  watchMentions()
+}
+
+/** New @mentions of you (mentionscan.ts): looked for now, when the page is shown again, and every few
+ *  minutes while it is (at most once a minute). */
+function watchMentions() {
+  let last = 0
+  const scan = () => {
+    if (document.hidden || Date.now() - last < 60_000) return
+    last = Date.now()
+    scanMentions(refreshProjects).catch((e) => quiet('mentions are looked for next time', e))
+  }
+  document.addEventListener('visibilitychange', scan)
+  setInterval(scan, 5 * 60_000)
+  scan()
 }
 
 /** Make a project: here, from a template or an import, or from a folder through the desktop app. */
@@ -312,6 +328,7 @@ function projectList(): HTMLElement {
     if (r.modified) meta.push(t('changed {{when}}', { when: whenOpened(r.modified) }))
     if (!r.modified || whenOpened(r.modified) !== whenOpened(r.at)) meta.push(t('opened {{when}}', { when: whenOpened(r.at) }))
     const inApp = keptByApp(r.project)
+    const mentioned = r.deleted ? 0 : newMentions(r)
     return h('li', { class: dupes.has(label) ? 'dupe' : '' },
       h('input', { type: 'checkbox', class: 'pick', 'aria-label': t('Select {{name}}', { name: label }), checked: selected.has(r.project), onchange: (e: any) => {
         if (e.target.checked) selected.add(r.project); else selected.delete(r.project)
@@ -320,6 +337,8 @@ function projectList(): HTMLElement {
       h('div', { class: 'top' },
         h('a', { href: `#p=${r.project}`, class: 'pname', title: r.nick && r.name ? t('{{name}} · others see “{{shared}}” · project code {{code}}', { name: label, shared: r.name, code }) : t('{{name}} · project code {{code}}', { name: label, code }) }, label),
         dupes.has(label) ? h('code', { class: 'pcode', title: t('Project code: derived from this project’s unique ID. Two projects with the same name always have different codes.') }, code) : null,
+        mentioned ? h('a', { class: 'mention-badge', href: `?tab=review&mentions=1#p=${r.project}`,
+          title: tn(mentioned, '{{n}} comment mentions you since you last opened it', '{{n}} comments mention you since you last opened it') }, `@${mentioned}`) : null,
         r.writable ? null : h('span', { class: 'tag ro' }, t('read-only')),
         r.server ? h('span', { class: 'tag away', title: t('Kept on another server, {{server}}: this page syncs it with that server.', { server: r.server }) }, serverName(r.server)) : null,
         ...keptIn(r.project),

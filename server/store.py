@@ -832,6 +832,24 @@ class Store:
                     out[r["project"]] = int(r["seq"])
         return out
 
+    async def changed_at(self, projects: list[str]) -> dict[str, tuple[float, int]]:
+        """When each of these projects last changed (as the admin page has it: up to CHANGED_EVERY late), and how many
+        bytes its data counts for; a project never changed (or deleted) isn't there. For the start page, which looks in
+        the projects that changed since it last looked (for new @mentions)."""
+        out: dict[str, tuple[float, int]] = {}
+        by_group: dict[str, list[str]] = defaultdict(list)
+        for p in projects:
+            by_group[self.group_of(p)].append(p)
+        for name, ps in by_group.items():
+            for i in range(0, len(ps), 500):
+                chunk = ps[i:i + 500]
+                marks = ",".join(f"${n + 1}" for n in range(len(chunk)))
+                for r in await self.groups[name].fetch(
+                        f"SELECT c.project, c.at, COALESCE(u.bytes, 0) AS bytes FROM changed c LEFT JOIN usage u ON u.project = c.project"
+                        f" WHERE c.project IN ({marks})", *chunk):
+                    out[r["project"]] = (float(r["at"]), int(r["bytes"]))
+        return out
+
     async def floor(self, project: str) -> int:
         """Entries up to this sequence number were dropped by eviction."""
         return await self.at(project).calls().fetchval("SELECT seq FROM floor WHERE project=$1", project) or 0

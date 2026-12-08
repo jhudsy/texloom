@@ -828,7 +828,59 @@ def name_in(d: Path) -> str:
 
 
 def remember_name(name: str, at: int | None = None) -> None:
+    was = my_name()[0]
     write_json(_name_file(), {"v": name.strip()[:64], "at": int(time.time() * 1000) if at is None else at}, private=True)
+    if was.strip() and was.strip().lower() != name.strip().lower():
+        _add_past_name(was)
+
+
+MAX_PAST = 20  # as web/src/myname.ts
+
+
+def _past_file() -> Path:
+    return registry.config_dir() / "past-names.json"
+
+
+def _past_setting() -> tuple[str, int]:
+    """The names you went by before, as the list carries them ("pastNames": a JSON list, newest first), and when set."""
+    try:
+        d = json.loads(_past_file().read_text())
+        if isinstance(d, dict) and isinstance(d.get("v"), str) and isinstance(d.get("at"), int):
+            return d["v"], d["at"]
+    except (OSError, ValueError):
+        pass
+    return "", 0
+
+
+def past_names() -> list[str]:
+    """The names you went by before (newest first): a mention of one is still of you (issue 60)."""
+    try:
+        v = json.loads(_past_setting()[0] or "[]")
+    except ValueError:
+        return []
+    return [n for n in v if isinstance(n, str) and n.strip()] if isinstance(v, list) else []
+
+
+def _remember_past(v: str, at: int) -> None:
+    write_json(_past_file(), {"v": v, "at": at}, private=True)
+
+
+def _add_past_name(name: str) -> None:
+    now, out = my_name()[0].strip().lower(), []
+    for n in [name.strip(), *past_names()]:
+        if n.strip().lower() != now and all(n.strip().lower() != o.lower() for o in out):
+            out.append(n.strip())
+    _remember_past(json.dumps(out[:MAX_PAST], ensure_ascii=False), int(time.time() * 1000))
+
+
+def names_in(d: Path) -> list[str]:
+    """Every name a mention of you in a folder's project may use: the one you're shown as there (name_in), the
+    one for every project, and those you went by before."""
+    out: list[str] = []
+    for n in [name_in(d), my_name()[0], *past_names()]:
+        if n.strip() and all(n.strip().lower() != o.lower() for o in out):
+            out.append(n.strip())
+    return out
 
 
 def _origin(s: str) -> str | None:
@@ -1025,6 +1077,9 @@ def _sync_my_settings(key: ListKey, server: str, code: str | None) -> None:
     name, name_at = my_name()
     if name_at:
         local["s"]["name"] = {"v": name, "at": name_at}
+    past, past_at = _past_setting()
+    if past_at:
+        local["s"]["pastNames"] = {"v": past, "at": past_at}
     for origin, c in copies(server).items():
         if _origin(origin) == origin and isinstance(c, dict):
             local["s"][COPY + origin] = {"v": "1" if c.get("on") else "", "at": int(c.get("at", 1))}
@@ -1047,3 +1102,6 @@ def _sync_my_settings(key: ListKey, server: str, code: str | None) -> None:
     got = merged["s"].get("name")
     if got and got != local["s"].get("name") and isinstance(got.get("v"), str) and isinstance(got.get("at"), int):
         remember_name(got["v"], got["at"])
+    got = merged["s"].get("pastNames")
+    if got and got != local["s"].get("pastNames") and isinstance(got.get("v"), str) and isinstance(got.get("at"), int):
+        _remember_past(got["v"], got["at"])

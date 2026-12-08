@@ -33,9 +33,26 @@ export function mentions(text: string, name: string): boolean {
   return false
 }
 
-/** An item whose text or replies mention `me`. */
-export function mentionsMe(it: Item, me: string): boolean {
-  return !!me.trim() && (mentions(it.text, me) || it.replies.some((rp) => mentions(rp.text, me)))
+/** An item whose text or replies mention `me` (a name, or any of several: namesOfMe). */
+export function mentionsMe(it: Item, me: string | string[]): boolean {
+  return (Array.isArray(me) ? me : [me]).some((n) => !!n.trim() && (mentions(it.text, n) || it.replies.some((rp) => mentions(rp.text, n))))
+}
+
+/** The names a mention of you may use in a project (issue 60): your name, the name the owner gave
+ *  your personal link, and the names you went by before (`past`), but not one of those that a
+ *  collaborator's personal link has now (that mention is theirs). */
+export function namesOfMe(r: Pick<Replica, 'members' | 'keys'>, name: string, past: string[]): string[] {
+  const mine = r.keys.memberPub, others = new Set<string>()
+  let granted = ''
+  r.members.forEach((m, pub) => {
+    const n = typeof m?.name === 'string' ? m.name.trim() : ''
+    if (pub === mine) granted = n; else if (n) others.add(n.toLowerCase())
+  })
+  const out: string[] = []
+  for (const n of [name, granted, ...past.filter((p) => !others.has(p.trim().toLowerCase()))]) {
+    if (n.trim() && !out.some((o) => o.trim().toLowerCase() === n.trim().toLowerCase())) out.push(n.trim())
+  }
+  return out
 }
 
 /** Typing `@` in `area` offers the names that start with what follows it; ↑/↓ choose, Enter or Tab

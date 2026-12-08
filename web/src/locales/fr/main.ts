@@ -167,6 +167,7 @@ const fr: Catalog = {
   'The assistant is working…': 'L’assistant travaille…',
   'The assistant is waiting for you to apply or reject a change': 'L’assistant attend que vous appliquiez ou refusiez une modification',
   'The assistant has answered': 'L’assistant a répondu',
+  '{{n}} comments mention you since you last opened it': ['{{n}} commentaire vous mentionne depuis votre dernière ouverture', '{{n}} commentaires vous mentionnent depuis votre dernière ouverture'],
   '{{n}} open comments mention you': ['{{n}} commentaire ouvert vous mentionne', '{{n}} commentaires ouverts vous mentionnent'],
   "This list is on all your devices": "Cette liste est sur tous vos appareils",
   "This list is only in this browser": "Cette liste n’est que dans ce navigateur",

@@ -18,6 +18,9 @@
 - Mentions (issue #3): typing @ in a reply offers the project's collaborators, and Enter puts the
   name in without sending the reply; a comment naming you gets an @ count on the Review tab, which
   shows just those.
+- Mentions on the start page (issue 60): a collaborator's comment naming you, made while you weren't
+  in the project, puts @1 on its row (the start page looks in projects the server says changed,
+  without showing you as there); it opens the project on your mentions, and opening it clears it.
 
     cd web && npm run build && cd ..
     uv run --extra server --with playwright python scripts/check_web_review.py
@@ -523,6 +526,41 @@ def mentions(s: webcheck.Session) -> None:
     page.close()
 
 
+def start_page_mentions(s: webcheck.Session) -> None:
+    page = s.project(PAPER)  # as "Tester"
+    page.wait_for_timeout(500)
+    page.goto(s.urls["texloom"] + "/")
+    row = page.locator("ul.recent li").first
+    row.wait_for(timeout=10000)
+    page.wait_for_function("() => !!localStorage.getItem('texloom.mentionsSeen')", timeout=30000)  # looked in once
+    s.check("nothing mentions you: no @ on the start page", row.locator(".mention-badge").count() == 0)
+    other = collaborator(s, page)
+    add_comments(other, [("main.tex", "MAINEND")])
+    other.locator(".review-list .rreply-in").last.click()
+    other.keyboard.type("@Tester can you check this")
+    other.keyboard.press("Escape")
+    other.keyboard.press("Enter")
+    other.wait_for_timeout(1500)
+    present = other.evaluate("() => [...__texloom.r.awareness.getStates().values()].filter((x) => x?.user).length")
+    page.reload()
+    badge = page.locator("ul.recent li .mention-badge")
+    badge.first.wait_for(timeout=30000)
+    s.check("a comment naming you, made while you were away, puts @1 on the project's row", badge.inner_text() == "@1", badge.all_inner_texts())
+    s.check("looking in didn't show you as there", other.evaluate(
+        "() => [...__texloom.r.awareness.getStates().values()].filter((x) => x?.user).length") == present == 1, str(present))
+    badge.click()
+    page.wait_for_function("() => window.__texloom?.r?.synced", timeout=60000)
+    page.wait_for_timeout(800)
+    shown = page.eval_on_selector_all(".review-list .rquote", "qs => qs.map(q => q.textContent.trim())")
+    s.check("it opens the project on the comments that mention you", shown == ["MAINEND"], shown)
+    page.goto(s.urls["texloom"] + "/")
+    page.locator("ul.recent li").first.wait_for(timeout=10000)
+    page.wait_for_timeout(1500)
+    s.check("opening the project cleared it", page.locator("ul.recent li .mention-badge").count() == 0)
+    other.close()
+    page.close()
+
+
 def last_changed(s: webcheck.Session) -> None:
     start = 1_796_678_700_000
     page = s.project(PAPER, at=start)
@@ -548,5 +586,6 @@ if __name__ == "__main__":
         drafts(s)
         several(s)
         mentions(s)
+        start_page_mentions(s)
         last_changed(s)
     s.done()
