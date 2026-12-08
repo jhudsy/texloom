@@ -4,7 +4,8 @@ the real engine (tex-assets/, deploy/patch-busytex.py "earlier files").
 
 After an ordinary edit one TeX run is enough. After edits that move numbers, citations and pages about, or that leave a
 kept file out of date (a package taken out that wrote to the .aux), the PDF reads exactly as one compiled from scratch,
-with nothing unresolved. An error is reported as before, and the compile after it is right again.
+with nothing unresolved. An error still makes the PDF (TeX goes on, as on a computer), marked as having errors, and
+the compile after it is right again.
 
     cd web && npm run build && cd ..
     uv run --extra server --with playwright --with pypdf python scripts/check_web_compile.py
@@ -93,8 +94,11 @@ def main() -> None:
 
         # an error, then the fix
         edit("Edited.", "Edited. \\undefinedmacro")
-        _, _, ok = compile_once(page)
-        s.check("an error still fails the compile", not ok)
+        _, _, made = compile_once(page)
+        latest = page.evaluate("() => __texloom.r.out.get('latest')")
+        s.check("an error: TeX goes on, the PDF is made and shown marked as having errors, as on a computer",
+                made and latest.get("ok") is False and "✗" in page.locator(".pdfinfo").inner_text() and "Edited." in text_of(page),
+                f"{made} {latest.get('ok')} {page.locator('.pdfinfo').inner_text()!r}")
         edit("\\undefinedmacro", "")
         same_as_fresh("fixed, the next compile is right")
 

@@ -115,11 +115,12 @@ export function requestedFiles(files: Map<string, string | Uint8Array>): string[
   return [...out].filter((n) => !local.has(n))
 }
 
-/** The engine when the project hasn't chosen one. ctex, xeCJK and fontspec can't work on pdfLaTeX,
- *  where they stop with an error that doesn't say what to do; markdown and luacode need Lua (on
- *  pdfLaTeX markdown would run Lua through shell escape, which no engine here has). */
-export function defaultEngine(files: Map<string, string | Uint8Array>): 'lualatex' | 'xelatex' | 'pdflatex' {
-  const asked = requestedFiles(files)
+/** The engine for `main` when the project hasn't chosen one, from the files it uses (not another document's in the
+ *  project: slides with fontspec don't make the paper beside them XeLaTeX). ctex, xeCJK and fontspec can't work on
+ *  pdfLaTeX, where they stop with an error that doesn't say what to do; markdown and luacode need Lua (on pdfLaTeX
+ *  markdown would run Lua through shell escape, which no engine here has). */
+export function defaultEngine(files: Map<string, string | Uint8Array>, main: string): 'lualatex' | 'xelatex' | 'pdflatex' {
+  const asked = requestedFiles(new Map(usedFiles(files, main).flatMap((p) => { const v = files.get(p); return v === undefined ? [] : [[p, v] as const] })))
   if (asked.some((n) => /^(?:markdown|luacode)\.sty$/.test(n))) return 'lualatex'
   return asked.some((n) => /^(?:ctex(?:art|rep|book|beamer)?|xeCJK|fontspec)\.(?:cls|sty)$/.test(n)) ? 'xelatex' : 'pdflatex'
 }
@@ -234,7 +235,8 @@ export function stopBrowserCompile() {
   job.stop(new CompileStopped())
 }
 
-type CompileResult = { pdf: Uint8Array | null; log: string; synctex: Uint8Array | null; bbl: string | null }
+/** `pdf` is what TeX made, errors or not (TeX goes on past an error, as on a computer); `errors`: whether it had any. */
+type CompileResult = { pdf: Uint8Array | null; errors: boolean; log: string; synctex: Uint8Array | null; bbl: string | null }
 type CompileOptions = { engine?: string; bib?: string; fresh?: boolean; project?: string }
 
 /** What the last successful compile of a document made (.aux, .toc, .bbl, …), given to the next one with the project:
@@ -338,7 +340,7 @@ async function compiling(
       const f = made.find((f) => f.path === main.replace(/\.tex$/i, '.bbl'))
       if (f) bbl = typeof f.content === 'string' ? f.content : new TextDecoder().decode(f.content)
     }
-    return { pdf: res.success && res.pdf ? res.pdf : null, log, synctex: res.synctex ?? null, bbl }
+    return { pdf: res.pdf?.length ? res.pdf : null, errors: !res.success, log, synctex: res.pdf?.length ? res.synctex ?? null : null, bbl }
   } catch (e) {
     if (e instanceof CompileStopped || mine.stopped || !mine.inEngine) throw e
     // after an abort the engine's memory is left broken: every later compile would fail ("Assertion failed: mitem == NULL")

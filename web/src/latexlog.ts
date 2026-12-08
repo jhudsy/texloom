@@ -57,6 +57,8 @@ export function parseLog(log: string, files: string[]): Problem[] {
     const fle = /^(\.?\/?[^:\s][^:]*\.(?:tex|sty|cls|bib|ltx|bbl)):(\d+): (.*)$/.exec(line)
     if (/==> Fatal error occurred|^! Emergency stop/.test(line)) { /* summary noise, not a problem */ }
     else if (fle) add({ severity: 'error', file: toProject(fle[1], files), line: +fle[2], message: fle[3].trim() })
+    // the engine's own fatal errors: "!pdfTeX error: /bin/busytex (file bbm10): Font bbm10 at 600 not found"
+    else if (/^!(?:pdf|Lua|Xe)TeX error:/.test(line)) add({ severity: 'error', file: null, line: null, message: line.slice(1).replace(/: \S+ \(file /, ': (file ').trim() })
     else if (line.startsWith('! ')) {
       let lineNo: number | null = null
       for (let j = i + 1; j < Math.min(lines.length, i + 12); j++) {

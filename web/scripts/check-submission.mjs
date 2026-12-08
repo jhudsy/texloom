@@ -1,8 +1,9 @@
 // Checks web/src/submission.ts, the arXiv / journal .zip: which files go in, comment stripping,
-// merging into one .tex, and the main file's folder becoming the top level.
+// merging into one .tex, and the main file's folder becoming the top level. And the engine a document compiles with
+// when none is chosen (src/compile.ts defaultEngine), from the files it uses.
 import { load, report } from './lib.mjs'
 
-const [{ submission, needsBbl, stripTexComments }] = await load('src/submission.ts')
+const [{ submission, needsBbl, stripTexComments }, { defaultEngine }] = await load('src/submission.ts', 'src/compile.ts')
 
 const bad = []
 const eq = (what, got, want) => { if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(`${what}:\n  got  ${JSON.stringify(got)}\n  want ${JSON.stringify(want)}`) }
@@ -86,6 +87,15 @@ eq('blank lines stay (paragraphs)', strip('a\n\n% c\n\nb'), 'a\n\n\nb')
   eq('biblatex keeps its .bbl', [...bl.files.keys()].sort(), ['main.bbl', 'main.tex'])
   const sub = zipped({ 'main.tex': '\\subfile{s}', 's.tex': '\\documentclass[main]{subfiles}\n\\begin{document}\nS\n\\end{document}\n' }, 'main.tex', null, { stripComments: false, oneFile: true })
   eq('a subfile’s body is merged', sub.files.get('main.tex'), '\nS\n')
+}
+
+{
+  const doc = (body) => `\\documentclass{article}\n${body}\n\\begin{document}\nx\n\\end{document}\n`
+  const files = new Map(Object.entries({ 'paper.tex': doc('\\usepackage{mystyle}'), 'mystyle.sty': '\\RequirePackage{markdown}',
+    'slides.tex': doc('\\usepackage{fontspec}'), 'cjk/main.tex': doc('\\usepackage{xeCJK}'), 'plain.tex': doc('') }))
+  eq('engine: a package the document loads through its own .sty', defaultEngine(files, 'paper.tex'), 'lualatex')
+  eq('engine: fontspec', defaultEngine(files, 'slides.tex'), 'xelatex')
+  eq('engine: not from another document in the project', defaultEngine(files, 'plain.tex'), 'pdflatex')
 }
 
 report('submission', bad, 'submission: all cases agree')

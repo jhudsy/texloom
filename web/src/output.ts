@@ -403,20 +403,21 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
       if (stopped) throw new CompileStopped()
       showProgress({ phase: 'download', percent: 0 })
       const res = await compileInBrowser(files, main,
-        { engine: r.meta.get('engine') || defaultEngine(files), bib: r.meta.get('bib') || 'auto', fresh: fromScratch, project: r.keys.project }, (p) => showProgress(p))
+        { engine: r.meta.get('engine') || defaultEngine(files, main), bib: r.meta.get('bib') || 'auto', fresh: fromScratch, project: r.keys.project }, (p) => showProgress(p))
       const secs = ((performance.now() - t0) / 1000).toFixed(1)
       const another = main !== mainFile(r) // shown here only: collaborators keep the main document
       pdfName = another ? main.slice(main.lastIndexOf('/') + 1).replace(/\.[^.]+$/, '') : null
       showingOther = another ? main : null
       if (!another) newer.hidden = true
-      show(res.pdf, res.log, `${res.pdf ? '✓' : t('✗ errors')} · ${another ? `${main} · ` : ''}${t('in browser')} · ${t('{{secs}}s', { secs })}`, !!res.pdf, res.synctex)
+      const ok = !!res.pdf && !res.errors // a PDF made despite errors is shown, marked as having them
+      show(res.pdf, res.log, `${ok ? '✓' : t('✗ errors')} · ${another ? `${main} · ` : ''}${t('in browser')} · ${t('{{secs}}s', { secs })}`, ok, res.synctex)
       if (writable && res.pdf && !another) { // publish so collaborators see it without compiling
         const [pdfId, logId, stxId] = await Promise.all([r.putBlob(res.pdf, 'output'), r.putBlob(new TextEncoder().encode(res.log), 'output'),
           res.synctex ? r.putBlob(res.synctex, 'output') : null])
         loadedPdf = pdfId // it is on show already
-        r.out.set('latest', { pdf: pdfId, log: logId, ...(stxId ? { synctex: stxId } : {}), ok: true, by: t('{{name}} (browser)', { name: userName() }), at: Date.now() / 1000, main })
+        r.out.set('latest', { pdf: pdfId, log: logId, ...(stxId ? { synctex: stxId } : {}), ok, by: t('{{name}} (browser)', { name: userName() }), at: Date.now() / 1000, main })
       }
-      return { ok: !!res.pdf, log: res.log }
+      return { ok, log: res.log }
     } catch (e) {
       if (e instanceof CompileStopped) {
         info.textContent = t('Compile stopped.')

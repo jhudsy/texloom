@@ -757,6 +757,12 @@ related-work section"`. Edits appear live in collaborators' browsers.
   folder is deleted only after 2 s, a file changing while read (NotReadableError) is looked at
   again rather than counting towards stopping the sync, and after writing a file is read back:
   if an editor saved meanwhile, it is read before anything is written there again.
+- Text or bytes (`folderrules.as_text`, `isText` in `projectfiles.ts`, the same cases checked in
+  `scripts/folder-rules.json`): UTF-8 is text. So is a TeX source in Latin-1, Latin-9 or Windows-1252,
+  converted: when its `inputenc` says so, or it says nothing and reads like Latin text (short runs of
+  accented letters; Shift-JIS, EUC and GBK don't). Its `inputenc` option becomes `utf8` and the file
+  on disk is written in UTF-8 at the first sync, so folder and project agree. Anything else is kept
+  byte for byte.
 - Line endings: the project's texts break lines with "\n" only. A file saved on Windows ends
   lines with "\r\n"; it comes in as "\n" and is written back with "\r\n" (`c` in known.json,
   judged by the file's first line).
@@ -888,6 +894,12 @@ them (and a third as a plain collaborator); with `TEXLOOM_NO_TURNS=1` it shows t
    bigger package answers 503 and is there for the next compile. Servers without
    `--texlive` use the recommended (200 MB) and extra (340 MB) bundles instead, fetched when a
    document needs them.
+   **Errors:** TeX runs without `--halt-on-error`, as on a computer and on Overleaf: it goes on past an
+   error, so a document with a small one still makes its PDF, shown marked "✗ errors" with the
+   problems listed; BibTeX, biber and the reruns go on too. Only a run that made no output (a fatal
+   error) stops the compile (`deploy/patch-busytex.py`, "errors carry on"). A `.bib` the document
+   writes as it runs (`filecontents`) is given to biber, which runs in its own module ("bib files
+   TeX wrote"); BibTeX runs in TeX's and always saw it.
 2. **Native:** a helper with `--compile` (or the desktop app, per folder) runs `latexmk`.
    Full TeX Live: shell-escape, minted, etc. It finds TeX the way a terminal would
    (`use_tex_on_path`: /etc/paths.d on macOS, TeX Live's and MiKTeX's usual folders), since
@@ -939,6 +951,8 @@ To move, once `texlyre-busytex` publishes a build of the new release:
    fixed the problem itself. Then run `scripts/check_web_compile.py` and compare
    `scripts/bench_web_compile.py` with the numbers before. One of the patches lets a compile start from
    the last one's files: without it compiles still work, only more slowly, so only those two would notice.
+   `scripts/corpus_web_compile.py` (a few hundred real documents, against TeX on your computer) shows what
+   the new engine compiles that the old one didn't, and the other way round.
 2. Set `YEAR` in `server/texlive.py`. On the next start, the server drops the old release's cached
    packages and index, and `--texlive-init` builds the new index. Browsers discard the old engine
    when the new service worker activates, because its version changed.

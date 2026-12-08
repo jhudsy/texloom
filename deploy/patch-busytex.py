@@ -314,6 +314,87 @@ READ_MADE = """                } else if (!(root === this.project_dir && this.te
                     results.push({ path: full.slice(root.length + 1), contents: this.read_all_bytes(FS, full) });
 """
 
+BIB_INPUTS = """        for (const f of files) {
+            if (f.path.endsWith('.bib') && f.contents != null)
+                inputs.push({ path: f.path, contents: f.contents });
+        }
+"""
+
+# biber runs in its own module, given the project's .bib files: one the document writes as it runs
+# (\\begin{filecontents}{\\jobname.bib}) wasn't there ("Cannot find 'x.bib'", no bibliography). BibTeX
+# runs in TeX's own file system and always saw it.
+BIB_INPUTS_MADE = BIB_INPUTS + """        // texloom patch: bib files TeX wrote (filecontents)
+        const here = FS.cwd().slice(this.project_dir.length + 1);
+        for (const m of String(inputs[0].contents).matchAll(/<bcf:datasource[^>]*>([^<]+)<\\/bcf:datasource>/g)) {
+            const want = m[1].trim().replace(/&amp;/g, '&');
+            if (want.startsWith('/') || want.split('/').includes('..')) continue;
+            const path = here ? here + '/' + want : want;
+            if (files.some(f => f.path === path) || inputs.some(i => i.path === path)) continue;
+            try {
+                if (FS.analyzePath(want).exists && FS.isFile(FS.stat(want).mode))
+                    inputs.push({ path, contents: FS.readFile(want, { encoding: 'utf8' }) });
+            } catch (e) { /* not readable: biber says it can't find it */ }
+        }
+"""
+
+# TeX ran with --halt-on-error, so the first error (even one TeX recovers from) ended the compile with no PDF,
+# where TeX on a computer and Overleaf go on and make it, listing the errors. Now TeX goes on (nonstopmode still
+# stops after 100 errors); a run that made its output carries on with BibTeX, biber and the reruns; the PDF is
+# returned with the exit code saying there were errors. Only a run with no output (a fatal error) stops.
+CMDS = """        const xetex_cmd = ['xelatex', '-synctex=1', ...shell_escape_args, '--interaction=batchmode', '--halt-on-error', '--no-pdf', '--fmt', this.fmt.xetex, tex_path].concat(verbose_args_for('xetex'));
+        const pdftex_final = ['pdflatex', '-synctex=1', ...shell_escape_args, '--interaction=nonstopmode', '--halt-on-error', '--output-format=pdf', '--fmt', this.fmt.pdftex, tex_path].concat(verbose_args_for('pdftex'));
+        const pdftex_nonfinal = ['pdflatex', '-synctex=1', ...shell_escape_args, '--interaction=batchmode', '--halt-on-error', '--fmt', this.fmt.pdftex, tex_path].concat(verbose_args_for('pdftex'));
+        const luahbtex_final = ['luahblatex', '-synctex=1', ...shell_escape_args, '--interaction=nonstopmode', '--halt-on-error', '--output-format=pdf', '--fmt', this.fmt.luahbtex, '--nosocket', tex_path].concat(verbose_args_for('luahbtex'));
+        const luahbtex_nonfinal = ['luahblatex', '-synctex=1', ...shell_escape_args, '--interaction=nonstopmode', '--halt-on-error', '--fmt', this.fmt.luahbtex, '--nosocket', tex_path].concat(verbose_args_for('luahbtex'));
+        const luatex_final = ['lualatex', '-synctex=1', ...shell_escape_args, '--interaction=nonstopmode', '--halt-on-error', '--output-format=pdf', '--fmt', this.fmt.luatex, '--nosocket', tex_path].concat(verbose_args_for('luahbtex'));
+        const luatex_nonfinal = ['lualatex', '-synctex=1', ...shell_escape_args, '--interaction=nonstopmode', '--halt-on-error', '--fmt', this.fmt.luatex, '--nosocket', tex_path].concat(verbose_args_for('luahbtex'));
+"""
+
+CMDS_GO_ON = """        // texloom patch: errors carry on (commands): no --halt-on-error, so TeX goes past an error and still makes the PDF
+        const xetex_cmd = ['xelatex', '-synctex=1', ...shell_escape_args, '--interaction=batchmode', '--no-pdf', '--fmt', this.fmt.xetex, tex_path].concat(verbose_args_for('xetex'));
+        const pdftex_final = ['pdflatex', '-synctex=1', ...shell_escape_args, '--interaction=nonstopmode', '--output-format=pdf', '--fmt', this.fmt.pdftex, tex_path].concat(verbose_args_for('pdftex'));
+        const pdftex_nonfinal = ['pdflatex', '-synctex=1', ...shell_escape_args, '--interaction=batchmode', '--fmt', this.fmt.pdftex, tex_path].concat(verbose_args_for('pdftex'));
+        const luahbtex_final = ['luahblatex', '-synctex=1', ...shell_escape_args, '--interaction=nonstopmode', '--output-format=pdf', '--fmt', this.fmt.luahbtex, '--nosocket', tex_path].concat(verbose_args_for('luahbtex'));
+        const luahbtex_nonfinal = ['luahblatex', '-synctex=1', ...shell_escape_args, '--interaction=nonstopmode', '--fmt', this.fmt.luahbtex, '--nosocket', tex_path].concat(verbose_args_for('luahbtex'));
+        const luatex_final = ['lualatex', '-synctex=1', ...shell_escape_args, '--interaction=nonstopmode', '--output-format=pdf', '--fmt', this.fmt.luatex, '--nosocket', tex_path].concat(verbose_args_for('luahbtex'));
+        const luatex_nonfinal = ['lualatex', '-synctex=1', ...shell_escape_args, '--interaction=nonstopmode', '--fmt', this.fmt.luatex, '--nosocket', tex_path].concat(verbose_args_for('luahbtex'));
+"""
+
+PASS = """                const before = written();
+                ({ exit_code: code, log } = run(final_cmd, this.error_messages_all));
+                if (code != 0) break;
+"""
+
+PASS_GO_ON = """                const before = written();
+                // texloom patch: errors carry on (passes): only a run that made no output stops here
+                for (const p of [pdf_path, xdv_path]) this.remove(FS, p);
+                ({ exit_code: code, log } = run(final_cmd, this.error_messages_all));
+                if (code != 0 && ![pdf_path, xdv_path].some(p => FS.analyzePath(p).exists && FS.stat(p).size > 0)) break;
+"""
+
+DVI = """        if (exit_code == 0 && dvi) {
+            ({ exit_code } = run(dvi, this.error_messages_all));
+        }
+"""
+
+DVI_GO_ON = """        // texloom patch: errors carry on (dvi): XeTeX's output made into a PDF whenever there is some
+        if (dvi && FS.analyzePath(xdv_path).exists && FS.stat(xdv_path).size > 0) {
+            const tex_code = exit_code;
+            ({ exit_code } = run(dvi, this.error_messages_all));
+            if (exit_code == 0) exit_code = tex_code;
+        }
+"""
+
+RESULT = """        const pdf = exit_code == 0 ? this.read_all_bytes(FS, pdf_path) : null;
+        const synctex = exit_code == 0 ? this.read_all_bytes(FS, tex_path.replace('.tex', '.synctex.gz')) : null;
+"""
+
+RESULT_GO_ON = """        // texloom patch: errors carry on (result): the PDF TeX made, errors or not (exit_code says which)
+        const made_pdf = FS.analyzePath(pdf_path).exists && FS.stat(pdf_path).size > 0;
+        const pdf = made_pdf ? this.read_all_bytes(FS, pdf_path) : null;
+        const synctex = made_pdf ? this.read_all_bytes(FS, tex_path.replace('.tex', '.synctex.gz')) : null;
+"""
+
 PATCHES = [
     # (file, name, [texts it replaces], new text)
     ("busytex/busytex_biber.js", "bib files in folders v2", [ORIGINAL], V2),
@@ -325,6 +406,11 @@ PATCHES = [
     ("busytex/busytex_pipeline.js", "font maps path", [ENV_MAPS], ENV_MAPS_PATH),
     ("busytex/busytex_pipeline.js", "earlier files v1", [PASSES], PASSES_KEPT),
     ("busytex/busytex_pipeline.js", "the compile's own files", [READ], READ_MADE),
+    ("busytex/busytex_pipeline.js", "bib files TeX wrote", [BIB_INPUTS], BIB_INPUTS_MADE),
+    ("busytex/busytex_pipeline.js", "errors carry on (commands)", [CMDS], CMDS_GO_ON),
+    ("busytex/busytex_pipeline.js", "errors carry on (passes)", [PASS], PASS_GO_ON),
+    ("busytex/busytex_pipeline.js", "errors carry on (dvi)", [DVI], DVI_GO_ON),
+    ("busytex/busytex_pipeline.js", "errors carry on (result)", [RESULT], RESULT_GO_ON),
 ] + [(f"busytex/texlive-{level}.js", "download size", [TOTAL], TOTAL_PACKAGE) for level in ("basic", "recommended", "extra")]
 
 

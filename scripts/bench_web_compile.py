@@ -93,7 +93,7 @@ def use(page, engine: str, files: dict[str, str]) -> None:
 
 def compile_once(page, scratch: bool = False) -> tuple[float, int, bool]:
     """Compile (from scratch: with the log's button), as a person would. Returns the seconds from the click to the PDF
-    being published, the TeX runs the log lists, and whether it made a PDF."""
+    being shown, the TeX runs the log lists, and whether it made a PDF (published, errors or not)."""
     before = page.evaluate("() => { document.querySelector('.pdfinfo').textContent = ''; return __texloom.r.out.get('latest')?.at ?? 0 }")
     t0 = time.monotonic()
     if scratch:
@@ -103,6 +103,10 @@ def compile_once(page, scratch: bool = False) -> tuple[float, int, bool]:
     page.wait_for_function("(b) => (__texloom.r.out.get('latest')?.at ?? 0) !== b || /✗/.test(document.querySelector('.pdfinfo').textContent)",
                            arg=before, timeout=600000, polling=20)
     secs = time.monotonic() - t0
+    try:  # a PDF made despite errors ("✗") is published a moment after it's shown
+        page.wait_for_function("(b) => (__texloom.r.out.get('latest')?.at ?? 0) !== b", arg=before, timeout=5000, polling=50)
+    except Exception:  # noqa: BLE001 (none: the compile made no PDF)
+        pass
     ok = page.evaluate("(b) => (__texloom.r.out.get('latest')?.at ?? 0) !== b", before)
     log = page.evaluate("() => document.querySelector('pre.log')?.textContent ?? ''") if not ok else \
         page.evaluate("async () => { const r = __texloom.r; const b = await r.getBlob(r.out.get('latest').log); return new TextDecoder().decode(b) }")

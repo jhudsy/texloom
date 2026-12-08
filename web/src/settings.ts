@@ -5,7 +5,7 @@ import type { Replica, StorageMode, SyncMode } from './replica'
 import { engineCached, clearEngineCache, defaultEngine } from './compile'
 import { h, dialog } from './dom'
 import { myName } from './myname'
-import { detectMain } from './projectfiles'
+import { detectMain, mainFile } from './projectfiles'
 import { locale, t, LANGUAGES, langPref, setLangPref, type Lang } from './i18n'
 import { editorMarkup, type Markup } from './review'
 import { zoteroSection, zoteroStatus } from './zoteroui'
@@ -140,7 +140,7 @@ export async function settingsDialog(r: Replica, link: (write: boolean) => strin
   // the compiler's rule when no main file is chosen
   const detectedMain = detectMain(texFiles, (p) => r.files.get(p)?.toString() ?? '') ?? texFiles[0] ?? ''
   // and its engine when none is chosen (LuaLaTeX for markdown, XeLaTeX for fontspec, …): shown as it is
-  const detectedEngine = defaultEngine(new Map([...r.files.keys()].map((p) => [p, /\.(tex|sty|cls|ltx)$/i.test(p) ? r.files.get(p)?.toString() ?? '' : new Uint8Array()])))
+  const detectedEngine = defaultEngine(new Map([...r.files.keys()].map((p) => [p, r.files.get(p)?.toString() ?? ''])), mainFile(r) ?? detectedMain)
   const sel = (key: string, options: [string, string][], def: string) =>
     h('select', { disabled: !w, onchange: (e: any) => r.meta.set(key, e.target.value) },
       ...options.map(([v, l]) => h('option', { value: v, ...(String(r.meta.get(key) ?? def) === v ? { selected: true } : {}) }, l)))
