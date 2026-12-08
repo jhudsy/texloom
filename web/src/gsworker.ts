@@ -24,8 +24,7 @@ async function convert(eps: Uint8Array): Promise<{ pdf: Uint8Array | null; error
   gs.FS.writeFile('/in.eps', eps)
   let status: number
   try { status = gs.callMain([...ARGS, '-sOutputFile=/out.pdf', '/in.eps']) } catch (e) { status = 1; said.push(String(e)) }
-  let pdf: Uint8Array | null = null
-  try { pdf = gs.FS.readFile('/out.pdf') } catch { /* none written */ }
+  const pdf = gs.FS.readdir('/').includes('out.pdf') ? gs.FS.readFile('/out.pdf') : null // (this build has no FS.analyzePath)
   if (status === 0 && pdf?.length) return { pdf, error: '' }
   // (its first "Error:" line says what went wrong, "Error: /undefined in foo"; the stacks after it don't help)
   const error = said.find((l) => /^Error:/.test(l)) ?? said.filter((l) => l.trim()).at(-1) ?? `Ghostscript stopped (${status})`
