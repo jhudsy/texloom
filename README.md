@@ -330,6 +330,8 @@ download, rename, delete), and so does the PDF (go to source, download, compile)
   works without changing anything. The in-browser TeX
   engine is downloaded once per browser and shared by all projects (about 125 MB up front; larger package
   sets load only if a document needs them), and can be removed under ⚙ Settings → Compiling.
+- **EPS figures** work with every engine: the browser converts each one to PDF with Ghostscript, as epstopdf does on a
+  computer, so the figures never leave it. Ghostscript (about 11 MB) is downloaded the first time a document has one.
 
 **Preview.** Choosing a Markdown file, image or PDF in the file list shows it in the PDF panel, in
 place of the compiled document; **Compiled PDF** switches back, as does choosing a `.tex` file or

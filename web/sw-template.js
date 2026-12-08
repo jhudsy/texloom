@@ -9,6 +9,8 @@ const TEX = 'texloom-tex' // in-browser TeX engine scripts and WebAssembly (kept
 const ENGINE = __ENGINE__ // the engine these should be from
 const ENGINE_MARK = '/__engine-version' // in the cache: the engine what's there is from
 const TEXLIVE = 'texloom-texlive' // TeX Live files fetched on demand (URLs name the release; kept across versions)
+const GS = 'texloom-ghostscript' // Ghostscript's WebAssembly, once a document has needed it (hashed name; kept across versions)
+const GHOSTSCRIPT = __GHOSTSCRIPT__
 
 // Each file is cached on its own: one that fails (a stale list, a dropped connection)
 // mustn't stop the update, or the previous version would stay in charge indefinitely.
@@ -38,7 +40,7 @@ self.addEventListener('install', (event) => {
 async function previous() {
   const found = []
   for (const key of await caches.keys()) {
-    if (key === CACHE || !key.startsWith('texloom-') || key === TEX || key === TEXLIVE) continue
+    if (key === CACHE || !key.startsWith('texloom-') || key === TEX || key === TEXLIVE || key === GS) continue
     try {
       const c = await caches.open(key)
       const res = await c.match(HASHES)
@@ -50,7 +52,7 @@ async function previous() {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
-    for (const key of await caches.keys()) if (key !== CACHE && key !== TEX && key !== TEXLIVE) await caches.delete(key)
+    for (const key of await caches.keys()) if (key !== CACHE && key !== TEX && key !== TEXLIVE && key !== GS) await caches.delete(key)
     // The engine's files keep their names between versions: the old WebAssembly mustn't meet the new scripts.
     const mark = await (await caches.open(TEX)).match(ENGINE_MARK)
     if (!mark || await mark.text() !== ENGINE) await caches.delete(TEX)
@@ -98,6 +100,22 @@ self.addEventListener('fetch', (event) => {
   // also lets compiles that used them work offline.
   if (p.startsWith('/texlive/')) {
     event.respondWith(cacheFirst(req, TEXLIVE))
+    return
+  }
+
+  // Ghostscript: kept across versions, only the newest one (its name has its hash)
+  if (GHOSTSCRIPT.test(p)) {
+    event.respondWith((async () => {
+      const hit = await caches.match(req)
+      if (hit) return hit
+      const res = await fetch(req)
+      if (res.ok && res.type === 'basic') {
+        const cache = await caches.open(GS)
+        for (const old of await cache.keys()) await cache.delete(old)
+        await cache.put(req, res.clone())
+      }
+      return res
+    })())
     return
   }
 

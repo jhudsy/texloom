@@ -907,7 +907,21 @@ them (and a third as a plain collaborator); with `TEXLOOM_NO_TURNS=1` it shows t
    (`pk/`, at most 256 MB). A server without Metafont answers 404, as before. pdfLaTeX and XeLaTeX use
    them; this engine's LuaTeX aborts on any bitmap font (a write through a null pointer, in the
    WebAssembly), so it isn't given one and stops with "font … not found", and the log says to compile
-   with pdfLaTeX or XeLaTeX.
+   with pdfLaTeX or XeLaTeX. **EPS figures:** on a computer pdfLaTeX and LuaLaTeX run epstopdf (Ghostscript)
+   through shell escape for an `.eps` figure and include `<figure>-eps-converted-to.pdf`, and XeLaTeX's xdvipdfmx
+   runs Ghostscript itself; the engine can do neither ("File `fig-eps-converted-to.pdf' not found"). Converting on
+   the server would show it the figures, so the browser does it (`web/src/eps.ts`): before TeX runs, each `.eps`
+   figure the document uses (as `usedFiles` finds them) that has no converted PDF in the project already goes
+   through Ghostscript in WebAssembly (`@okathira/ghostpdl-wasm`, pinned, AGPL like TeXLoom; 15.5 MB, 11 MB
+   compressed) in a worker of its own, with epstopdf's options and `-dSAFER`, a minute at most each. The PDF is
+   given to TeX beside the figure, where epstopdf-base finds it (with no shell escape it uses the file that is
+   there); for XeLaTeX the engine puts each PDF in its figure's place just before xdvipdfmx runs, after XeTeX has
+   read the bounding box (`deploy/patch-busytex.py`, "EPS for xdvipdfmx"), and xdvipdfmx, which tells a PDF by its
+   contents, includes it as it would Ghostscript's `-dEPSCrop` output. Results are kept by the figure's SHA-256 while
+   the page is open. Ghostscript is downloaded only when a document has an EPS figure, not with the app: the
+   service worker leaves it out of what it caches up front and keeps it in a cache of its own once fetched (only
+   the newest; "remove the engine" in Settings removes it too). A figure Ghostscript can't convert is named in a
+   note at the top of the log, with Ghostscript's error, and TeX says the PDF is missing.
    A request waits up to 25 s for a first install (the engine gives up after 30); a
    bigger package answers 503 and is there for the next compile. Servers without
    `--texlive` use the recommended (200 MB) and extra (340 MB) bundles instead, fetched when a

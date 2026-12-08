@@ -3,6 +3,9 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { createHash } from 'node:crypto'
 
+/** Ghostscript's WebAssembly as built (gsworker.ts): left out of what's cached up front, cached on first use instead. */
+const GHOSTSCRIPT = /^\/assets\/gs-[\w-]+\.wasm$/
+
 /** Write /sw.js with the list of built files and a version derived from them. The list is
  *  taken from the files actually written: during generateBundle the bundle still holds
  *  chunks Vite removes afterwards (the empty JS stub of a CSS-only import), and a listed
@@ -17,8 +20,9 @@ function serviceWorker(): Plugin {
         .flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]))
       // KaTeX's fonts come in three formats: browsers that run this app use woff2, so the
       // older two aren't kept for offline use
+      // Ghostscript (eps.ts, about 15 MB) is cached when a document first needs it, not by everyone
       const built = walk(out).map((f) => '/' + relative(out, f).split('\\').join('/'))
-        .filter((f) => f !== '/index.html' && f !== '/sw.js' && !/\.(woff|ttf)$/.test(f))
+        .filter((f) => f !== '/index.html' && f !== '/sw.js' && !/\.(woff|ttf)$/.test(f) && !GHOSTSCRIPT.test(f))
       // each file with a hash of its contents: an update copies the unchanged ones from the
       // previous version's cache instead of downloading them all again
       const digest = (f: string) => createHash('sha256').update(readFileSync(join(out, f === '/' ? 'index.html' : f.slice(1)))).digest('hex').slice(0, 16)
@@ -28,6 +32,7 @@ function serviceWorker(): Plugin {
       const src = readFileSync(new URL('./sw-template.js', import.meta.url), 'utf8')
         .replace('__VERSION__', JSON.stringify(version))
         .replace('__SHELL__', JSON.stringify(shell))
+        .replace('__GHOSTSCRIPT__', String(GHOSTSCRIPT))
         .replace('__ENGINE__', JSON.stringify(JSON.parse(readFileSync(new URL('./node_modules/texlyre-busytex/package.json', import.meta.url), 'utf8')).version))
       writeFileSync(join(out, 'sw.js'), src)
     },
@@ -130,4 +135,5 @@ export default defineConfig({
   },
   optimizeDeps: { exclude: ['texlyre-busytex'] },
   build: { target: 'es2022' },
+  worker: { format: 'es' }, // (gsworker.ts: Ghostscript's loader is a module)
 })

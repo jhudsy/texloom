@@ -10,6 +10,7 @@ import { quiet } from './quiet'
 import { digest, hex } from './bytes'
 import { serverInfo } from './servers'
 import { getString, setString } from './store'
+import { epsFigures } from './eps'
 
 const BASE = '/core/busytex'
 let runner: Promise<BusyTexRunner> | null = null
@@ -37,6 +38,7 @@ export async function engineCached(): Promise<boolean> {
 export async function clearEngineCache() {
   const { clearAllPackageCache } = await import('texlyre-busytex')
   await clearAllPackageCache()
+  try { if ('caches' in self) await caches.delete('texloom-ghostscript') } catch (e) { quiet('Ghostscript stays cached', e) } // (eps.ts; sw.js keeps it)
   runner?.then((r) => r.terminate()).catch((e) => quiet('the engine had stopped already', e))
   runner = null; runnerLevel = null
 }
@@ -297,6 +299,12 @@ async function compiling(
   try {
     const r = await getRunner(await levelFor(files))
     if (mine.stopped) throw new CompileStopped()
+    const driver = DRIVERS[(opts.engine ?? 'pdflatex') as keyof typeof DRIVERS] ?? DRIVERS.pdflatex
+    const notes: string[] = []
+    const eps = await epsFigures(files, main) // EPS figures as epstopdf would make them (eps.ts)
+    if (mine.stopped) throw new CompileStopped()
+    if (eps.pdfs.size) files = new Map([...files, ...eps.pdfs])
+    notes.push(...eps.notes)
     mine.inEngine = true
     onProgress?.({ phase: 'compile' })
     // what the document uses decides (a project can hold several, one per venue, each with its own bibliography)
@@ -312,7 +320,6 @@ async function compiling(
       bibtex = bib === 'bibtex'
     }
     const makeindex = /\\makeindex\b/.test(all)
-    const driver = DRIVERS[(opts.engine ?? 'pdflatex') as keyof typeof DRIVERS] ?? DRIVERS.pdflatex
     const remote = (await texliveEndpoint()) ?? undefined
     const texts = new Map([...files].filter((e): e is [string, string] => typeof e[1] === 'string'))
     // Documents this one takes labels from (\externaldocument) first, each with the .aux files it reads.
@@ -322,7 +329,6 @@ async function compiling(
       for (const { aux, tex } of externalDocuments(texts, doc)) { const a = auxes.get(tex); if (a) out.set(aux, a) }
       return [...out].map(([path, content]) => ({ path, content }))
     }
-    const notes: string[] = []
     const keptKey = `${opts.project ?? ''}\0${main}\0${driver} ${bibtex} ${biber}`
     if (opts.fresh) { kept.delete(keptKey); auxCache.clear() }
     for (const doc of compileOrder(texts, main)) {

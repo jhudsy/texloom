@@ -32,6 +32,11 @@ const zipped = (files, main, bbl = null, opts = keep) => submission(new Map(Obje
   eq('needs a .bbl with \\bibliography', needsBbl(new Map(Object.entries(files)), 'main.tex'), true)
   eq('no .bbl needed with thebibliography', needsBbl(new Map([['m.tex', '\\begin{thebibliography}{1}\\end{thebibliography}\n% \\bibliography{x}']]), 'm.tex'), false)
   eq('biblatex needs one', needsBbl(new Map([['m.tex', '\\usepackage{biblatex}\n\\addbibresource{r.bib}']]), 'm.tex'), true)
+  // \graphicspath for the whole document: a class's logo is found in the folder the main file names, and so is one named
+  // in a file read before the folder is set (arXiv 2612.11492)
+  const g = zipped({ 'p.tex': '\\documentclass{USG}\n\\input{pre}\n\\graphicspath{{./images/}}\n', 'USG.cls': '\\includegraphics{Wiley_logo.eps}',
+    'pre.tex': '\\includegraphics{early}', 'images/Wiley_logo.eps': bin, 'images/early.pdf': bin, 'images/unused.png': bin }, 'p.tex')
+  eq('a \\graphicspath set in the main file holds in a class, and for names read before it', [...g.files.keys()].sort(), ['USG.cls', 'images/Wiley_logo.eps', 'images/early.pdf', 'p.tex', 'pre.tex'])
   eq('a cycle of \\input ends', [...zipped({ 'a.tex': '\\input{b}', 'b.tex': '\\input{a}' }, 'a.tex').files.keys()].sort(), ['a.tex', 'b.tex'])
 }
 

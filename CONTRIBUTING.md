@@ -226,6 +226,7 @@ uv run --extra server --with playwright --with pypdf python scripts/check_web_co
 uv run --extra server --with playwright python scripts/bench_web_compile.py  # seconds and TeX runs per compile: BibTeX, biber, Beamer, XeLaTeX, a long document with TikZ
 uv run --extra server --with playwright python scripts/corpus_web_compile.py [--arxiv 4]  # real documents (TeX Live's samples and manuals, arXiv papers) in the browser against TeX on this computer: which fail in the browser only (slow: an hour or more; results kept in ~/.cache/texloom-corpus)
 uv run --extra server --with playwright --with pypdf python scripts/check_web_bitmap_fonts.py  # fonts only Metafont can draw (bbm): the server draws their bitmaps for pdfLaTeX and XeLaTeX (needs Metafont here, and corpus_web_compile's TeX Live cache)
+uv run --extra server --with playwright --with pypdf python scripts/check_web_eps.py  # EPS figures: converted by Ghostscript in the browser for pdfLaTeX, LuaLaTeX and XeLaTeX; downloaded only when needed, kept offline; a broken or endless figure named (needs corpus_web_compile's TeX Live cache)
 ```
 
 The same checks against a real deployment, such as a staging server tried before production:

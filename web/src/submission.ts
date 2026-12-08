@@ -62,15 +62,28 @@ function scan(files: Files, main: string): { used: string[]; fromTop: Set<string
   const todo = [main]
   const add = (p: string) => { if (!used.has(p)) { used.add(p); if (SCANNED.test(p)) todo.push(p) } }
   for (const p of files.keys()) if (dirOf(p) === mainDir && ARXIV.test(p.slice(p.lastIndexOf('/') + 1))) add(p)
+  // \graphicspath holds for the whole document, wherever it is set: a class's \includegraphics{logo} finds the folder the
+  // main file names (arXiv 2612.11492). Names seen before a folder is learned of are looked for in it then.
+  const paths: string[] = []
+  const named: string[] = []
+  const look = (name: string, bases: string[]) => {
+    for (const base of bases) {
+      const p = resolve(base, name)
+      if (!p) continue
+      const hits = [...(files.has(p) && !BUILD.test(p) ? [p] : []), ...(byStem.get(p) ?? [])]
+      for (const q of hits) { add(q); if (base === '' && !name.startsWith('.')) fromTop.add(q) }
+    }
+  }
   while (todo.length) {
     const path = todo.pop()!
     const v = files.get(path)
     if (typeof v !== 'string') continue
     const text = stripComments(v)
-    const bases = [mainDir, dirOf(path)]
+    const fresh: string[] = []
     for (const m of text.matchAll(/\\graphicspath\s*\{((?:\s*\{[^{}]{0,300}\})+)\s*\}/g))
-      for (const d of m[1].matchAll(/\{([^{}]*)\}/g)) for (const from of [mainDir, '']) { const p = resolve(from, d[1].trim()); if (p) bases.push(p) }
-    if (mainDir) bases.push('')
+      for (const d of m[1].matchAll(/\{([^{}]*)\}/g)) for (const from of [mainDir, '']) { const p = resolve(from, d[1].trim()); if (p && !paths.includes(p)) { paths.push(p); fresh.push(p) } }
+    if (fresh.length) for (const name of named) look(name, fresh)
+    const bases = [mainDir, dirOf(path), ...paths, ...(mainDir ? [''] : [])]
     const names: string[] = []
     for (const m of text.matchAll(/\\[A-Za-z@]+\*?\s*(?:\[[^\]]{0,300}\]\s*)*\{([^{}]{1,300})\}(?:\s*\{([^{}]{1,300})\})?/g)) {
       names.push(...m[1].split(','))
@@ -80,12 +93,8 @@ function scan(files: Files, main: string): { used: string[]; fromTop: Set<string
     for (const raw of names) {
       const name = raw.trim().replace(/^"(.*)"$/, '$1')
       if (!name || name.length > 300) continue
-      for (const base of bases) {
-        const p = resolve(base, name)
-        if (!p) continue
-        const hits = [...(files.has(p) && !BUILD.test(p) ? [p] : []), ...(byStem.get(p) ?? [])]
-        for (const q of hits) { add(q); if (base === '' && !name.startsWith('.')) fromTop.add(q) }
-      }
+      named.push(name)
+      look(name, bases)
     }
   }
   return { used: [...used], fromTop }

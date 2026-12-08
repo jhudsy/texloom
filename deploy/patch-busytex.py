@@ -385,6 +385,21 @@ DVI_GO_ON = """        // texloom patch: errors carry on (dvi): XeTeX's output m
         }
 """
 
+# XeLaTeX's xdvipdfmx runs Ghostscript (rungs) for an EPS figure, which the browser can't. The web app converts each
+# EPS figure beforehand with Ghostscript in WebAssembly (web/src/eps.ts) to <figure>-eps-converted-to.pdf, as epstopdf
+# names it for pdfLaTeX. XeTeX has read the figure's bounding box by the time xdvipdfmx runs: the figure is then replaced
+# by its PDF (in the engine's copy only), which xdvipdfmx recognises by its contents and includes in its place, as it
+# would Ghostscript's -dEPSCrop output.
+DVI_EPS = DVI_GO_ON.replace("""            const tex_code = exit_code;
+""", """            // texloom patch: EPS for xdvipdfmx
+            for (const f of files) {
+                if (f.contents == null || !/\\.eps$/.test(f.path)) continue;
+                const pdf = PATH.join(this.project_dir, f.path.replace(/\\.eps$/, '-eps-converted-to.pdf'));
+                if (FS.analyzePath(pdf).exists) FS.writeFile(PATH.join(this.project_dir, f.path), FS.readFile(pdf));
+            }
+            const tex_code = exit_code;
+""")
+
 RESULT = """        const pdf = exit_code == 0 ? this.read_all_bytes(FS, pdf_path) : null;
         const synctex = exit_code == 0 ? this.read_all_bytes(FS, tex_path.replace('.tex', '.synctex.gz')) : null;
 """
@@ -506,6 +521,7 @@ PATCHES = [
     ("busytex/busytex_pipeline.js", "bibliography given v2", [BBL_GIVEN], BBL_GIVEN_V2),
     ("busytex/busytex.js", "bitmap fonts", [LOOKUP], LOOKUP_PK),
     ("busytex/busytex_pipeline.js", "bitmap fonts path", [ENV_PK], ENV_PK_PATH),
+    ("busytex/busytex_pipeline.js", "EPS for xdvipdfmx", [DVI_GO_ON], DVI_EPS),
 ] + [(f"busytex/texlive-{level}.js", "download size", [TOTAL], TOTAL_PACKAGE) for level in ("basic", "recommended", "extra")]
 
 
