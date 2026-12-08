@@ -22,9 +22,11 @@ SSH_OPTS=${SSH_OPTS:-}
 DATABASE=${DATABASE:-sqlite}
 case "$DATABASE" in sqlite|postgresql) ;; *) echo "DATABASE is sqlite or postgresql"; exit 1 ;; esac
 APP_DIR=${TEXLOOM_DIR:-/var/www/texloom}
-# TeX Live mirror to use first, e.g. https://mirror.example.ac.uk/ctan/systems/texlive/tlnet/
-# (default: mirror.ctan.org picks one near the server)
+# A copy of the TeX Live release image the engine was built from, read first (server/texlive.py; default: CTAN's
+# mirrors). TEXLIVE_COPY=1 keeps every package (about 1.5 GB), fetched in the background, so no compile waits for,
+# or fails without, a mirror; otherwise each is kept when first used.
 TEXLIVE_MIRROR=${TEXLIVE_MIRROR:-}
+TEXLIVE_COPY=${TEXLIVE_COPY:-}
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 BUSYTEX_VERSION=$(node -p "require('$HERE/web/node_modules/texlyre-busytex/package.json').version")
 # sha256 of busytex-assets.tar.gz per release; set BUSYTEX_SHA256 for a version not listed here. Before adding one, try
@@ -61,7 +63,7 @@ rsync -az --delete -e "ssh $SSH_OPTS" \
 rsync -az --delete -e "ssh $SSH_OPTS" "$WHEEL/" "$TARGET:$APP_DIR/.wheel/"
 
 echo "==> Installing on the server"
-ssh_ DOMAIN="$DOMAIN" APP_DIR="$APP_DIR" DATABASE="$DATABASE" TEXLIVE_MIRROR="$TEXLIVE_MIRROR" BUSYTEX_VERSION="$BUSYTEX_VERSION" BUSYTEX_SHA256="$BUSYTEX_SHA256" SKIP_CERT="${SKIP_CERT:-}" CERT_EMAIL="${CERT_EMAIL:-}" CERT_SERVER="${CERT_SERVER:-}" MONITORING="${MONITORING:-}" bash -s <<'REMOTE'
+ssh_ DOMAIN="$DOMAIN" APP_DIR="$APP_DIR" DATABASE="$DATABASE" TEXLIVE_MIRROR="$TEXLIVE_MIRROR" TEXLIVE_COPY="$TEXLIVE_COPY" BUSYTEX_VERSION="$BUSYTEX_VERSION" BUSYTEX_SHA256="$BUSYTEX_SHA256" SKIP_CERT="${SKIP_CERT:-}" CERT_EMAIL="${CERT_EMAIL:-}" CERT_SERVER="${CERT_SERVER:-}" MONITORING="${MONITORING:-}" bash -s <<'REMOTE'
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 export PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1  # leave no caches behind
@@ -177,11 +179,17 @@ if [ ! -s /etc/texloom/admin-token ]; then
 fi
 chown root:texloom /etc/texloom/admin-token && chmod 640 /etc/texloom/admin-token
 
-# TeX Live files on demand for the in-browser engine: the package index (refreshed on each
-# deploy; ~2 s), packages fetched from mirrors when first asked for, into this folder
+# TeX Live files on demand for the in-browser engine: the package index (read once from the release's image; ~10 s),
+# packages read from the image when first asked for, into this folder
 install -d -o texloom -g texloom -m 750 /var/lib/texloom/texlive
 runuser -u texloom -- .venv/bin/texloom-server --config /etc/texloom/texloom.toml --texlive-init \
-  || echo "    couldn't refresh the TeX Live index; keeping the one there is (if any)"
+  || echo "    couldn't build the TeX Live index; keeping the one there is (if any)"
+if [ -n "$TEXLIVE_COPY" ]; then  # every package kept, fetched in the background (run again, it checks them)
+  systemd-run --unit=texloom-texlive-copy --uid=texloom --gid=texloom --working-directory="$APP_DIR" --collect \
+      "$APP_DIR/.venv/bin/texloom-server" --config /etc/texloom/texloom.toml --texlive-fetch-all >/dev/null 2>&1 \
+    && echo "    keeping every TeX Live package: fetching them in the background (journalctl -u texloom-texlive-copy)" \
+    || echo "    TeX Live packages: already being fetched (journalctl -u texloom-texlive-copy)"
+fi
 
 # systemd service
 cat > /etc/systemd/system/texloom.service <<UNIT

@@ -206,15 +206,18 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--admin-token-file", type=Path, help="as --admin-token, read from this file")
     p.add_argument("--texlive", type=Path, metavar="DIR",
                    help="serve TeX Live files on demand to the in-browser engine, cached in DIR")
-    p.add_argument("--texlive-init", action="store_true", help="download/refresh TeX Live's package index into --texlive, then exit")
+    p.add_argument("--texlive-init", action="store_true", help="download TeX Live's package index into --texlive (if it isn't there), then exit")
+    p.add_argument("--texlive-fetch-all", action="store_true",
+                   help="keep every TeX Live package in --texlive (about 1.5 GB), so no compile waits for, or fails without, "
+                        "a mirror; then exit. Run again to check them")
     p.add_argument("--texlive-max", type=parse_size, default=4 * GiB, help="disk the TeX Live cache may use (default 4G)")
     p.add_argument("--trusted-proxy", dest="trusted_proxies", action="append", default=[], metavar="ADDRESS",
                    help="a front door (reverse proxy) whose X-Real-IP is believed, besides this computer's: with several "
                         "relays, each door's private address (deploy/cluster.py sets them); repeatable. Only for "
                         "addresses that only your doors can use")
     p.add_argument("--texlive-mirror", action="append", default=[], metavar="URL",
-                   help="TeX Live mirror to use first (…/systems/texlive/tlnet/), e.g. one in your country; "
-                        "repeatable. Without it, mirror.ctan.org picks one near the server")
+                   help="a copy of the TeX Live release image the engine was built from (its address, or a folder's that holds "
+                        "it: see server/texlive.py), read first; repeatable. What differs from the release's isn't used")
     return p
 
 
@@ -514,7 +517,20 @@ def main() -> None:
         from .texlive import TexLive
         logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
         tl = TexLive(a.texlive, extra_mirrors=a.texlive_mirror)
-        asyncio.run(tl.build_index(tl.index_sources() if tl.ready or tl.extra_mirrors else None))
+        if tl.ready:  # the image never changes: its index once is enough
+            print(f"TeX Live index: {tl.meta.get('files')} run files, from {tl.meta.get('image')}")
+        else:
+            asyncio.run(tl.build_index())
+        return
+    if a.texlive_fetch_all:
+        if not a.texlive:
+            sys.exit("--texlive-fetch-all needs --texlive DIR")
+        from .texlive import TexLive
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+        tl = TexLive(a.texlive, a.texlive_max, extra_mirrors=a.texlive_mirror)
+        if not tl.ready:
+            sys.exit("no TeX Live index yet: run with --texlive-init first")
+        asyncio.run(tl.fetch_all())
         return
     if a.backup is not None:
         from .db import DatabaseError

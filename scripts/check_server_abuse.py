@@ -59,7 +59,8 @@ from server.app import Settings, make_app  # noqa: E402
 from server.files import FolderFiles  # noqa: E402
 from server.policy import CodeBook, MiB  # noqa: E402
 from server.store import META_BURST, Store  # noqa: E402
-from server.texlive import YEAR, TexLive, parse_tlpdb, safe_path  # noqa: E402
+import server.texlive as texlive_mod  # noqa: E402
+from server.texlive import IMAGE, RELEASE, YEAR, TexLive, parse_tlpdb, safe_path  # noqa: E402
 from texloom.crypto import b64d, b64e  # noqa: E402
 
 
@@ -175,9 +176,9 @@ async def texlive(tmp: Path) -> None:
     app = web.Application()
     tl.routes(app)
     async with TestClient(TestServer(app)) as c:
-        r = await c.get(f"/texlive/{YEAR}/v2/26/secret.toml")
+        r = await c.get(f"/texlive/{RELEASE}/v2/26/secret.toml")
         check("a file outside the cache isn't served", r.status == 404 and "SECRET" not in await r.text(), r.status)
-        r = await c.get(f"/texlive/{YEAR}/v2/{'9' * 5000}/a.sty")
+        r = await c.get(f"/texlive/{RELEASE}/v2/{'9' * 5000}/a.sty")
         check("a format number too long to read is just a miss", r.status == 404, r.status)
 
 
@@ -200,25 +201,27 @@ async def texlive_maps(tmp: Path) -> None:
     app = web.Application()
     tl.routes(app)
     async with TestClient(TestServer(app)) as c:
-        r = await c.get(f"/texlive/{YEAR}/v2/3/fonty")
+        r = await c.get(f"/texlive/{RELEASE}/v2/3/fonty")
         check("a font's file names its package's maps", r.status == 200 and r.headers.get("X-TeXLive-Maps") == "Fonty.map FontyMixed.map",
               (r.status, r.headers.get("X-TeXLive-Maps")))
-        r = await c.get(f"/texlive/{YEAR}/v2/26/plain.sty")
+        r = await c.get(f"/texlive/{RELEASE}/v2/26/plain.sty")
         check("a package without maps names none", r.status == 200 and "X-TeXLive-Maps" not in r.headers, r.status)
         r = await c.get(f"/texlive/{YEAR}/26/plain.sty")
         check("the address from before v2 isn't served", r.status == 404, r.status)
+        r = await c.get(f"/texlive/{YEAR}/v2/26/plain.sty")
+        check("nor the live repository's, from before the release's image", r.status == 404, r.status)
         # \input markdown/markdown (markdown.sty): a name with a folder in it, as the engine sends it (encodeURIComponent)
-        r = await c.get(f"/texlive/{YEAR}/v2/26/markdown%2Fmarkdown")
+        r = await c.get(f"/texlive/{RELEASE}/v2/26/markdown%2Fmarkdown")
         check("a name with a folder in it is the file in a folder ending so", r.status == 200 and await r.text() == "tex/generic/markdown/markdown.tex",
               (r.status, await r.text()))
-        r = await c.get(f"/texlive/{YEAR}/v2/26/other/markdown.tex")
+        r = await c.get(f"/texlive/{RELEASE}/v2/26/other/markdown.tex")
         check("and not another of that name", r.status == 200 and await r.text() == "tex/generic/other/markdown.tex", r.status)
-        r = await c.get(f"/texlive/{YEAR}/v2/26/nowhere%2Fmarkdown")
+        r = await c.get(f"/texlive/{RELEASE}/v2/26/nowhere%2Fmarkdown")
         check("a folder it isn't in is a miss", r.status == 404, r.status)
         for bad in ("..%2F..%2Fsecret.toml", "markdown%2F..%2Fmarkdown", ".git%2Fconfig", "%2Fetc%2Fpasswd"):
-            r = await c.get(f"/texlive/{YEAR}/v2/26/{bad}")
+            r = await c.get(f"/texlive/{RELEASE}/v2/26/{bad}")
             check(f"no way out of the cache: {bad}", r.status == 404, r.status)
-    check("the endpoint offered is v2", tl.info()["endpoint"] == f"/texlive/{YEAR}/v2")
+    check("the endpoint offered names the release's image", tl.info()["endpoint"] == f"/texlive/{RELEASE}/v2", tl.info()["endpoint"])
 
 
 async def texlive_old_index(tmp: Path) -> None:
@@ -231,10 +234,100 @@ async def texlive_old_index(tmp: Path) -> None:
     db.execute("CREATE TABLE pkgs (name TEXT PRIMARY KEY, installed INTEGER NOT NULL DEFAULT 0)")
     db.commit()
     db.close()
-    (root / "repo.json").write_text(json.dumps({"year": YEAR}))
+    (root / "repo.json").write_text(json.dumps({"year": YEAR, "image": IMAGE}))
     tl = TexLive(root)
     check("an index of an older layout isn't used", not tl.ready)
     check("it is dropped, with what was cached under it", not (root / "index.db").exists() and not (root / "texmf" / "tex" / "a.sty").exists())
+
+
+async def texlive_image(tmp: Path) -> None:
+    """Packages come from the release's image the engine was built from, read with range requests: what was fetched
+    from the live repository goes; an image whose index or package isn't the release's isn't used; every package
+    fetched is kept, and used without the network once its files have left the cache."""
+    import hashlib
+    root = tmp / "texlive-live"
+    (root / "texmf" / "tex").mkdir(parents=True)
+    (root / "texmf" / "tex" / "a.sty").write_text("live")
+    (root / "archive").mkdir()
+    (root / "archive" / "a.tar.xz").write_text("live")
+    sqlite3.connect(root / "index.db").close()
+    (root / "repo.json").write_text(json.dumps({"year": YEAR, "mirror": "https://mirror.example/tlnet/", "historic": False}))
+    tl = TexLive(root)
+    check("an index of the live repository's isn't used, nor what was fetched with it",
+          not tl.ready and not (root / "texmf" / "tex" / "a.sty").exists() and not (root / "archive").exists())
+
+    def container(text: str) -> bytes:
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:xz") as t:
+            data = text.encode()
+            info = tarfile.TarInfo("texmf-dist/tex/latex/pkg/pkg.sty")
+            info.size = len(data)
+            t.addfile(info, io.BytesIO(data))
+        return buf.getvalue()
+
+    def image(tlpdb: bytes, pkg: bytes) -> bytes:
+        """An ISO 9660 image as TeX Live's are: tlpkg/texlive.tlpdb and archive/pkg.r5.tar.xz, Rock Ridge names."""
+        def rec(name: bytes, rr: bytes, sector: int, size: int, folder: bool) -> bytes:
+            su = b"NM" + bytes([5 + len(rr), 1, 0]) + rr if rr else b""
+            body = (b"\0" + sector.to_bytes(4, "little") + sector.to_bytes(4, "big") + size.to_bytes(4, "little") + size.to_bytes(4, "big")
+                    + bytes(7) + bytes([2 if folder else 0, 0, 0]) + b"\1\0\0\1" + bytes([len(name)]) + name
+                    + (b"\0" if len(name) % 2 == 0 else b"") + su)
+            body += b"\0" * ((1 + len(body)) % 2)
+            return bytes([1 + len(body)]) + body
+
+        def folder(entries: list[bytes], me: int, parent: int) -> bytes:
+            out = rec(b"\0", b"", me, 2048, True) + rec(b"\1", b"", parent, 2048, True) + b"".join(entries)
+            return out + bytes(2048 - len(out))
+        sectors = {18: None, 19: None, 20: None}
+        files = {21: tlpdb, 21 + (len(tlpdb) + 2047) // 2048: pkg}
+        pkg_at = 21 + (len(tlpdb) + 2047) // 2048
+        sectors[18] = folder([rec(b"ARCHIVE", b"archive", 20, 2048, True), rec(b"TLPKG", b"tlpkg", 19, 2048, True)], 18, 18)
+        sectors[19] = folder([rec(b"TEXLIVE.TLP;1", b"texlive.tlpdb", 21, len(tlpdb), False)], 19, 18)
+        sectors[20] = folder([rec(b"PKG_R5.TAR;1", b"pkg.r5.tar.xz", pkg_at, len(pkg), False)], 20, 18)
+        pvd = bytearray(2048)
+        pvd[0:6] = b"\1CD001"
+        pvd[156:190] = rec(b"\0", b"", 18, 2048, True)[:34]
+        out = bytearray(16 * 2048) + pvd + bytes(2048)
+        for sector in sorted([*sectors, *files]):
+            data = sectors.get(sector) or files[sector]
+            out += data + bytes((-len(data)) % 2048)
+        return bytes(out)
+
+    right = container("% the release's")
+    tlpdb = f"name pkg\ncontainerchecksum {hashlib.sha512(right).hexdigest()}\ncontainersize {len(right)}\nrunfiles size=1\n RELOC/tex/latex/pkg/pkg.sty\n".encode()
+    good = image(tlpdb, right)
+    other = image(tlpdb.replace(b"runfiles", b"runfileS"), container("% a newer one!"))  # (a different index and package)
+    served: list[str] = []
+
+    async def mirror_route(request: web.Request) -> web.Response:
+        served.append(request.path)
+        blob = other if request.path.startswith("/other/") else good
+        a, b = (int(x) for x in request.headers["Range"].removeprefix("bytes=").split("-"))
+        return web.Response(status=206, body=blob[a:b + 1], headers={"Content-Range": f"bytes {a}-{b}/{len(blob)}"})
+    mirror = web.Application()
+    mirror.router.add_get("/{where}/{image}", mirror_route)
+    root = tmp / "texlive-image"
+    async with TestServer(mirror) as ms:
+        was = texlive_mod.IMAGES, texlive_mod.IMAGE_TLPDB_SHA512
+        texlive_mod.IMAGES = [str(ms.make_url("/good/")) + "{image}"]
+        texlive_mod.IMAGE_TLPDB_SHA512 = hashlib.sha512(tlpdb).hexdigest()
+        try:
+            tl = TexLive(root, extra_mirrors=[str(ms.make_url("/other/"))])
+            await tl.build_index()
+            check("the index is read from the image, and one whose index isn't the release's isn't used",
+                  tl.ready and tl.meta["mirror"].endswith(f"/good/{IMAGE}") and tl.find(26, "pkg.sty") == ("tex/latex/pkg/pkg.sty", "pkg"), tl.meta)
+            served.clear()
+            await tl.install("pkg")
+            check("a package that isn't the release's isn't used: the image's is", (root / "texmf" / "tex/latex/pkg/pkg.sty").read_text() == "% the release's"
+                  and served == [f"/other/{IMAGE}", f"/good/{IMAGE}"], served)
+            check("the package fetched is kept", (root / "archive" / "pkg.tar.xz").read_bytes() == right and not list((root / "archive").glob("*.part")))
+            tl._make_room(tl.max_bytes, "other")  # its files leave the cache
+            check("(its files left the cache)", not (root / "texmf" / "tex/latex/pkg/pkg.sty").exists())
+            served.clear()
+            await tl.install("pkg")
+            check("installed again from the package kept, without the network", served == [] and (root / "texmf" / "tex/latex/pkg/pkg.sty").exists(), served)
+        finally:
+            texlive_mod.IMAGES, texlive_mod.IMAGE_TLPDB_SHA512 = was
 
 
 async def texlive_fetches(tmp: Path) -> None:
@@ -256,9 +349,9 @@ async def texlive_fetches(tmp: Path) -> None:
     tl.routes(app)
     async with TestClient(TestServer(app)) as c:
         for i in range(7):
-            await c.get(f"/texlive/{YEAR}/v2/26/p{i}.sty", headers={"X-Real-IP": f"2001:db8:5:6::{i + 1}"})
+            await c.get(f"/texlive/{RELEASE}/v2/26/p{i}.sty", headers={"X-Real-IP": f"2001:db8:5:6::{i + 1}"})
         check("one /64 can't have every package fetched (5 of 200 MB, of 7 asked for)", len(tried) == 5, len(tried))
-        await c.get(f"/texlive/{YEAR}/v2/26/p7.sty", headers={"X-Real-IP": "2001:db8:5:7::1"})
+        await c.get(f"/texlive/{RELEASE}/v2/26/p7.sty", headers={"X-Real-IP": "2001:db8:5:7::1"})
         check("another address still can", len(tried) == 6, len(tried))
 
 
@@ -636,7 +729,7 @@ async def addresses(tmp: Path) -> None:
 
 
 async def main() -> int:
-    for name, part in (("Revocations", revocations), ("TeX Live", texlive), ("TeX Live fetches", texlive_fetches), ("TeX Live, an older index", texlive_old_index), ("TeX Live font maps", texlive_maps), ("Ids", ids),
+    for name, part in (("Revocations", revocations), ("TeX Live", texlive), ("TeX Live fetches", texlive_fetches), ("TeX Live, an older index", texlive_old_index), ("TeX Live, the release's image", texlive_image), ("TeX Live font maps", texlive_maps), ("Ids", ids),
                        ("Connections", connections), ("Apps too old", too_old), ("Unsigned messages", unsigned), ("Memory", memory),
                        ("Private servers", private), ("Allowances", quota), ("Replays", replays), ("Resends", resends), ("Project lists", lists),
                        ("Request bodies and headers", bodies),

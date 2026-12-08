@@ -56,7 +56,9 @@ The first run prints the owner's creation code (unlimited storage) and where the
 `SSH_OPTS="-p 2222"`, `SKIP_CERT=1` (no certificate yet, e.g. before DNS points at the server; without it, a run
 that can't get one says so, and the next run tries again), `CERT_EMAIL=you@example.org` (Let's Encrypt's notices;
 the first certificate registers with Let's Encrypt, accepting its subscriber agreement),
-`TEXLIVE_MIRROR=https://…/systems/texlive/tlnet/` (a TeX Live mirror near the server, used first),
+`TEXLIVE_MIRROR=https://…/` (a copy of the TeX Live release image the engine was built from, read first; see
+`server/texlive.py`), `TEXLIVE_COPY=1` (keep every TeX Live package, about 1.5 GB, fetched in the background, so
+compiles never wait for a mirror),
 `DATABASE=postgresql` (first install only: PostgreSQL instead of SQLite, with a `texloom` database
 the `texloom` user reaches over the local socket, no password), `SKIP_BUILD=1` (the web app as last built, rather
 than built again).
@@ -107,7 +109,8 @@ To let in-browser compiles fetch any TeX Live package on demand (without this on
 package index once:
 
 ```bash
-uv run texloom-server --config /etc/texloom/texloom.toml --texlive-init   # ~2 s; re-run to refresh
+uv run texloom-server --config /etc/texloom/texloom.toml --texlive-init       # ~10 s, once
+uv run texloom-server --config /etc/texloom/texloom.toml --texlive-fetch-all  # optional: every package (~1.5 GB)
 ```
 
 ### On your own computer

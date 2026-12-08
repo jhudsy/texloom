@@ -13,11 +13,12 @@ engine the browser used (no rc files, no shell escape: arXiv sources aren't ours
 
     cd web && npm run build && cd ..
     uv run --extra server --with playwright python scripts/corpus_web_compile.py [--only TEXT[,TEXT…]] [--arxiv N] [--arxiv-only]
-        [--again | --redo VERDICT,…] [--no-reference]
+        [--again | --redo VERDICT,…] [--no-reference | --fresh-reference]
 
 Results go to $TEXLOOM_CORPUS (default ~/.cache/texloom-corpus)/results.json, one entry per document, written as each
 finishes: a second run skips documents already there (--again redoes them; --redo "BROWSER ONLY,fails both" those
-with these verdicts). The table at the end lists the
+with these verdicts). TeX on this computer's result is kept from the last run (--fresh-reference runs it again). The
+table at the end lists the
 browser-only failures first, with their errors and the files TeX couldn't find.
 """
 
@@ -178,7 +179,8 @@ def with_local_texlive() -> None:
     if not (webcheck.ROOT / "tex-assets" / "busytex" / "busytex.wasm").exists():
         sys.exit("No tex-assets/: the in-browser engine isn't here (npm run download-tex in web/, then deploy/patch-busytex.py tex-assets)")
     tl = CACHE / "texlive"
-    if not (tl / "index.db").exists():
+    meta = json.loads((tl / "repo.json").read_text()) if (tl / "repo.json").exists() else {}
+    if not (tl / "index.db").exists() or meta.get("image") != server.texlive.IMAGE:  # (another release's image: built again)
         tl.mkdir(parents=True, exist_ok=True)
         subprocess.run([sys.executable, "-m", "server.cli", "--texlive", str(tl), "--texlive-init"], check=True, cwd=webcheck.ROOT)
     server.texlive.INSTALLS_PER_ADDRESS = 100000  # every request is from this computer: no per-address limit
@@ -293,7 +295,7 @@ def main() -> None:
     args = sys.argv[1:]
     only = args[args.index("--only") + 1] if "--only" in args else ""
     arxiv = int(args[args.index("--arxiv") + 1]) if "--arxiv" in args else 0
-    again, with_ref = "--again" in args, "--no-reference" not in args
+    again, with_ref, fresh_ref = "--again" in args, "--no-reference" not in args, "--fresh-reference" in args
     timeout = 900.0
     CACHE.mkdir(parents=True, exist_ok=True)
     results: dict[str, dict] = json.loads(RESULTS.read_text()) if RESULTS.exists() else {}
@@ -329,7 +331,11 @@ def main() -> None:
                        not_served=sorted({p.rsplit("/", 1)[1] for p, st in s.served[start:] if p.startswith("/texlive/") and st == 404})[:40])
             used_engine = engine_of(web["log"]) or engine or "pdflatex"
             used_main = main or main_of(web["log"]) or ""
-            ref = reference(folder, files, used_main, used_engine, timeout) if with_ref and used_main else None
+            before = results.get(key, {})
+            if with_ref and used_main and not fresh_ref and before.get("ref") and (before["main"], before["engine"]) == (used_main, used_engine):
+                ref = before["ref"]  # TeX on this computer gives what it gave before
+            else:
+                ref = reference(folder, files, used_main, used_engine, timeout) if with_ref and used_main else None
             meant = real_main(folder) if g.startswith("arxiv/") else main
             results[key] = {"engine": used_engine, "main": used_main, "magic": bool(magic), "meant": meant, "verdict": verdict(web, ref),
                             "web": {k: v for k, v in web.items() if k != "log"}, "ref": ref}

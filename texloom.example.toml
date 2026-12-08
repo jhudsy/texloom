@@ -56,8 +56,9 @@ admin_token_file = "/etc/texloom/admin-token"   # or: admin_token = "at least 16
 
 # --- TeX Live packages on demand, for in-browser compiles ----------------------------------
 texlive = "/var/lib/texloom/texlive"      # package files fetched on demand; the install script builds its index
-texlive_max = "3G"                        # the most disk the cache may use (default 4G)
-# texlive_mirror = ["https://mirror.example.org/ctan/systems/texlive/tlnet/"]
+texlive_max = "3G"                        # the most disk the unpacked files may use (default 4G); the packages
+                                          # themselves are kept too, beside them: at most the release's 1.5 GB
+# texlive_mirror = ["https://copy.example.org/texlive/"]  # a copy of the release image (server/texlive.py), read first
 
 # Front doors (reverse proxies) besides this machine whose X-Real-IP header names the client, for per-address limits:
 # with several relays, each door's private address (deploy/cluster.py sets this). Name only addresses nobody else can

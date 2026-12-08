@@ -878,18 +878,26 @@ them (and a third as a plain collaborator); with `TEXLOOM_NO_TURNS=1` it shows t
    address: past 400 requests in quick succession (a first compile asks for many, one at a
    time) it slows them to 20 a second rather than refusing them, as the engine takes only a
    404 as a miss. Files are served with a one-year immutable cache (the URL names the
-   release), and the service worker keeps them for offline use. The year must be the engine's: its formats are built from that release, so
-   the index comes from that year's repository (the live tlnet while current, the
-   historic `tlnet-final` afterwards). **Font maps:** the engine's `pdftex.map` comes from the
+   release), and the service worker keeps them for offline use. **The release's packages:** the engine's
+   LaTeX format is fixed, and a package newer than it may need a newer LaTeX ("Your LaTeX release is too
+   old", nicematrix) or have dropped files (`aastex631.cls`); the corpus found many. So the index and the
+   packages come from the release's own image, the `.iso` the engine was built from (`IMAGE` in
+   `server/texlive.py`), never from the live repository, which changes daily; as on Overleaf, where each
+   TeX Live year is fixed. The image is on every CTAN mirror while the release is current, and in TeX
+   Live's historic archive afterwards; the server reads only what it needs from it with HTTP range
+   requests (its directory and `texlive.tlpdb`, checked against the SHA-512 in the code, then each
+   package's container, checked against the index). (TeX Live's daily archive, texlive.info, would
+   have done as well, but refuses programs behind a bot check.) The release's date is in the files'
+   address (`/texlive/2026-03-01/v2/…`), since browsers keep them for good. Every package fetched is
+   kept, as fetched (`archive/`, at most the release's 1.5 GB, beside the unpacked files the cap is
+   for), so it is read from a mirror only once; `--texlive-fetch-all` (`TEXLIVE_COPY=1` on deploy)
+   keeps all of them, so no compile waits for, or fails without, a mirror. **Font maps:** the engine's `pdftex.map` comes from the
    release's first image, so a font package updated since (Source Sans 3) has fonts it doesn't
    list, and pdfTeX looks for bitmap versions instead and stops. Each file served names the font maps
    its package adds (`X-TeXLive-Maps`, from the index's `execute addMap` lines); the engine
    (`deploy/patch-busytex.py`) fetches each once and puts its lines in a copy of `pdftex.map`
    that kpathsea looks in first. (`v2` in the path is for this: files cached before it lacked
-   the header.) **Mirrors:** one is pinned when the index is built;
-   if it fails or holds another version of a package (checksum mismatch), the CTAN
-   redirector is tried (three times, a different mirror each), then any `--texlive-mirror`;
-   if all differ, the index is refreshed from another mirror (at most every 10 minutes).
+   the header.)
    A request waits up to 25 s for a first install (the engine gives up after 30); a
    bigger package answers 503 and is there for the next compile. Servers without
    `--texlive` use the recommended (200 MB) and extra (340 MB) bundles instead, fetched when a
@@ -944,7 +952,7 @@ comment. It's in the web app only: the desktop app syncs folders and isn't an ex
 ### Moving to a new TeX Live release
 
 The in-browser engine's formats are built from one release, so everything follows it. It keeps
-working after the next release comes out: the server then uses that year's `tlnet-final` archive.
+working after the next release comes out: its packages come from the release's image, which never changes.
 To move, once `texlyre-busytex` publishes a build of the new release:
 
 1. Update `texlyre-busytex` in `web/package.json`, and add its asset checksum to `deploy/install.sh`
@@ -956,8 +964,10 @@ To move, once `texlyre-busytex` publishes a build of the new release:
    the last one's files: without it compiles still work, only more slowly, so only those two would notice.
    `scripts/corpus_web_compile.py` (a few hundred real documents, against TeX on your computer) shows what
    the new engine compiles that the old one didn't, and the other way round.
-2. Set `YEAR` in `server/texlive.py`. On the next start, the server drops the old release's cached
-   packages and index, and `--texlive-init` builds the new index. Browsers discard the old engine
+2. Set `YEAR`, `IMAGE` (the dated `.iso` in CTAN's `systems/texlive/Images`, the one
+   `tex-assets/busytex/versions.txt` names), `IMAGE_TLPDB_SHA512` (the image's
+   `tlpkg/texlive.tlpdb.sha512`) and `RELEASE` in `server/texlive.py`. On the next start, the server
+   drops the old release's packages and index, and `--texlive-init` builds the new index. Browsers discard the old engine
    when the new service worker activates, because its version changed.
 3. Update "TeX Live 2026" in `web/src/settings.ts` (and its translations), `README.md` and this file.
 

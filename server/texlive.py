@@ -1,4 +1,4 @@
-"""TeX Live files on demand for the in-browser TeX engine (/texlive/<year>/v2/<format>/<name>).
+"""TeX Live files on demand for the in-browser TeX engine (/texlive/<release>/v2/<format>/<name>).
 
 The engine (texlyre-busytex) asks for any file it can't find locally as
 GET <endpoint>/<kpathsea format number>/<file name>; a 200 response is the file, a 404 a
@@ -9,14 +9,21 @@ the SHA-512 in the index, and unpacks only that package's run files. Disk grows 
 people use, within a cap. Each file served names the font maps its package adds to pdftex.map
 (X-TeXLive-Maps), which the engine puts in its own (deploy/patch-busytex.py, "font maps").
 
-The year must be the engine's (its formats are built from that release's sources), so the
-index comes from that year's repository: the live one while it is current, the historic
-"tlnet-final" archive afterwards. Mirrors are tried in turn (a pinned one, then the CTAN
-redirector, then any configured); a checksum mismatch means a mirror holds a different
-version of the package, and if every mirror differs the index is refreshed.
+The packages must be the ones the engine was built with: its LaTeX format is fixed, and a
+package newer than it may need a newer LaTeX ("Your LaTeX release is too old") or have
+dropped files. So the index and the packages come from the release's own image (IMAGE, the
+.iso the engine was built from, which never changes), never from the live repository,
+which changes daily. The image is on every CTAN mirror while the release is current and in
+TeX Live's historic archive afterwards; the server reads only what it needs from it, with
+HTTP range requests: its directory and package index when the index is built, then each
+package's container when first asked for, checked against the index. Every package fetched
+is kept (DIR/archive, at most the release's 1.5 GB of them), so it is fetched only once even
+when its files leave the cache; --texlive-fetch-all fetches the rest, so that no compile
+waits for a mirror.
 
-    texloom-server --texlive DIR --texlive-init     # once (and to refresh): build the index
-    texloom-server --texlive DIR …                  # serve /texlive/<year>/v2/…
+    texloom-server --texlive DIR --texlive-init        # once (on each deploy: nothing to do then)
+    texloom-server --texlive DIR --texlive-fetch-all   # optional: keep every package (~1.5 GB)
+    texloom-server --texlive DIR …                     # serve /texlive/<release>/v2/…
 """
 
 from __future__ import annotations
@@ -25,7 +32,7 @@ import asyncio
 import hashlib
 import json
 import logging
-import lzma
+import os
 import re
 import shutil
 import sqlite3
@@ -43,11 +50,18 @@ from .wire import client_address
 log = logging.getLogger("texloom.texlive")
 
 YEAR = 2026  # the in-browser engine's TeX Live release (texlyre-busytex 1.4.x)
-CTAN = "https://mirror.ctan.org/systems/texlive/tlnet/"
-HISTORIC = [  # where a past year's final repository lives
-    "https://ftp.math.utah.edu/pub/tex/historic/systems/texlive/{year}/tlnet-final/",
-    "https://ftp.tu-chemnitz.de/pub/tug/historic/systems/texlive/{year}/tlnet-final/",
+# The release's image the engine was built from (tex-assets/busytex/versions.txt names it), and its package index's
+# SHA-512 (the image's tlpkg/texlive.tlpdb.sha512): the index is checked against it, the packages against the index.
+IMAGE = "texlive2026-20260301.iso"
+IMAGE_TLPDB_SHA512 = ("da34cb5b0484be0db6baee84fb3584eacfa5c0ddc0883e0ba6c1b27298a25fe0640b9df1e62c36fa10358874ca980b9"
+                      "635298d5b73811b3933294cca420c00a2")
+IMAGES = [  # where it is: CTAN's mirrors (the redirector picks one) while current, the historic archive afterwards
+    "https://mirror.ctan.org/systems/texlive/Images/{image}",
+    "https://ftp.math.utah.edu/pub/tex/historic/systems/texlive/{year}/{image}",
+    "https://ftp.tu-chemnitz.de/pub/tug/historic/systems/texlive/{year}/{image}",
 ]
+RELEASE = "2026-03-01"  # in the files' address: browsers keep a file for good, so another image needs another one
+SECTOR = 2048
 NAME_RE = re.compile(r"^(?:[A-Za-z0-9._+-]{1,255}/){0,8}[A-Za-z0-9._+-]{1,255}$")  # a name, or a path ending in one (\input markdown/markdown)
 MAX_PACKAGE = 300 * 1024 * 1024  # bigger containers (a few font collections) aren't fetched
 WAIT = 25  # seconds a request waits for an install (the engine gives up after 30)
@@ -139,6 +153,42 @@ def parse_tlpdb(text: str):
             yield name, sha, size, run, maps
 
 
+def iso_entries(data: bytes):
+    """(name, offset, size, is a folder) of each entry in an ISO 9660 folder's extent, named by its Rock Ridge name
+    (TeX Live's images have them: the plain ISO names are cut short)."""
+    i = 0
+    while i < len(data):
+        n = data[i]
+        if n == 0:  # the rest of this sector is empty: entries don't cross sectors
+            i = (i // SECTOR + 1) * SECTOR
+            continue
+        rec = data[i:i + n]
+        i += n
+        if len(rec) < 34:
+            break
+        at, size, flags, name_len = int.from_bytes(rec[2:6], "little") * SECTOR, int.from_bytes(rec[10:14], "little"), rec[25], rec[32]
+        name, su = rec[33:33 + name_len], rec[33 + name_len + (1 - name_len % 2):]
+        rr, j = b"", 0
+        while j + 4 <= len(su) and su[j + 2] >= 4:
+            if su[j:j + 2] == b"NM":
+                rr += su[j + 5:j + su[j + 2]]
+            j += su[j + 2]
+        if name in (b"\0", b"\1"):  # the folder itself and its parent
+            continue
+        yield (rr or name).decode("utf-8", "replace"), at, size, bool(flags & 2)
+
+
+CONTAINER_RE = re.compile(r"^(.+)\.r\d+\.tar\.xz$")  # archive/<package>.r<revision>.tar.xz in an image
+
+
+def _sha512(path: Path) -> str:
+    h = hashlib.sha512()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 class TexLive:
     def __init__(self, root: Path, max_bytes: float = 4 * 1024**3, min_free: float = 2 * 1024**3,
                  extra_mirrors: list[str] | None = None) -> None:
@@ -152,25 +202,27 @@ class TexLive:
         self.locks: dict[str, asyncio.Lock] = {}
         self.jobs: dict[str, asyncio.Task] = {}
         self.slots = asyncio.Semaphore(3)  # packages downloading at once
-        self.refreshed = 0.0
         self.used = 0  # bytes of installed packages' files on disk (what max_bytes caps)
         self.last_used: dict[str, float] = {}  # package -> when a file of it was last served
         self.failed: dict[str, float] = {}  # package -> when fetching it last failed
         self.fetched: dict[str, deque[tuple[float, int]]] = defaultdict(deque)  # address -> (when, bytes) of fetches asked for
         self.turnover: deque[tuple[float, int]] = deque()  # (when, bytes) of every fetch asked for
+        self.copy = root / "archive"  # every package fetched, as fetched (<name>.tar.xz)
         self._forget_other_release()
         self._open()
 
     # --- the index ------------------------------------------------------------------
     def _forget_other_release(self) -> None:
-        """After moving to a new engine: another release's files must not be served to it."""
+        """After moving to a new engine: another release's packages (or the live repository's) must not be served to it."""
         try:
-            year = json.loads((self.root / "repo.json").read_text()).get("year")
+            meta = json.loads((self.root / "repo.json").read_text())
         except (OSError, ValueError):
             return
-        if year != YEAR:
-            log.info("dropping the cached TeX Live %s files: the engine is now %d", year, YEAR)
+        if meta.get("year") != YEAR or meta.get("image") != IMAGE:
+            log.info("dropping the cached TeX Live files (%s, %s): the engine's are now %s's",
+                     meta.get("year"), meta.get("image") or "the live repository", IMAGE)
             shutil.rmtree(self.files, ignore_errors=True)
+            shutil.rmtree(self.copy, ignore_errors=True)
             (self.root / "index.db").unlink(missing_ok=True)
             (self.root / "repo.json").unlink(missing_ok=True)
 
@@ -214,33 +266,19 @@ class TexLive:
         return self.db is not None
 
     def mirrors(self) -> list[str]:
-        """Mirrors to fetch from, in order: the ones configured (--texlive-mirror), the pinned
-        one (chosen when the index was built: the CTAN redirector picks one near the server),
-        then the CTAN redirector three times (each request lands on a different mirror, and
-        mirrors update at different times), or the other historic archives."""
-        pinned = self.meta.get("mirror")
-        rest = [h.format(year=YEAR) for h in HISTORIC] if self.meta.get("historic") else [CTAN] * 3
-        out: list[str] = []
-        for m in [*self.extra_mirrors, *([pinned] if pinned else []), *rest]:
-            if m == CTAN or m not in out:
-                out.append(m)
-        return out
-
-    def index_sources(self) -> list[str]:
-        """Where to (re)build the index from: configured mirrors first, then the redirector
-        (so the pin follows the server if it moves), the pinned mirror (it may be mid-update
-        when a refresh is needed), and finally the archive: once the live repository moves to
-        the next release, that is the only place this one still exists."""
-        pinned = self.meta.get("mirror")
-        archive = [h.format(year=YEAR) for h in HISTORIC]
-        rest = archive if self.meta.get("historic") else [CTAN]
-        return list(dict.fromkeys([*self.extra_mirrors, *rest, *([pinned] if pinned else []), *archive]))
+        """Where the image is, in order: the configured copies (--texlive-mirror: the .iso's address, or a folder
+        holding it), the mirror the index was read from, then the CTAN redirector three times (each request lands
+        on a different mirror) and the historic archive."""
+        own = [m if m.endswith(".iso/") else m + IMAGE for m in self.extra_mirrors]
+        rest = [u.format(image=IMAGE, year=YEAR) for u in IMAGES]
+        pinned = [self.meta["mirror"]] if self.meta.get("mirror") else []
+        return [m.removesuffix("/") for m in [*own, *pinned, rest[0], rest[0], *rest]]
 
     @staticmethod
-    def _body(r: ClientResponse, limit: int) -> AsyncIterator[bytes]:
-        """A response's body, a piece at a time; ClientError if it isn't a 200 of at most `limit` bytes
-        (checked before the first piece, as far as the response says)."""
-        if r.status != 200:
+    def _body(r: ClientResponse, limit: int, ranged: bool = False) -> AsyncIterator[bytes]:
+        """A response's body, a piece at a time; ClientError if it isn't a 200 (206 for a range) of at most `limit`
+        bytes (checked before the first piece, as far as the response says)."""
+        if r.status != (206 if ranged else 200):
             raise ClientError(f"HTTP {r.status}")
         if (r.content_length or 0) > limit:
             raise ClientError("too large")
@@ -255,39 +293,47 @@ class TexLive:
         return pieces()
 
     @classmethod
-    async def _download(cls, session: ClientSession, url: str, limit: int) -> tuple[bytes, str]:
-        """(body, final URL after redirects)."""
-        async with session.get(url, allow_redirects=True) as r:
+    async def _range(cls, session: ClientSession, url: str, at: int, size: int) -> tuple[bytes, str]:
+        """`size` bytes of the image from `at`, and its address after redirects."""
+        async with session.get(url, headers={"Range": f"bytes={at}-{at + size - 1}"}, allow_redirects=True) as r:
             buf = bytearray()
-            async for chunk in cls._body(r, limit):
+            async for chunk in cls._body(r, size, ranged=True):
                 buf += chunk
+            if len(buf) != size:
+                raise ClientError("cut short")
             return bytes(buf), str(r.url)
 
-    async def build_index(self, preferred: list[str] | None = None) -> None:
-        """Download this year's texlive.tlpdb (checked against its .sha512) and index its run files."""
+    async def build_index(self) -> None:
+        """Read the image's package index (checked against IMAGE_TLPDB_SHA512) and where each package's container
+        is in it, and index the run files."""
         self.root.mkdir(parents=True, exist_ok=True)
-        candidates = preferred or [CTAN, *[h.format(year=YEAR) for h in HISTORIC], *self.extra_mirrors]
         errors = []
-        async with ClientSession(timeout=ClientTimeout(total=300)) as s:
-            for base in candidates:
+        async with ClientSession(timeout=ClientTimeout(total=600, sock_connect=10, sock_read=60)) as s:
+            for url in self.mirrors():
                 try:
-                    raw, final = await self._download(s, base + "tlpkg/texlive.tlpdb.xz", 50 * 1024**2)
-                    mirror = final[: -len("tlpkg/texlive.tlpdb.xz")]  # the redirector's choice, pinned
-                    want = (await self._download(s, mirror + "tlpkg/texlive.tlpdb.sha512", 4096))[0].split()[0].decode()
-                    text = lzma.decompress(raw).decode("utf-8", "replace")
-                    if hashlib.sha512(text.encode()).hexdigest() != want and hashlib.sha512(raw).hexdigest() != want:
-                        raise ValueError("index checksum mismatch")
-                    m = re.search(r"^depend release/(\d+)$", text, re.M)
-                    if not m or int(m.group(1)) != YEAR:
-                        raise ValueError(f"repository is for TeX Live {m.group(1) if m else '?'}, not {YEAR}")
+                    pvd, url = await self._range(s, url, 16 * SECTOR, SECTOR)  # (the redirector's choice, kept to)
+                    if pvd[1:6] != b"CD001":
+                        raise ValueError("not an ISO 9660 image")
+                    root = pvd[156:190]
+                    top = {n: (a, z) for n, a, z, d in iso_entries((await self._range(s, url, int.from_bytes(root[2:6], "little") * SECTOR,
+                                                                                         int.from_bytes(root[10:14], "little")))[0])}
+                    tlpkg = {n: (a, z) for n, a, z, d in iso_entries((await self._range(s, url, *top["tlpkg"]))[0])}
+                    where = {}
+                    for n, a, z, d in iso_entries((await self._range(s, url, *top["archive"]))[0]):
+                        if (m := CONTAINER_RE.match(n)) and not d:
+                            where[m.group(1)] = (a, z)
+                    raw = (await self._range(s, url, *tlpkg["texlive.tlpdb"]))[0]
+                    if hashlib.sha512(raw).hexdigest() != IMAGE_TLPDB_SHA512:
+                        raise ValueError("its package index isn't the release's")
+                    text = raw.decode("utf-8", "replace")
                     break
-                except (ClientError, asyncio.TimeoutError, ValueError, lzma.LZMAError) as e:
-                    errors.append(f"{base}: {e}")
+                except (ClientError, asyncio.TimeoutError, ValueError, KeyError) as e:
+                    errors.append(f"{url}: {e!r}")
             else:
-                raise RuntimeError("no usable TeX Live repository: " + "; ".join(errors))
-        await asyncio.get_running_loop().run_in_executor(None, self._write_index, text, mirror)
+                raise RuntimeError(f"couldn't read {IMAGE}: " + "; ".join(errors))
+        await asyncio.get_running_loop().run_in_executor(None, self._write_index, text, url, where)
 
-    def _write_index(self, text: str, mirror: str) -> None:
+    def _write_index(self, text: str, mirror: str, where: dict[str, tuple[int, int]] | None = None) -> None:
         new = self.root / "index.db.new"
         new.unlink(missing_ok=True)
         db = sqlite3.connect(new)
@@ -298,7 +344,9 @@ class TexLive:
                                used REAL NOT NULL DEFAULT 0);     -- when last served (for eviction)
             CREATE TABLE files (base TEXT NOT NULL, path TEXT NOT NULL, pkg TEXT NOT NULL);
             CREATE TABLE maps (pkg TEXT NOT NULL, name TEXT NOT NULL);  -- font maps updmap would add (execute addMap)
+            CREATE TABLE image (pkg TEXT PRIMARY KEY, at INTEGER NOT NULL, size INTEGER NOT NULL);  -- its container in IMAGE
         """)
+        db.executemany("INSERT INTO image VALUES (?,?,?)", [(k, a, z) for k, (a, z) in (where or {}).items()])
         old: dict[str, tuple[int, float]] = {}
         if self.db is not None:  # keep what is installed already
             old = {r[0]: (r[1], r[2]) for r in self.db.execute("SELECT name, bytes, used FROM pkgs WHERE installed=1")}
@@ -314,12 +362,10 @@ class TexLive:
         db.commit()
         db.close()
         new.replace(self.root / "index.db")
-        historic = "/historic/" in mirror
         (self.root / "repo.json").write_text(json.dumps(
-            {"year": YEAR, "mirror": mirror, "historic": historic, "built": time.time(), "files": n}))
-        self.refreshed = time.time()
+            {"year": YEAR, "image": IMAGE, "mirror": mirror, "built": time.time(), "files": n}))
         self._open()
-        log.info("TeX Live %d index: %d run files, from %s", YEAR, n, mirror)
+        log.info("TeX Live %d index (%s): %d run files, from %s", YEAR, IMAGE, n, mirror)
 
     # --- finding a file ------------------------------------------------------------
     def find(self, fmt: int, name: str) -> tuple[str, str] | None:
@@ -359,18 +405,16 @@ class TexLive:
                 raise RuntimeError("the server is short of disk")
             files = {p for (p,) in self.db.execute("SELECT path FROM files WHERE pkg=?", (pkg,))}
             loop = asyncio.get_running_loop()
-            with tempfile.NamedTemporaryFile(dir=self.root, suffix=".tar.xz") as tmp:
-                try:
-                    async with self.slots:
-                        await self._fetch_container(pkg, sha, size, Path(tmp.name))
-                except RuntimeError:
-                    if len(self.failed) > 1000:
-                        self.failed = {k: v for k, v in self.failed.items() if time.time() - v < FAILED_WAIT}
-                    self.failed[pkg] = time.time()
-                    raise
-                need = await loop.run_in_executor(None, self._unpacked_size, Path(tmp.name), files)
-                self._make_room(need, pkg)
-                await loop.run_in_executor(None, self._unpack, Path(tmp.name), files)
+            try:
+                archive = await self._container(pkg, sha, size)
+            except RuntimeError:
+                if len(self.failed) > 1000:
+                    self.failed = {k: v for k, v in self.failed.items() if time.time() - v < FAILED_WAIT}
+                self.failed[pkg] = time.time()
+                raise
+            need = await loop.run_in_executor(None, self._unpacked_size, archive, files)
+            self._make_room(need, pkg)
+            await loop.run_in_executor(None, self._unpack, archive, files)
             now = time.time()
             with self.db:
                 self.db.execute("UPDATE pkgs SET installed=1, bytes=?, used=? WHERE name=?", (need, now, pkg))
@@ -407,41 +451,80 @@ class TexLive:
             self.db.execute("UPDATE pkgs SET used=? WHERE name=?", (now, pkg))
 
     @classmethod
-    async def _download_to(cls, session: ClientSession, url: str, limit: int, dest: Path) -> str:
-        """Write the body to `dest` (it never sits whole in memory); its SHA-512."""
+    async def _download_to(cls, session: ClientSession, url: str, size: int, dest: Path, at: int) -> str:
+        """Write `size` bytes of the image from `at` to `dest` (they never sit whole in memory); their SHA-512."""
         h = hashlib.sha512()
-        async with session.get(url, allow_redirects=True) as r:
-            body = cls._body(r, limit)
+        async with session.get(url, headers={"Range": f"bytes={at}-{at + size - 1}"}, allow_redirects=True) as r:
+            body = cls._body(r, size, ranged=True)
             with open(dest, "wb") as out:  # noqa: ASYNC230 - small writes to local disk, between network reads
                 async for chunk in body:
                     h.update(chunk)
                     out.write(chunk)
         return h.hexdigest()
 
+    async def _container(self, pkg: str, sha: str, size: int) -> Path:
+        """The package's container, kept in DIR/archive: fetched (checked against the index) the first time."""
+        kept = self.copy / f"{pkg}.tar.xz"
+        if kept.is_file():
+            return kept  # (written only once checked; --texlive-fetch-all checks them all again)
+        if shutil.disk_usage(self.root).free - 4 * size < self.min_free:
+            raise RuntimeError("the server is short of disk")
+        self.copy.mkdir(parents=True, exist_ok=True)
+        fd, name = tempfile.mkstemp(dir=self.copy, prefix=f"{pkg}.", suffix=".part")  # (--texlive-fetch-all may fetch it too)
+        os.close(fd)
+        part = Path(name)
+        try:
+            async with self.slots:
+                await self._fetch_container(pkg, sha, size, part)
+            part.replace(kept)
+        finally:
+            part.unlink(missing_ok=True)
+        return kept
+
     async def _fetch_container(self, pkg: str, sha: str, size: int, dest: Path) -> None:
-        """Download the package's container to `dest`, checked against the index."""
-        mismatched = 0
+        """Read the package's container out of the image to `dest`, checked against the index."""
+        row = self.db.execute("SELECT at, size FROM image WHERE pkg=?", (pkg,)).fetchone()
+        if row is None:
+            raise RuntimeError(f"{pkg} isn't in {IMAGE}")
+        at, n = row
         tried = []
-        async with ClientSession(timeout=ClientTimeout(total=120)) as s:
-            for base in self.mirrors():
+        async with ClientSession(timeout=ClientTimeout(total=120, sock_connect=10, sock_read=30)) as s:
+            for url in self.mirrors():
                 try:
-                    got = await self._download_to(s, f"{base}archive/{pkg}.tar.xz", max(size * 2, 1 << 20), dest)
+                    got = await self._download_to(s, url, n, dest, at)
                 except (ClientError, asyncio.TimeoutError, OSError) as e:
-                    tried.append(f"{base}: {e}")
+                    tried.append(f"{url}: {e!r}")
                     continue  # this mirror is down or slow: the next one
                 if got == sha:
                     return
-                mismatched += 1
-                tried.append(f"{base}: different version")
-        # every mirror that answered has another version: the package changed since the index
-        if mismatched and time.time() - self.refreshed > 600:
-            log.info("%s changed upstream: refreshing the index", pkg)
-            was = self.meta.get("mirror")
-            await self.build_index(self.index_sources())
-            row = self.db.execute("SELECT sha, size FROM pkgs WHERE name=?", (pkg,)).fetchone()
-            if row and (row[0] != sha or self.meta.get("mirror") != was):  # a new version, or a new place to look
-                return await self._fetch_container(pkg, row[0], row[1], dest)
+                tried.append(f"{url}: not the release's")
+        dest.unlink(missing_ok=True)
         raise RuntimeError(f"couldn't fetch {pkg}: " + "; ".join(tried))
+
+    async def fetch_all(self) -> None:
+        """Keep every package of the release (DIR/archive), so that no compile has to wait for a mirror or
+        fails when it is down. Those kept already are checked again; one that differs is fetched again."""
+        rows = self.db.execute("SELECT name, sha, pkgs.size FROM pkgs JOIN image ON image.pkg=name WHERE pkgs.size<=? ORDER BY name",
+                               (MAX_PACKAGE,)).fetchall()
+        loop = asyncio.get_running_loop()
+        fetched = bad = 0
+
+        async def one(pkg: str, sha: str, size: int) -> None:
+            nonlocal fetched, bad
+            kept = self.copy / f"{pkg}.tar.xz"
+            if kept.is_file():
+                if await loop.run_in_executor(None, _sha512, kept) == sha:
+                    return
+                bad += 1
+                kept.unlink()
+            try:
+                await self._container(pkg, sha, size)
+                fetched += 1
+            except RuntimeError as e:
+                log.warning("%s", e)
+        for i in range(0, len(rows), 50):
+            await asyncio.gather(*(one(*r) for r in rows[i:i + 50]))
+            log.info("TeX Live packages kept: %d of %d checked (%d fetched now, %d differed)", min(i + 50, len(rows)), len(rows), fetched, bad)
 
     @staticmethod
     def _wanted(m: tarfile.TarInfo, allowed: set[str]) -> str | None:
@@ -492,13 +575,13 @@ class TexLive:
 
     # --- HTTP ------------------------------------------------------------------------
     def routes(self, app: web.Application) -> None:
-        """/texlive/<year>/v2/<format>/<name> (v2: see info). A name may have folders in it (markdown.sty's
+        """/texlive/<release>/v2/<format>/<name> (see info). A name may have folders in it (markdown.sty's
         \\input markdown/markdown)."""
-        app.router.add_get(r"/texlive/{year}/v2/{fmt:\d{1,3}}/{name:.+}", self.handle)
+        app.router.add_get(r"/texlive/{release}/v2/{fmt:\d{1,3}}/{name:.+}", self.handle)
 
     async def handle(self, request: web.Request) -> web.StreamResponse:
-        year, fmt, name = request.match_info["year"], request.match_info["fmt"], request.match_info["name"]
-        if year != str(YEAR) or not fmt.isdigit() or len(fmt) > 3 or not NAME_RE.match(name) or any(p.startswith(".") for p in name.split("/")):
+        release, fmt, name = request.match_info["release"], request.match_info["fmt"], request.match_info["name"]
+        if release != RELEASE or not fmt.isdigit() or len(fmt) > 3 or not NAME_RE.match(name) or any(p.startswith(".") for p in name.split("/")):
             return self._miss()
         hit = self.find(int(fmt), name)
         if hit is None:
@@ -540,7 +623,7 @@ class TexLive:
         return web.Response(status=404, headers={"Cache-Control": "public, max-age=86400"})
 
     def info(self) -> dict | None:
-        # v2: responses name their package's font maps (X-TeXLive-Maps). A new path, since browsers keep the files
-        # they fetched (the URL names the release): those from before would be used without it. /texlive/<year>/…
-        # without v2 is no longer served (2026-12-08): every web app open since asks for v2.
-        return {"endpoint": f"/texlive/{YEAR}/v2", "year": YEAR} if self.ready else None
+        # The address names the release's image, since browsers keep the files they fetched: /texlive/2026/v2/… (the
+        # live repository's, until 2026-12-08) is no longer served. v2: responses name their package's font maps
+        # (X-TeXLive-Maps).
+        return {"endpoint": f"/texlive/{RELEASE}/v2", "year": YEAR, "image": IMAGE} if self.ready else None
