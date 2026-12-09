@@ -4,7 +4,7 @@
 // A click in a Beamer frame (SyncTeX names its \end{frame} for all of it) must find the word clicked.
 import { load, report } from './lib.mjs'
 
-const [{ anchorInSource, findAnywhere, anchorInPdf, wordsAt, environmentEnding, clickInSource }] = await load('src/pdfanchor.ts')
+const [{ anchorInSource, findAnywhere, anchorInPdf, wordsAt, environmentEnding, clickInSource, placesInSource, overlap }] = await load('src/pdfanchor.ts')
 
 const src = `\\section{Intro}\\label{sec:intro}
 % a comment that is not in the PDF: quick brown fox
@@ -137,6 +137,42 @@ for (const [what, page, want] of [
 check('a symbol without the source around it: not placed (its line instead)', anchorInPdf('\\triangle', symPage(symLine), lineBox) === null, 'placed')
 check('a comment on words not in the PDF still falls back', anchorInPdf('\\label{sec:x}', paperPage, para, aroundOf(paper.indexOf('Many'), 0)) === null, 'found')
 
+// A paragraph that runs over a page, a figure at the top of the next: only the paragraph's own words are
+// shaded, not the page's number, the figure or its caption between its two parts (they were); a citation's
+// number between two of its words still is.
+const across = [
+  { page: 1, runs: [run('Before it. The long paragraph starts here and', 72, 600, true), run('runs to the foot of the page', 72, 612, true), run('1', 300, 700, true)] },
+  { page: 2, runs: [run('Figure body alpha beta', 100, 100, true), run('Figure 2: A caption of other words.', 72, 130, true),
+    run('and goes on [12] down this page.', 72, 160, true), run('After it.', 72, 172, true)] },
+]
+{
+  const source = 'The long paragraph starts here and\nruns to the foot of the page\nand goes on~\\cite{k} down this page.'
+  const got = covered(anchorInPdf(source, across, { page: 1, x: 72, y: 595, w: 300, h: 12 }, ['Before it.\n\n', '\n\nAfter it.']))
+  check('a paragraph over two pages, a figure between', got === '1:600:127-297 1:612:72-212 2:160:72-227', `got ${JSON.stringify(got)}`)
+}
+// A word of the title, commented on in the preamble or selected in the PDF. It's in the abstract too, and
+// SyncTeX puts the title on \maketitle's line, below the abstract (acmart, IEEEtran, llncs, elsarticle).
+// In the preamble, a word alone is placed only with some of its surroundings beside it, and a selection's
+// other copies are found, for output.ts to take the one shown where it was selected.
+const front = '\\documentclass{acmart}\n\\usepackage{url}\n\\title{Knowledge Discovery in Large Graphs}\n\\begin{document}\n' +
+  '\\begin{abstract}\nWe study knowledge discovery in graphs, and url shortening.\n\\end{abstract}\n\\maketitle\n'
+const frontPage = [{ page: 1, runs: [run('Knowledge Discovery in Large Graphs', 100, 80, true),
+  run('We study knowledge discovery in graphs, and url shortening.', 72, 140, true)] }]
+const TOP = { page: 1, x: 0, y: 0, w: 0, h: 0 }
+const inFront = (what, n = 0) => { let k = -1; for (let i = 0; i <= n; i++) k = front.indexOf(what, k + 1); return [front.slice(k, k + what.length), [front.slice(0, k), front.slice(k + what.length)]] }
+{
+  const [src, around] = inFront('Discovery')
+  const got = covered(anchorInPdf(src, frontPage, TOP, around, false))
+  check('a word of the preamble\'s \\title: on the title', got === '1:80:150-195', `got ${JSON.stringify(got)}`)
+  const [usrc, uaround] = inFront('url')
+  check('a word of \\usepackage that the text has too: not placed', anchorInPdf(usrc, frontPage, TOP, uaround, false) === null, 'placed')
+  const m = anchorInSource(front, 8, 8, 'Discovery') // the abstract's, the nearest to SyncTeX's line
+  const others = placesInSource(front, 'Discovery', m.from)
+  const title = front.indexOf('Discovery')
+  check('a title word selected in the PDF: its copies in the source', front.slice(m.from, m.to) === 'discovery' && others.some((a) => a.from === title && a.to === title + 9), JSON.stringify(others))
+  check('boxes overlap', overlap([{ page: 1, x: 0, y: 0, w: 10, h: 10 }], [{ page: 1, x: 9, y: 9, w: 5, h: 5 }]) && !overlap([{ page: 1, x: 0, y: 0, w: 10, h: 10 }], [{ page: 2, x: 0, y: 0, w: 5, h: 5 }]), 'wrong')
+}
+
 // A double-click in a Beamer frame: SyncTeX gives the \end{frame} line for everything in it (what
 // pdfLaTeX writes: see output.ts), so the clicked word is looked for in the frame's body.
 const slides = `\\documentclass{beamer}
@@ -191,4 +227,4 @@ check('a nested environment of the same name', nb && nested.slice(nb.from, nb.to
 check('words not in the frame', clickInSource(slides, environmentEnding(slides, 10), ['nothing', 'like', 'this'], 1) === null, 'found')
 check('a click far from any text', wordsAt(slide, 20, 300) === null, 'found words')
 
-report('pdfanchor', bad, `pdfanchor: all ${cases.length + 2 + pdfCases.length + 12 + clickCases.length + 6} cases found where they should be`)
+report('pdfanchor', bad, `pdfanchor: all ${cases.length + 2 + pdfCases.length + 12 + 5 + clickCases.length + 6} cases found where they should be`)

@@ -168,6 +168,30 @@ export function anchorInSource(src: string, first: number, last: number, selecte
   return fallback()
 }
 
+/** Every place in `src` the words of `selected` (text from the PDF) are, nearest the source offset
+ *  `near` first, at most `limit`: for a selection whose nearest copy in the source isn't the one
+ *  selected (the title's words, which SyncTeX puts on \maketitle's line, are in the abstract too).
+ *  output.ts tries each until one would be shown where the selection is. */
+export function placesInSource(src: string, selected: string, near: number, limit = 20): Anchor[] {
+  const want = pdfWords(selected).slice(0, 400), n = want.length
+  if (!n) return []
+  const have = sourceWords(src)
+  // found by its longest word (not the first or last, which can be cut short, if it has others)
+  const p = n > 2 ? 1 + want.slice(1, -1).reduce((best, w, i, ws) => (w.length > ws[best].length ? i : best), 0) : want[1]?.length > want[0].length ? 1 : 0
+  const key = want[p], out: Anchor[] = []
+  for (let j = 0; j < have.length; j++) {
+    if (n > 2 ? have[j].w !== key : !have[j].w.includes(key)) continue
+    const lo = Math.max(0, j - p - 5), part = have.slice(lo, Math.min(have.length, j + n - p + 10))
+    const f = fit(want, part, have[j].from)
+    if (f && !out.some((a) => a.from === part[f.lo].from)) out.push({ from: part[f.lo].from, to: part[f.hi].to, exact: true })
+  }
+  return out.sort((a, b) => Math.abs(a.from - near) - Math.abs(b.from - near)).slice(0, limit)
+}
+
+/** Whether two sets of boxes (one PDF's) overlap anywhere. */
+export const overlap = (a: PdfBox[], b: PdfBox[]) => a.some((x) => b.some((y) => x.page === y.page
+  && x.x < y.x + y.w && y.x < x.x + x.w && x.y < y.y + y.h && y.y < x.y + x.h))
+
 // ---- a click: the word clicked, in an environment SyncTeX names only the end of ----------------
 
 /** The line of text through (x, y) on a page (from `runs`, as pdfnotes.ts reads them), as words,
@@ -251,20 +275,23 @@ export interface PdfBox { page: number; x: number; y: number; w: number; h: numb
 
 const CONTEXT = 8, MAX_CONTEXT = 256 // words either side: at first, and at most
 
-/** `want` (a comment's words) found with the source's words either side of it: the stretch of
- *  `have` that the comment's own words matched, or null if they weren't (enough of them). CONTEXT
- *  words either side at first, twice as many while that fits more than one place equally well (a
- *  sentence written twice), until it fits one or there are no more; then the copy nearest `near`. */
-function inContext(want: string[], [before, after]: [string, string], have: Word[], near: number): { lo: number; hi: number } | null {
+/** `want` (a comment's words) found with the source's words either side of it: the words of `have`
+ *  that the comment's own words matched (`mine`), and whether any of its surroundings matched beside
+ *  them (`beside`); null if too few of its own were found. CONTEXT words either side at first, twice
+ *  as many while that fits more than one place equally well (a sentence written twice), until it fits
+ *  one or there are no more; then the copy nearest `near`. */
+function inContext(want: string[], [before, after]: [string, string], have: Word[], near: number): { mine: number[]; beside: boolean } | null {
   const bw = sourceWords(before).map((w) => w.w), aw = sourceWords(after).map((w) => w.w)
-  let found: { lo: number; hi: number } | null = null
+  let found: { mine: number[]; beside: boolean } | null = null
   for (let k = CONTEXT; k <= MAX_CONTEXT; k *= 2) {
     const b = bw.slice(-k), a = aw.slice(0, k)
     if (!b.length && !a.length) break
     const f = fit([...b, ...want, ...a], have, near, false)
     const mine = f?.pairs.slice(b.length, b.length + want.length).filter((j) => j >= 0) ?? []
     if (!f || mine.length < Math.ceil(want.length * 0.6)) break // more of it isn't in the PDF (a figure, a footnote): the last fit stands
-    found = { lo: Math.min(...mine), hi: Math.max(...mine) }
+    const lo = Math.min(...mine), hi = Math.max(...mine)
+    const beside = f.pairs.some((j, i) => j >= 0 && (i < b.length || i >= b.length + want.length) && j >= lo - 2 && j <= hi + 2)
+    found = { mine, beside }
     if (f.ties <= 1 || (b.length < k && a.length < k)) break
   }
   return found
@@ -290,6 +317,7 @@ function between([before, after]: [string, string], have: Word[], near: number):
 }
 
 const NONE: TextRun = { str: '', x: 0, y: 0, w: 0, h: 0, eol: false } // (between pages)
+const GAP = 3 // PDF words between two of a comment's that are shaded with them (a citation's numbers); more is something else
 
 /** Where the words of `source` (LaTeX: a comment's text) are on `pages`: a box over each line of
  *  them, or null if too few are found. `near`: SyncTeX's box for its line, preferred when the words
@@ -300,8 +328,11 @@ const NONE: TextRun = { str: '', x: 0, y: 0, w: 0, h: 0, eol: false } // (betwee
  *  `around`: the source just before and after it. Its words are matched too, when they can be, so that
  *  of two copies of a word the one in the same surroundings is taken (SyncTeX's box can be a whole
  *  paragraph, and a copy above it, in the abstract say, nearer its top): as many of them as it takes
- *  to tell the copies apart (see inContext). */
-export function anchorInPdf(source: string, pages: { page: number; runs: TextRun[] }[], near: PdfBox | null, around?: [string, string]): PdfBox[] | null {
+ *  to tell the copies apart (see inContext). `alone` false: its words count only with some of their
+ *  surroundings beside them (a word of the preamble's \title is in the title, not wherever else it is).
+ *  Only its own words are shaded, with what is between them when that's a word or two on the same page
+ *  (a citation number), not a figure or a page's foot and head between two parts of a paragraph. */
+export function anchorInPdf(source: string, pages: { page: number; runs: TextRun[] }[], near: PdfBox | null, around?: [string, string], alone = true): PdfBox[] | null {
   const want = sourceWords(source).map((w) => w.w).slice(0, 300)
   if (want.length ? !near && want.length < 3 : !around) return null
   // the pages' text as one string, each character knowing its run
@@ -323,34 +354,44 @@ export function anchorInPdf(source: string, pages: { page: number; runs: TextRun
     const k = have.findIndex((w) => { const o = owner[w.from]; return o.page > near.page || (o.page === near.page && o.run.y + o.run.h >= near.y) })
     if (k >= 0) at = have[k].from
   }
-  let from: number, to: number
+  const spans: [number, number][] = [] // the characters to shade
   if (!want.length) { // no words (\triangle, $\le$): what is between the words either side of it
     const g = around && between(around, have, at)
     if (!g) return null
-    ;({ from, to } = g)
+    let { from, to } = g
     while (from < to && /\s/.test(text[from])) from++
     while (to > from && /\s/.test(text[to - 1])) to--
     if (from === to) { // nothing there in the PDF's text: a mark where it would be
       const { page, run, i } = owner[Math.max(0, from - 1)]
       return run.str.length ? [{ page, x: run.x + (run.w * Math.min(i + 1, run.str.length)) / run.str.length, y: run.y, w: 2, h: run.h }] : null
     }
+    spans.push([from, to])
   } else {
-    const f = (around && inContext(want, around, have, at)) || fit(want, have, at, false)
-    if (!f) return null
-    from = have[f.lo].from; to = have[f.hi].to
+    const c = around && inContext(want, around, have, at)
+    if (!alone && !c?.beside) return null
+    const f = c?.mine ?? fit(want, have, at, false)?.pairs.filter((j) => j >= 0)
+    if (!f?.length) return null
+    const js = [...new Set(f)].sort((x, y) => x - y)
+    js.forEach((j, k) => {
+      const next = js[k + 1]
+      const close = next !== undefined && next - j <= GAP + 1 && owner[have[j].from].page === owner[have[next].from].page
+      spans.push([have[j].from, close ? have[next].from : have[j].to])
+    })
   }
   // a box per line: the characters' share of their run's width
   const boxes: PdfBox[] = []
-  for (let c = from; c < to; c++) {
-    const { page, run, i } = owner[c]
-    if (i >= run.str.length || !run.str.length || /\s/.test(text[c])) continue
-    const x = run.x + (run.w * i) / run.str.length, w = run.w / run.str.length
-    const last = boxes[boxes.length - 1]
-    if (last && last.page === page && Math.abs(last.y - run.y) < run.h / 2 && x <= last.x + last.w + run.h) {
-      const right = Math.max(last.x + last.w, x + w)
-      last.x = Math.min(last.x, x); last.w = right - last.x
-      last.y = Math.min(last.y, run.y); last.h = Math.max(last.h, run.h)
-    } else boxes.push({ page, x, y: run.y, w, h: run.h })
+  for (const [from, to] of spans) {
+    for (let c = from; c < to; c++) {
+      const { page, run, i } = owner[c]
+      if (i >= run.str.length || !run.str.length || /\s/.test(text[c])) continue
+      const x = run.x + (run.w * i) / run.str.length, w = run.w / run.str.length
+      const last = boxes[boxes.length - 1]
+      if (last && last.page === page && Math.abs(last.y - run.y) < run.h / 2 && x <= last.x + last.w + run.h) {
+        const right = Math.max(last.x + last.w, x + w)
+        last.x = Math.min(last.x, x); last.w = right - last.x
+        last.y = Math.min(last.y, run.y); last.h = Math.max(last.h, run.h)
+      } else boxes.push({ page, x, y: run.y, w, h: run.h })
+    }
   }
   return boxes.length ? boxes : null
 }

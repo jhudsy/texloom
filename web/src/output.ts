@@ -6,7 +6,7 @@ import { h, saveFile, sleep, verticalResizer } from './dom'
 import { icon } from './icons'
 import { quiet } from './quiet'
 import { PdfView, type CommentTarget, type PdfSelection } from './pdfview'
-import { anchorInSource, clickInSource, environmentEnding, findAnywhere, wordsAt } from './pdfanchor'
+import { anchorInSource, clickInSource, environmentEnding, findAnywhere, overlap, placesInSource, wordsAt, type Anchor } from './pdfanchor'
 import { addItem, allItems, rangeOf, reply, setResolved } from './review'
 import type { PdfNote } from './pdfnotes'
 import { openContextMenu } from './contextmenu'
@@ -178,13 +178,17 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
       if (!texts.has(it.file)) texts.set(it.file, yt.toString())
       const src = texts.get(it.file)!
       const note = { id: it.id, kind: it.kind, by: it.by, signed: it.signed, at: it.at, text: it.text, quote: it.quote, replies: it.replies }
-      // the preamble (\usepackage and the like) mostly makes no text, and SyncTeX's nearest line would be the document's first
-      const begin = src.indexOf('\\begin{document}')
-      if (begin >= 0 && rg.to <= begin) return [{ ...note, source: src.slice(rg.from, rg.to), near: null, whole: true }] // (pdfnotes.ts: its words on the first page, else a marker)
-      const line = src.slice(0, rg.from).split('\n').length
-      const around: [string, string] = [src.slice(src.lastIndexOf('\n', rg.from - AROUND) + 1, rg.from), src.slice(rg.to, rg.to + AROUND)]
-      return [{ ...note, source: src.slice(rg.from, rg.to), around, near: st?.toPdf(it.file, line) ?? null, whole: false }]
+      return [{ ...note, ...onText(st, it.file, src, rg.from, rg.to) }]
     })
+  }
+  /** What a comment on src[from, to) of `file` is on, as the PDF's shading looks for it (pdfnotes.ts). */
+  function onText(st: SyncTex | null, file: string, src: string, from: number, to: number): Pick<PdfNote, 'source' | 'around' | 'near' | 'whole'> {
+    const source = src.slice(from, to)
+    const around: [string, string] = [src.slice(src.lastIndexOf('\n', from - AROUND) + 1, from), src.slice(to, to + AROUND)]
+    // the preamble (\usepackage and the like) mostly makes no text, and SyncTeX's nearest line would be the document's first
+    const begin = src.indexOf('\\begin{document}')
+    if (begin >= 0 && to <= begin) return { source, around, near: null, whole: true } // (pdfnotes.ts: its words on the first page, else a marker)
+    return { source, around, near: st?.toPdf(file, src.slice(0, from).split('\n').length) ?? null, whole: false }
   }
   let notesTimer: ReturnType<typeof setTimeout> | undefined
   const showNotes = () => {
@@ -214,7 +218,14 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
     const b = st?.toSource(sel.end.page, sel.end.x, sel.end.y)
     let at: { file: string; from: number; to: number; exact: boolean } | null = null
     if (a && r.files.has(a.file)) {
-      const m = anchorInSource(r.files.get(a.file)!.toString(), a.line, b?.file === a.file ? b.line : a.line, sel.text)
+      const src = r.files.get(a.file)!.toString()
+      let m = anchorInSource(src, a.line, b?.file === a.file ? b.line : a.line, sel.text)
+      // shown where it was selected, else it's another copy of the words: the title's, which SyncTeX
+      // puts on \maketitle's line, are often in the abstract below it too. The other copies are tried.
+      const there = async (c: Anchor) => overlap((await pdfView.notes.locate(onText(st, a.file, src, c.from, c.to))).boxes, sel.boxes)
+      if (m.exact && !(await there(m))) {
+        for (const c of placesInSource(src, sel.text, m.from)) if (c.from !== m.from && await there(c)) { m = c; break }
+      }
       at = { file: a.file, ...m }
     }
     if (!at?.exact) {

@@ -165,27 +165,36 @@ export class PdfNotes {
     return got
   }
 
+  /** Where a comment on `source` is shaded in this PDF: boxes over its words; else SyncTeX's line
+   *  (exact false); else, on the preamble, no boxes (pin: a marker in the margin). Also how a comment
+   *  made in the PDF is checked to be shown where it was made (output.ts). */
+  async locate(note: Pick<PdfNote, 'source' | 'around' | 'near' | 'whole'>): Promise<{ boxes: PdfBox[]; exact: boolean; pin: boolean }> {
+    const pages = this.host.doc()?.numPages ?? 0
+    if (note.whole) {
+      // the preamble: its words on the first page if they're there (\title, \author), else a marker; a word
+      // on its own only with its surroundings beside it (\usepackage{url} isn't on "url" in the text)
+      const n = sourceWords(note.source).length
+      const words = n ? anchorInPdf(note.source, [{ page: 1, runs: await this.pageText(1) }], TOP, note.around, n >= 2) : null
+      return { boxes: words ?? [], exact: true, pin: !words }
+    }
+    // the pages around SyncTeX's line (the source may have moved a little since the compile);
+    // without SyncTeX, every page of a document that isn't too long
+    const around = note.near ? [note.near.page - 1, note.near.page, note.near.page + 1] : pages <= 60 ? Array.from({ length: pages }, (_, i) => i + 1) : []
+    const text = await Promise.all(around.filter((p) => p >= 1 && p <= pages).map(async (page) => ({ page, runs: await this.pageText(page) })))
+    const boxes = anchorInPdf(note.source, text, note.near, note.around)
+    return { boxes: boxes ?? (note.near ? [note.near] : []), exact: !!boxes, pin: false }
+  }
+
   private async place() {
-    const gen = this.gen, pages = this.host.doc()?.numPages ?? 0
-    if (!pages) { this.draw(); return }
+    const gen = this.gen
+    if (!this.host.doc()?.numPages) { this.draw(); return }
     for (const note of this.notes) {
       const key = `${note.source}\n${note.near ? `${note.near.page}:${Math.round(note.near.y)}` : ''}\n${note.around?.join('\n') ?? ''}`
       const was = this.placed.get(note.id)
       if (was?.key === key) { was.note = note; continue }
-      if (note.whole) {
-        // the preamble: its words on the first page if they're there (\title, \author), else a marker
-        const words = sourceWords(note.source).length >= 2 ? anchorInPdf(note.source, [{ page: 1, runs: await this.pageText(1) }], TOP) : null
-        if (gen !== this.gen) return
-        this.placed.set(note.id, { note, key, boxes: words ?? [], exact: true, pin: !words })
-        continue
-      }
-      // the pages around SyncTeX's line (the source may have moved a little since the compile);
-      // without SyncTeX, every page of a document that isn't too long
-      const around = note.near ? [note.near.page - 1, note.near.page, note.near.page + 1] : pages <= 60 ? Array.from({ length: pages }, (_, i) => i + 1) : []
-      const text = await Promise.all(around.filter((p) => p >= 1 && p <= pages).map(async (page) => ({ page, runs: await this.pageText(page) })))
+      const got = await this.locate(note)
       if (gen !== this.gen) return
-      const boxes = anchorInPdf(note.source, text, note.near, note.around)
-      this.placed.set(note.id, { note, key, boxes: boxes ?? (note.near ? [note.near] : []), exact: !!boxes, pin: false })
+      this.placed.set(note.id, { note, key, ...got })
     }
     let i = 0
     for (const note of this.notes) {

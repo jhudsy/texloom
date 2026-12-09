@@ -12,7 +12,10 @@ web address; CI has no TeX, so they are kept built) is shown as a collaborator's
 - text selected in the PDF and C: the comment box finds the words in the source (through SyncTeX), and
   the comment is made on them;
 - a double-click on a word in a Beamer frame (scripts/pdfview-fixture/slides.tex) goes to that word in the
-  source, not to the frame's \\end{frame}, which is all SyncTeX says for anything in a frame.
+  source, not to the frame's \\end{frame}, which is all SyncTeX says for anything in a frame;
+- a word of the title selected and commented on (scripts/pdfview-fixture/title.tex): the comment is on the
+  preamble's \\title, not on the same word in the abstract (SyncTeX names \\maketitle's line, just above it),
+  and it is shaded on the title.
 
     cd web && npm run build && cd ..
     uv run --extra server --with playwright python scripts/check_web_pdfview.py
@@ -210,6 +213,32 @@ def main() -> None:
             got = slides.evaluate(CURSOR)
             want = next(i + 1 for i, text in enumerate(lines) if line in text)
             s.check(f"  goes to that word in the source, line {want}", got == [want, rest], f"at line {got[0]}: {got[1]!r}")
+
+        # a word of the title: SyncTeX names \maketitle's line for the title, and the abstract just below has the word too
+        title = s.project({"title.tex": (FIXTURE / "title.tex").read_text()})
+        show(title, "title")
+        title.locator("button.tab", has_text="PDF").click()
+        title.wait_for_function("() => document.querySelector('.pane.output .textLayer')?.textContent.includes('Discovery')", timeout=30000)
+        sel = title.evaluate(SELECT, ["Discovery", 0])  # (the title's: the abstract's is "discovery")
+        title.locator(".pane.output .pdf").focus()
+        title.keyboard.press("c")
+        try:
+            title.wait_for_function("() => { const q = document.querySelector('.pdf-comment blockquote'); return q && !q.textContent.includes('…') }", timeout=10000)
+        except Exception:  # noqa: BLE001
+            pass
+        q = title.locator(".pdf-comment blockquote")
+        s.check("a word selected in the title: the comment is on the title's, not the abstract's", q.count() == 1 and q.inner_text() == "Discovery",
+                q.inner_text() if q.count() else "no box")
+        title.keyboard.type("A better word?")
+        title.keyboard.press(f"{webcheck.MOD}+Enter")
+        mark = title.locator(".pane.output .pdf-note")
+        try:
+            mark.first.wait_for(timeout=10000)
+        except Exception:  # noqa: BLE001
+            pass
+        box, word = mark.first.bounding_box() if mark.count() else None, title.evaluate(WORD, ["Discovery", 0])  # (where it is now: a line above the PDF says the comment was added)
+        s.check("  and it's shaded on the title", box is not None and abs(box["y"] + box["height"] / 2 - word["y"]) < 6 and abs(box["x"] + box["width"] / 2 - word["x"]) < 6,
+                f"{box} for the word at {word['x']:.0f},{word['y']:.0f}")
         s.done()
 
 
