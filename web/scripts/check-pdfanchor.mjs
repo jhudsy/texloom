@@ -227,4 +227,26 @@ check('a nested environment of the same name', nb && nested.slice(nb.from, nb.to
 check('words not in the frame', clickInSource(slides, environmentEnding(slides, 10), ['nothing', 'like', 'this'], 1) === null, 'found')
 check('a click far from any text', wordsAt(slide, 20, 300) === null, 'found words')
 
-report('pdfanchor', bad, `pdfanchor: all ${cases.length + 2 + pdfCases.length + 12 + 5 + clickCases.length + 6} cases found where they should be`)
+// A comment on a subscript: $\mathrm{arg}_a$ is "arg" then a smaller, lowered "a", straight after it
+// in the PDF's text ("arga"); the comment went to the next "a" that fitted its surroundings. And of
+// "a" and "A" ($a \in A$, where the source has only \Aq), the "a".
+const mathSrc = 'We restrict constraints to atoms of uncertain elements ($\\arga{a}$ for $a\\in\\Aq$, $\\atta{a,b}$ for $(a,b)\\in\\Rq$). This is no loss.'
+const at = (size, base) => ({ y: base - size * 0.8, h: size * 1.05 })
+const piece = (str, x, size, base, eol = false) => ({ str, x, ...at(size, base), w: str.length * size * 0.5, eol })
+const mathPage = [{ page: 1, runs: [
+  piece('We restrict constraints to atoms of uncertain', 72, 10, 100, true),
+  piece('elements (arg', 72, 10, 112), piece('a', 131, 7, 114), piece(' ', 134, 10, 112), piece('for', 139, 10, 112), piece(' ', 154, 10, 112),
+  piece('a', 159, 10, 112), piece(' ', 164, 10, 112), piece('∈', 169, 10, 112), piece(' ', 174, 10, 112), piece('A', 179, 10, 112), piece('?', 184, 7, 114),
+  piece(', att', 188, 10, 112), piece('a,b', 213, 7, 114), piece(' for (a, b) ∈ R', 224, 10, 112), piece('?', 299, 7, 114), piece('). This is no loss.', 303, 10, 112, true),
+] }]
+const mathNear = { page: 1, x: 72, y: 90, w: 400, h: 30 }
+const mathAround = (s) => { const k = mathSrc.indexOf(s); return [mathSrc.slice(0, k), mathSrc.slice(k + s.length)] }
+const xOf = (bs) => bs?.length === 1 ? bs[0].x : bs
+check('a comment on a subscript is on it', xOf(anchorInPdf('$\\arga{a}$', mathPage, mathNear, mathAround('$\\arga{a}$'))) === 131,
+  JSON.stringify(anchorInPdf('$\\arga{a}$', mathPage, mathNear, mathAround('$\\arga{a}$'))))
+check('a comment on $a\\in\\Aq$ is on its "a", not the "A"', xOf(anchorInPdf('$a\\in\\Aq$', mathPage, mathNear, mathAround('$a\\in\\Aq$'))) === 159,
+  JSON.stringify(anchorInPdf('$a\\in\\Aq$', mathPage, mathNear, mathAround('$a\\in\\Aq$'))))
+check('a subscript of two letters is a word of its own', JSON.stringify(anchorInPdf('$\\atta{a,b}$', mathPage, mathNear, mathAround('$\\atta{a,b}$'))?.map((b) => b.x)) === '[213]',
+  JSON.stringify(anchorInPdf('$\\atta{a,b}$', mathPage, mathNear, mathAround('$\\atta{a,b}$'))))
+
+report('pdfanchor', bad, `pdfanchor: all ${cases.length + 2 + pdfCases.length + 12 + 5 + clickCases.length + 9} cases found where they should be`)

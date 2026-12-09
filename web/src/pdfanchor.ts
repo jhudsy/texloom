@@ -7,7 +7,7 @@
 
 export interface Anchor { from: number; to: number; exact: boolean }
 
-interface Word { w: string; from: number; to: number }
+interface Word { w: string; from: number; to: number; up?: boolean } // up: it starts with a capital
 
 const ACCENTS: Record<string, string> = { "'": '́', '`': '̀', '^': '̂', '"': '̈', '~': '̃', '=': '̄', '.': '̇',
   u: '̆', v: '̌', H: '̋', c: '̧', k: '̨', r: '̊', d: '̣', b: '̱' }
@@ -82,7 +82,7 @@ export function sourceWords(src: string, start = 0, end = src.length): Word[] {
   }
   for (const m of text.matchAll(WORD)) {
     const a = back(m.index), b = back(m.index + m[0].length - 1)
-    words.push({ w: word(m[0]), from: at[a], to: until[b] }) // (to: past a macro such as \'e or \ss)
+    words.push({ w: word(m[0]), from: at[a], to: until[b], up: /^\p{Lu}/u.test(m[0]) }) // (to: past a macro such as \'e or \ss)
   }
   return words
 }
@@ -101,8 +101,9 @@ function lineSpan(src: string, first: number, last: number): [number, number] {
  *  Matching words score; a word only one side has costs a little. The first and last selected
  *  words may be cut short (a selection can start or end inside a word). `near` breaks ties: the
  *  source offset to stay closest to. Null when too few words match. `ties`: how many places score
- *  as well as the one taken (1: it is the only one). */
-function fit(want: string[], have: Word[], near: number, loose = true): { lo: number; hi: number; matched: number; pairs: number[]; ties: number } | null {
+ *  as well as the one taken (1: it is the only one). `up`: which of want start with a capital; a
+ *  match in another case counts a little less, which settles a tie ("a" in $a \in A$ is the "a"). */
+function fit(want: string[], have: Word[], near: number, loose = true, up?: boolean[]): { lo: number; hi: number; matched: number; pairs: number[]; ties: number } | null {
   const n = want.length, m = have.length
   if (!n || !m) return null
   const MATCH = 2, SKIP_PDF = -1, SKIP_SRC = -0.5
@@ -119,7 +120,10 @@ function fit(want: string[], have: Word[], near: number, loose = true): { lo: nu
       let best = score[(i - 1) * W + j] + SKIP_PDF, h = 2
       const skip = score[i * W + j - 1] + SKIP_SRC
       if (skip > best) { best = skip; h = 3 }
-      if (same(i - 1, j - 1)) { const d = score[(i - 1) * W + j - 1] + MATCH; if (d >= best) { best = d; h = 1 } }
+      if (same(i - 1, j - 1)) {
+        const d = score[(i - 1) * W + j - 1] + MATCH - (up && have[j - 1].up !== undefined && up[i - 1] !== have[j - 1].up ? 0.1 : 0)
+        if (d >= best) { best = d; h = 1 }
+      }
       score[i * W + j] = best; how[i * W + j] = h
     }
   }
@@ -280,13 +284,14 @@ const CONTEXT = 8, MAX_CONTEXT = 256 // words either side: at first, and at most
  *  them (`beside`); null if too few of its own were found. CONTEXT words either side at first, twice
  *  as many while that fits more than one place equally well (a sentence written twice), until it fits
  *  one or there are no more; then the copy nearest `near`. */
-function inContext(want: string[], [before, after]: [string, string], have: Word[], near: number): { mine: number[]; beside: boolean } | null {
-  const bw = sourceWords(before).map((w) => w.w), aw = sourceWords(after).map((w) => w.w)
+function inContext(want: Word[], [before, after]: [string, string], have: Word[], near: number): { mine: number[]; beside: boolean } | null {
+  const bw = sourceWords(before), aw = sourceWords(after)
   let found: { mine: number[]; beside: boolean } | null = null
   for (let k = CONTEXT; k <= MAX_CONTEXT; k *= 2) {
     const b = bw.slice(-k), a = aw.slice(0, k)
     if (!b.length && !a.length) break
-    const f = fit([...b, ...want, ...a], have, near, false)
+    const all = [...b, ...want, ...a]
+    const f = fit(all.map((w) => w.w), have, near, false, all.map((w) => !!w.up))
     const mine = f?.pairs.slice(b.length, b.length + want.length).filter((j) => j >= 0) ?? []
     if (!f || mine.length < Math.ceil(want.length * 0.6)) break // more of it isn't in the PDF (a figure, a footnote): the last fit stands
     const lo = Math.min(...mine), hi = Math.max(...mine)
@@ -317,6 +322,14 @@ function between([before, after]: [string, string], have: Word[], near: number):
 }
 
 const NONE: TextRun = { str: '', x: 0, y: 0, w: 0, h: 0, eol: false } // (between pages)
+
+/** Whether `b`, straight after `a` on a line, starts or ends a subscript or superscript: smaller or
+ *  larger type, and raised or lowered. Its letters are a word of their own, as in the source:
+ *  $\mathrm{arg}_a$ reads "arga" in the PDF's text, and a comment on its "a" went to another "a". */
+function script(a: TextRun, b: TextRun): boolean {
+  const big = Math.max(a.h, b.h)
+  return Math.abs(a.h - b.h) > big * 0.1 && Math.abs((a.y + a.h * 0.76) - (b.y + b.h * 0.76)) > big * 0.1
+}
 const GAP = 3 // PDF words between two of a comment's that are shaded with them (a citation's numbers); more is something else
 
 /** Where the words of `source` (LaTeX: a comment's text) are on `pages`: a box over each line of
@@ -333,13 +346,16 @@ const GAP = 3 // PDF words between two of a comment's that are shaded with them 
  *  Only its own words are shaded, with what is between them when that's a word or two on the same page
  *  (a citation number), not a figure or a page's foot and head between two parts of a paragraph. */
 export function anchorInPdf(source: string, pages: { page: number; runs: TextRun[] }[], near: PdfBox | null, around?: [string, string], alone = true): PdfBox[] | null {
-  const want = sourceWords(source).map((w) => w.w).slice(0, 300)
+  const own = sourceWords(source).slice(0, 300), want = own.map((w) => w.w)
   if (want.length ? !near && want.length < 3 : !around) return null
   // the pages' text as one string, each character knowing its run
   let text = ''
   const owner: { page: number; run: TextRun; i: number }[] = []
   for (const { page, runs } of pages) {
+    let prev: TextRun | null = null
     for (const run of runs) {
+      if (prev && !prev.eol && script(prev, run)) { text += ' '; owner.push({ page, run: NONE, i: 0 }) }
+      prev = run
       for (let i = 0; i < run.str.length; i++) owner.push({ page, run, i })
       text += run.str
       if (run.eol) { text += '\n'; owner.push({ page, run, i: run.str.length }) }
@@ -348,7 +364,7 @@ export function anchorInPdf(source: string, pages: { page: number; runs: TextRun
   }
   // words as pdfWords reads them, hyphenated across a line break included, each with its place
   const have: Word[] = [...text.matchAll(/[\p{L}\p{N}]+(?:[-­]\n?[\p{L}\p{N}]+)*/gu)]
-    .map((m) => ({ w: word(m[0].replace(/[­\n]/g, '')), from: m.index, to: m.index + m[0].length }))
+    .map((m) => ({ w: word(m[0].replace(/[­\n]/g, '')), from: m.index, to: m.index + m[0].length, up: /^\p{Lu}/u.test(m[0]) }))
   let at = 0
   if (near) { // the first word at or below the top of SyncTeX's line
     const k = have.findIndex((w) => { const o = owner[w.from]; return o.page > near.page || (o.page === near.page && o.run.y + o.run.h >= near.y) })
@@ -367,9 +383,9 @@ export function anchorInPdf(source: string, pages: { page: number; runs: TextRun
     }
     spans.push([from, to])
   } else {
-    const c = around && inContext(want, around, have, at)
+    const c = around && inContext(own, around, have, at)
     if (!alone && !c?.beside) return null
-    const f = c?.mine ?? fit(want, have, at, false)?.pairs.filter((j) => j >= 0)
+    const f = c?.mine ?? fit(want, have, at, false, own.map((w) => !!w.up))?.pairs.filter((j) => j >= 0)
     if (!f?.length) return null
     const js = [...new Set(f)].sort((x, y) => x - y)
     js.forEach((j, k) => {
