@@ -22,7 +22,7 @@ from .daemon import FolderProblem
 from .i18n import _, ngettext
 from .paths import state_dir, write_json
 from .gitsync import clone, repo_name
-from .ui import AMBER, Dialog, Engine, default_parent, folder_of, in_background, note, open_path, red, server_choices, slug, warn
+from .ui import AMBER, Dialog, Disclosure, Engine, default_parent, folder_of, in_background, note, open_path, red, server_choices, slug, warn
 
 
 def issued_file(d: Path) -> Path:
@@ -70,9 +70,33 @@ class LinksDialog(Dialog):
         self.setMinimumWidth(600)
         keys, server = load(d)
         lay = QtWidgets.QVBoxLayout(self)
+        # Each kind of link is folded under who it's for, one open at a time (as the web app's Share
+        # dialog): the first link ready to copy was the one sent round, in place of a personal one.
+        sections: list[tuple[Disclosure, QtWidgets.QWidget]] = []
 
-        def row(label: str, text: str, about: str = "") -> None:
-            lay.addWidget(QtWidgets.QLabel(f"<b>{label}</b>"))
+        def section(title: str, about: str) -> QtWidgets.QVBoxLayout:
+            head = QtWidgets.QHBoxLayout()
+            button = Disclosure(title, bold=True)
+            head.addWidget(button)
+            head.addWidget(note("— " + about), 1)
+            lay.addLayout(head)
+            body = QtWidgets.QWidget()
+            inner = QtWidgets.QVBoxLayout(body)
+            inner.setContentsMargins(0, 0, 0, 8)
+            body.hide()
+            lay.addWidget(body)
+            sections.append((button, body))
+
+            def opened(on: bool) -> None:
+                for other, b in sections:
+                    if other is not button and on:
+                        other.set_open(False)
+                    b.setVisible(other.is_open())
+                self.adjustSize()
+            button.opened.connect(opened)
+            return inner
+
+        def row(at: QtWidgets.QVBoxLayout, text: str, about: str = "") -> None:
             r = QtWidgets.QHBoxLayout()
             field = QtWidgets.QLineEdit(text)
             field.setReadOnly(True)
@@ -81,16 +105,13 @@ class LinksDialog(Dialog):
             copy.clicked.connect(lambda: (QtWidgets.QApplication.clipboard().setText(text), copy.setText(_("Copied"))))
             r.addWidget(field, 1)
             r.addWidget(copy)
-            lay.addLayout(r)
+            at.addLayout(r)
             if about:
-                lay.addWidget(note(about))
+                at.addWidget(note(about))
 
-        row(_("Read-only link"), keys.link(server, write=False), _("Anyone with it can read the project."))
         if keys.seed:
-            row(_("Your owner link"), keys.link(server, write=True),
-                _("Full control, including making and revoking people’s links: keep it to yourself."))
-            lay.addWidget(QtWidgets.QLabel(f"<b>{_('Edit links for others')}</b>"))
-            lay.addWidget(note(_("Each person (or group) gets their own link, so you can later revoke one without "
+            box = section(_("Personal edit links"), _("one for each collaborator; each can be revoked"))
+            box.addWidget(note(_("Each person (or group) gets their own link, so you can later revoke one without "
                                  "affecting the others (revoking is in the web app: Open in browser → Share).")))
             make = QtWidgets.QHBoxLayout()
             who = QtWidgets.QLineEdit()
@@ -98,9 +119,10 @@ class LinksDialog(Dialog):
             create = QtWidgets.QPushButton(_("Create link"))
             make.addWidget(who, 1)
             make.addWidget(create)
-            lay.addLayout(make)
+            box.addLayout(make)
             made = QtWidgets.QVBoxLayout()
-            lay.addLayout(made)
+            box.addLayout(made)
+            box.addWidget(note(_("To shut someone out completely, revoke their link and move the project to new keys.")))
 
             def show(name: str, link: str) -> None:
                 r = QtWidgets.QHBoxLayout()
@@ -134,8 +156,13 @@ class LinksDialog(Dialog):
             create.clicked.connect(go)
             who.returnPressed.connect(go)
         elif keys.member:
-            row(_("Your personal edit link (as {name})", name=keys.member[2]), keys.link(server, write=True),
-                _("Yours only: don’t pass it on. For others, ask the project’s owner for a link."))
+            box = section(_("Your personal edit link (as {name})", name=keys.member[2]), _("don’t share it"))
+            row(box, keys.link(server, write=True), _("Yours only: don’t pass it on. For others, ask the project’s owner for a link."))
+        row(section(_("Read-only link"), _("anyone with it can read the project")), keys.link(server, write=False))
+        if keys.seed:
+            row(section(_("Owner link"), _("full control: keep it to yourself")), keys.link(server, write=True),
+                _("Full control, including making and revoking people’s links: keep it to yourself."))
+        lay.addStretch(1)
         bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Close)
         bb.rejected.connect(self.reject)
         lay.addWidget(bb)

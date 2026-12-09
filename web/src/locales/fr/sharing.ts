@@ -52,10 +52,6 @@ const fr: Catalog = {
     'Votre lien de modification personnel (en tant que {{name}}) — ne le partagez pas ; demandez au propriétaire des liens pour les autres',
   'Share this project': 'Partager ce projet',
   'Read-only link': 'Lien en lecture seule',
-  '“Email…” opens your own email app. The link travels in that email (not through this server), so anyone who can read the email can open the project.':
-    '« E-mail… » ouvre votre propre messagerie. Le lien passe par cet e-mail (et non par ce serveur) : toute personne pouvant lire l’e-mail peut ouvrir le projet.',
-  'Keys stay in the part after “#”, which is never sent to the server.':
-    'Les clés se trouvent dans la partie après « # », qui n’est jamais envoyée au serveur.',
   'To shut someone out completely, revoke their link and move the project to new keys.':
     'Pour exclure complètement quelqu’un, révoquez son lien et déplacez le projet vers de nouvelles clés.',
   'Move to new keys…': 'Déplacer vers de nouvelles clés…',
@@ -75,11 +71,17 @@ const fr: Catalog = {
     'Le déplacement a échoué en cours de route : {{error}}. La nouvelle copie existe peut-être déjà ; rouvrez ce projet pour vérifier, puis réessayez.',
   'Moving failed: {{error}}. Nothing was retired; the project is unchanged.':
     'Le déplacement a échoué : {{error}}. Rien n’a été retiré ; le projet est inchangé.',
-  'Show your owner link': 'Afficher votre lien de propriétaire',
   '{{name}} can no longer edit, but their link still lets them read new changes. To stop that, open the project on {{server}} and move it to new keys there.': '{{name}} ne peut plus modifier, mais son lien lui permet encore de lire les nouvelles modifications. Pour l’en empêcher, ouvrez le projet sur {{server}} et déplacez-le vers de nouvelles clés là-bas.',
   'You own this project.': "Ce projet vous appartient.",
   "Template link": "Lien de modèle",
   "Whoever opens it gets a new project of their own, starting from this project’s current files: for handing out a template or a starting point. Like the read-only link, it lets them read this project.": "Qui l’ouvre obtient un nouveau projet à lui, à partir des fichiers actuels de ce projet : pour distribuer un modèle ou un point de départ. Comme le lien en lecture seule, il permet de lire ce projet.",
+  'Owner link': 'Lien de propriétaire',
+  'one for each collaborator; each can be revoked': 'un pour chaque collaborateur\xa0; chacun peut être révoqué',
+  'anyone with it can read the project': 'toute personne qui l’a peut lire le projet',
+  'whoever opens it gets a new project of their own': 'qui l’ouvre obtient un nouveau projet à lui',
+  'full control: keep it to yourself': 'contrôle total\xa0: gardez-le pour vous',
+  'Your personal edit link': 'Votre lien de modification personnel',
+  'don’t share it': 'ne le partagez pas',
 }
 
 export default fr

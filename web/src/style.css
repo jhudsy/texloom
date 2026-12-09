@@ -187,6 +187,10 @@ header button:has(> .ico) { display: inline-flex; align-items: center; gap: 5px;
 
 dialog.share { border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--fg); width: min(640px, 92vw); }
 dialog.share label { display: block; margin: 12px 0 4px; color: var(--muted); font-size: 12px; }
+/* the kinds of link, each folded under who it's for (one open at a time) */
+dialog.share .link-kind { margin: 0; padding: 10px 0; border-top: 1px solid var(--line); }
+dialog.share .link-kind > summary { cursor: pointer; }
+dialog.share .link-kind[open] > summary { margin-bottom: 6px; }
 dialog::backdrop { background: rgb(0 0 0 / .35); }
 
 /* resizable panes (grid columns: files | divider | editor | divider | right) */

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Template links (Share → Template link; web/src/copyproject.ts, copyFromTemplate), in headless Chromium.
+"""Template links (Share → Template link; web/src/copyproject.ts, copyFromTemplate), in headless Chromium,
+and the Share dialog they're in: each kind of link folded under who it's for, one open at a time.
 
 A template link is the read-only link with c=1. Whoever opens it isn't shown the project: they're asked
 for a name and get a new project of their own, with the template's files (text and binary) and settings,
@@ -30,9 +31,20 @@ def main() -> None:
         template_project = owner.evaluate("() => __texloom.r.keys.project")
 
         owner.locator("button", has_text="Share").first.click()
+        kinds = owner.evaluate("""() => [...document.querySelectorAll('dialog[open] details.link-kind')].map((d) => [d.className.split(' ')[1], d.open])""")
+        s.check("Share: each kind of link folded, in order (personal, read-only, template, owner)",
+                kinds == [["personal-links", False], ["read-only-link", False], ["template-link", False], ["owner-link", False]], kinds)
+        text = owner.locator("dialog[open]").inner_text()
+        s.check("no notes about Email… or the keys after #", "opens your own email app" not in text and "never sent to the server" not in text, text)
+        owner.locator("dialog[open] details.read-only-link summary").click()
         owner.locator("dialog[open] details.template-link summary").click()
+        opened = owner.evaluate("""() => [...document.querySelectorAll('dialog[open] details.link-kind')].filter((d) => d.open).map((d) => d.className)""")
+        s.check("one open at a time", opened == ["link-kind template-link"], opened)
         link = owner.locator("dialog[open] details.template-link input").input_value()
         s.check("Share offers a template link: the read-only link with c=1", link.endswith("&c=1") and "&w=" not in link and "&m=" not in link, link)
+        owner.locator("dialog[open] details.personal-links summary").click()
+        s.check("how to shut someone out is with the personal links",
+                "move the project to new keys" in owner.locator("dialog[open] details.personal-links").inner_text())
         owner.keyboard.press("Escape")
 
         viewer = s.page()

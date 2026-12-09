@@ -245,6 +245,35 @@ def read_only_git(win: appmod.Window) -> None:
             settle()
 
 
+def links_window(win: appmod.Window) -> None:
+    """Links: each kind of link folded under who it's for, one open at a time, the owner's last (0.5.8)."""
+    from texloom import config
+    from texloom.crypto import Keys
+    from texloom.dialogs_share import LinksDialog
+    from texloom.ui import Disclosure
+    print("the Links window:")
+    d = Path(tempfile.mkdtemp(dir=os.environ["TEXLOOM_HOME"])).resolve()
+    keys = Keys.generate()
+    config.save(d, keys.link("https://texloom.invalid"))
+    dlg = LinksDialog(d, win, None, "Paper")
+    dlg.show()
+    settle()
+    heads = dlg.findChildren(Disclosure)
+    fields = lambda: [f.text() for f in dlg.findChildren(QtWidgets.QLineEdit) if f.isReadOnly() and f.isVisible()]  # noqa: E731
+    check([b.text() for b in heads] == ["Personal edit links", "Read-only link", "Owner link"] and not fields(),
+          "owner: personal, read-only and owner links, all folded (no link shown)")
+    heads[1].click()
+    settle()
+    check(fields() == [keys.link("https://texloom.invalid", write=False)], "opening the read-only link shows it alone")
+    heads[2].click()
+    settle()
+    check(fields() == [keys.link("https://texloom.invalid")] and not heads[1].is_open(), "opening the owner link folds the read-only one")
+    if os.environ.get("SHOT"):
+        dlg.grab().save(os.environ["SHOT"])
+    dlg.close()
+    settle()
+
+
 def first_run(win: appmod.Window) -> None:
     """The welcome while there are no folders, a creation code entered in Settings, and the Help menu."""
     from texloom import listsync
@@ -565,6 +594,7 @@ def main() -> int:
     stopped_compile(win)
     emptied_folder(win)
     read_only_git(win)
+    links_window(win)
     first_run(win)
     away(win)
     list_window()

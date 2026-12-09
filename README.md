@@ -102,7 +102,9 @@ password manager works well.
 
 ### Sharing and revoking
 
-**Share** shows the links. Whoever created the project holds the **owner link**.
+**Share** shows the links, each kind folded under who it's for, one open at a time, so the
+kind of link is chosen before there's one to copy (the desktop app's **Links** window is the same).
+Whoever created the project holds the **owner link**, which comes last.
 
 - From it they can make a **personal edit link** for each collaborator (by name). The list
   shows the start of each link's key, so two people with the same name can be told apart.
@@ -113,7 +115,7 @@ password manager works well.
   is copied into a new project with new keys, files are re-encrypted, the old server copy is
   deleted, and you send new links to the people who should keep access.
 - The **read-only link** can be given to anyone. Only the owner can switch off server storage.
-- A **template link** (under the read-only link) gives whoever opens it a new project of their own,
+- A **template link** gives whoever opens it a new project of their own,
   starting from the project's current files and settings: a paper or thesis template, exercise sheets, a lab's
   starting point. The project itself isn't added to their list, and nothing of it stays in their browser.
   It's the read-only link with `c=1`, so it also lets them read the project; the desktop app opens it as a

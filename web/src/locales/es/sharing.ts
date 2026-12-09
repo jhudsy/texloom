@@ -35,8 +35,6 @@ const es: Catalog = {
   'Your personal edit link (as {{name}}) — don’t share it; ask the owner for links for others': 'Tu enlace personal de edición (como {{name}}) — no lo compartas; pide al propietario enlaces para otras personas',
   'Share this project': 'Compartir este proyecto',
   'Read-only link': 'Enlace de solo lectura',
-  '“Email…” opens your own email app. The link travels in that email (not through this server), so anyone who can read the email can open the project.': '«Correo…» abre tu propia aplicación de correo. El enlace viaja en ese mensaje (no a través de este servidor), así que cualquiera que pueda leer el correo podrá abrir el proyecto.',
-  'Keys stay in the part after “#”, which is never sent to the server.': 'Las claves se quedan en la parte posterior a «#», que nunca se envía al servidor.',
   'To shut someone out completely, revoke their link and move the project to new keys.': 'Para excluir por completo a alguien, revoca su enlace y mueve el proyecto a claves nuevas.',
   'Move to new keys…': 'Mover a claves nuevas…',
   'Copies everything (with history) into a new project with new keys and deletes the server’s copy of this one. Every existing link stops receiving changes; you hand out new ones.': 'Copia todo (con el historial) a un proyecto nuevo con claves nuevas y elimina la copia del servidor de este. Todos los enlaces actuales dejan de recibir cambios; tendrás que repartir otros nuevos.',
@@ -48,11 +46,17 @@ const es: Catalog = {
   'Done. This is the project at its new keys: use Share to send collaborators new links.': 'Hecho. Este es el proyecto con sus claves nuevas: usa Compartir para enviar enlaces nuevos a los colaboradores.',
   'Moving failed part-way: {{error}}. The new copy may exist already; reopen this project to check, and try again.': 'El traslado falló a medias: {{error}}. Puede que la copia nueva ya exista; vuelve a abrir este proyecto para comprobarlo y reinténtalo.',
   'Moving failed: {{error}}. Nothing was retired; the project is unchanged.': 'El traslado falló: {{error}}. No se ha retirado nada; el proyecto no ha cambiado.',
-  'Show your owner link': 'Mostrar tu enlace de propietario',
   '{{name}} can no longer edit, but their link still lets them read new changes. To stop that, open the project on {{server}} and move it to new keys there.': '{{name}} ya no puede editar, pero su enlace aún le permite leer los cambios nuevos. Para evitarlo, abre el proyecto en {{server}} y muévelo allí a claves nuevas.',
   'You own this project.': "Este proyecto es tuyo.",
   "Template link": "Enlace de plantilla",
   "Whoever opens it gets a new project of their own, starting from this project’s current files: for handing out a template or a starting point. Like the read-only link, it lets them read this project.": "Quien lo abra obtiene un proyecto nuevo y propio, a partir de los archivos actuales de este proyecto: para repartir una plantilla o un punto de partida. Como el enlace de solo lectura, le permite leer este proyecto.",
+  'Owner link': 'Enlace de propietario',
+  'one for each collaborator; each can be revoked': 'uno para cada colaborador; cada uno se puede revocar',
+  'anyone with it can read the project': 'quien lo tenga puede leer el proyecto',
+  'whoever opens it gets a new project of their own': 'quien lo abra obtiene un proyecto nuevo propio',
+  'full control: keep it to yourself': 'control total: guárdelo para usted',
+  'Your personal edit link': 'Su enlace de edición personal',
+  'don’t share it': 'no lo comparta',
 }
 
 export default es

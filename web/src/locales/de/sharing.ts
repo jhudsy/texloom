@@ -35,8 +35,6 @@ const de: Catalog = {
   'Your personal edit link (as {{name}}) — don’t share it; ask the owner for links for others': 'Ihr persönlicher Bearbeitungslink (als {{name}}) — nicht weitergeben; bitten Sie den Eigentümer um Links für andere',
   'Share this project': 'Dieses Projekt teilen',
   'Read-only link': 'Schreibgeschützter Link',
-  '“Email…” opens your own email app. The link travels in that email (not through this server), so anyone who can read the email can open the project.': '„E-Mail …“ öffnet Ihre eigene E-Mail-App. Der Link wird in dieser E-Mail übertragen (nicht über diesen Server), sodass alle, die die E-Mail lesen können, das Projekt öffnen können.',
-  'Keys stay in the part after “#”, which is never sent to the server.': 'Schlüssel stehen im Teil nach „#“, der nie an den Server gesendet wird.',
   'To shut someone out completely, revoke their link and move the project to new keys.': 'Um jemanden vollständig auszuschließen, widerrufen Sie den Link und stellen Sie das Projekt auf neue Schlüssel um.',
   'Move to new keys…': 'Auf neue Schlüssel umstellen …',
   'Copies everything (with history) into a new project with new keys and deletes the server’s copy of this one. Every existing link stops receiving changes; you hand out new ones.': 'Kopiert alles (mit Verlauf) in ein neues Projekt mit neuen Schlüsseln und löscht die Serverkopie dieses Projekts. Alle bestehenden Links erhalten keine Änderungen mehr; Sie geben neue aus.',
@@ -48,11 +46,17 @@ const de: Catalog = {
   'Done. This is the project at its new keys: use Share to send collaborators new links.': 'Fertig. Dies ist das Projekt mit den neuen Schlüsseln: Senden Sie Mitwirkenden über „Teilen“ neue Links.',
   'Moving failed part-way: {{error}}. The new copy may exist already; reopen this project to check, and try again.': 'Umstellung unterwegs fehlgeschlagen: {{error}}. Die neue Kopie kann bereits existieren; öffnen Sie dieses Projekt neu, um das zu prüfen, und versuchen Sie es erneut.',
   'Moving failed: {{error}}. Nothing was retired; the project is unchanged.': 'Umstellung fehlgeschlagen: {{error}}. Nichts wurde stillgelegt; das Projekt ist unverändert.',
-  'Show your owner link': 'Ihren Eigentümer-Link anzeigen',
   '{{name}} can no longer edit, but their link still lets them read new changes. To stop that, open the project on {{server}} and move it to new keys there.': '{{name}} kann nicht mehr bearbeiten, kann mit dem Link aber weiterhin neue Änderungen lesen. Um das zu verhindern, öffnen Sie das Projekt auf {{server}} und verschieben Sie es dort zu neuen Schlüsseln.',
   'You own this project.': "Dieses Projekt gehört Ihnen.",
   "Template link": "Vorlagen-Link",
   "Whoever opens it gets a new project of their own, starting from this project’s current files: for handing out a template or a starting point. Like the read-only link, it lets them read this project.": "Wer ihn öffnet, erhält ein neues eigenes Projekt, ausgehend von den aktuellen Dateien dieses Projekts: um eine Vorlage oder einen Ausgangspunkt weiterzugeben. Wie der schreibgeschützte Link erlaubt er, dieses Projekt zu lesen.",
+  'Owner link': 'Eigentümer-Link',
+  'one for each collaborator; each can be revoked': 'einer pro Mitwirkenden; jeder kann widerrufen werden',
+  'anyone with it can read the project': 'wer ihn hat, kann das Projekt lesen',
+  'whoever opens it gets a new project of their own': 'wer ihn öffnet, bekommt ein eigenes neues Projekt',
+  'full control: keep it to yourself': 'volle Kontrolle: behalten Sie ihn für sich',
+  'Your personal edit link': 'Ihr persönlicher Bearbeitungslink',
+  'don’t share it': 'nicht weitergeben',
 }
 
 export default de

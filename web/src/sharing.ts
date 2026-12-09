@@ -125,21 +125,27 @@ export function shareDialog(r: Replica, server: string, me: string) {
     }
   }
 
-  // The owner's own link comes last and folded: shown first, it was the one copied and sent round,
-  // giving everyone full access (and the power to revoke others) instead of a link of their own.
-  const ownerLink = keys.owner ? h('details', { class: 'owner-link' }, h('summary', {}, t('Show your owner link')),
+  // Each kind of link is folded, one open at a time, under who it's for: the first link ready to
+  // copy was the one sent round (the owner's once, giving everyone full access; then the read-only
+  // link, in place of a personal one), so the kind is chosen before there's a link to copy.
+  const kind = (cls: string, title: string, about: string, ...body: (HTMLElement | null)[]) =>
+    h('details', { class: `link-kind ${cls}`, name: 'share-link' },
+      h('summary', {}, h('b', {}, title), h('span', { class: 'muted small' }, ` — ${about}`)), ...body)
+  const ownerPart = keys.owner ? [
+    kind('personal-links', t('Personal edit links'), t('one for each collaborator; each can be revoked'),
+      h('p', { class: 'muted small' }, t('Give each collaborator their own edit link, so you can later revoke one person without affecting the others. Their edits are signed with their own key. For a group, one link named after the group works too (revoking it cuts off the whole group). Links you create are kept on this device, to copy or email again.')),
+      h('div', { class: 'row' }, nameIn, h('button', { class: 'primary', onclick: create }, t('Create link'))),
+      newLink,
+      list,
+      h('p', { class: 'muted small' }, t('To shut someone out completely, revoke their link and move the project to new keys.'))),
+  ] : keys.member ? [
+    kind('own-link', t('Your personal edit link'), t('don’t share it'),
+      h('label', {}, t('Your personal edit link (as {{name}}) — don’t share it; ask the owner for links for others', { name: keys.member.name })),
+      copyRow(keys.link(server, true))),
+  ] : []
+  const ownerLink = keys.owner ? kind('owner-link', t('Owner link'), t('full control: keep it to yourself'),
     h('label', {}, t('Your owner link — full access, including creating and revoking personal links. Keep it to yourself.')),
     copyRow(keys.link(server, true))) : null
-  const ownerPart = keys.owner ? [
-    h('h4', {}, t('Personal edit links')),
-    h('p', { class: 'muted small' }, t('Give each collaborator their own edit link, so you can later revoke one person without affecting the others. Their edits are signed with their own key. For a group, one link named after the group works too (revoking it cuts off the whole group). Links you create are kept on this device, to copy or email again.')),
-    h('div', { class: 'row' }, nameIn, h('button', { class: 'primary', onclick: create }, t('Create link'))),
-    newLink,
-    list,
-  ] : keys.member ? [
-    h('label', {}, t('Your personal edit link (as {{name}}) — don’t share it; ask the owner for links for others', { name: keys.member.name })),
-    copyRow(keys.link(server, true)),
-  ] : []
   nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') create() })
 
   // who owns it and who else is in it (as the project list says it)
@@ -151,14 +157,12 @@ export function shareDialog(r: Replica, server: string, me: string) {
     h('h3', {}, t('Share this project')),
     who.length ? h('p', { class: 'who' }, who.join(' · ')) : null,
     ...ownerPart,
-    h('h4', {}, t('Read-only link')), copyRow(keys.link(server, false), invitation(r, keys.link(server, false), 'read', me)),
-    h('details', { class: 'template-link' }, h('summary', {}, t('Template link')),
+    kind('read-only-link', t('Read-only link'), t('anyone with it can read the project'),
+      copyRow(keys.link(server, false), invitation(r, keys.link(server, false), 'read', me))),
+    kind('template-link', t('Template link'), t('whoever opens it gets a new project of their own'),
       h('p', { class: 'muted small' }, t('Whoever opens it gets a new project of their own, starting from this project’s current files: for handing out a template or a starting point. Like the read-only link, it lets them read this project.')),
       copyRow(`${keys.link(server, false)}&c=1`)),
     ownerLink,
-    h('p', { class: 'muted small' }, t('“Email…” opens your own email app. The link travels in that email (not through this server), so anyone who can read the email can open the project.')),
-    h('p', { class: 'muted small' }, t('Keys stay in the part after “#”, which is never sent to the server.') +
-      (keys.owner ? ' ' + t('To shut someone out completely, revoke their link and move the project to new keys.') : '')),
     keys.owner && !away ? h('details', {}, h('summary', {}, t('Move to new keys…')),
       h('p', { class: 'muted small' }, t('Copies everything (with history) into a new project with new keys and deletes the server’s copy of this one. Every existing link stops receiving changes; you hand out new ones.')),
       h('button', { class: 'danger', onclick: () => { dlg.close(); rotateKeys(r, server) } }, t('Move to new keys'))) : null,

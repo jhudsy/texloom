@@ -89,11 +89,8 @@ CATALOG: dict[str, str | tuple[str, str] | dict[str, str]] = {
     "Copy": "Copier",
     "Copied": "Copié",
     "Read-only link": "Lien en lecture seule",
-    "Anyone with it can read the project.": "Toute personne qui le possède peut lire le projet.",
-    "Your owner link": "Votre lien de propriétaire",
     "Full control, including making and revoking people’s links: keep it to yourself.":
         "Contrôle total, y compris la création et la révocation des liens des autres : gardez-le pour vous.",
-    "Edit links for others": "Liens de modification pour d’autres personnes",
     "Each person (or group) gets their own link, so you can later revoke one without affecting the others "
     "(revoking is in the web app: Open in browser → Share).":
         "Chaque personne (ou groupe) reçoit son propre lien, pour pouvoir plus tard en révoquer un sans toucher aux "
@@ -612,4 +609,11 @@ CATALOG: dict[str, str | tuple[str, str] | dict[str, str]] = {
     "Files gone from the folder": "Fichiers disparus du dossier",
     "Delete from the project": "Supprimer du projet",
     "Put them back": "Les remettre",
+    'one for each collaborator; each can be revoked': 'un pour chaque collaborateur\xa0; chacun peut être révoqué',
+    'anyone with it can read the project': 'toute personne qui l’a peut lire le projet',
+    'don’t share it': 'ne le partagez pas',
+    'Owner link': 'Lien de propriétaire',
+    'full control: keep it to yourself': 'contrôle total\xa0: gardez-le pour vous',
+    'Personal edit links': 'Liens de modification personnels',
+    'To shut someone out completely, revoke their link and move the project to new keys.': 'Pour exclure complètement quelqu’un, révoquez son lien et déplacez le projet vers de nouvelles clés.',
 }

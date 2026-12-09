@@ -35,8 +35,6 @@ const zh: Catalog = {
   'Your personal edit link (as {{name}}) — don’t share it; ask the owner for links for others': '你的个人编辑链接（身份：{{name}}）— 请勿共享；如需为他人提供链接，请联系所有者',
   'Share this project': '共享此项目',
   'Read-only link': '只读链接',
-  '“Email…” opens your own email app. The link travels in that email (not through this server), so anyone who can read the email can open the project.': '“邮件…”会打开你自己的邮件应用。链接随邮件发送（不经过此服务器），因此任何能读取邮件的人都能打开项目。',
-  'Keys stay in the part after “#”, which is never sent to the server.': '密钥保留在“#”之后的部分，这部分绝不会发送到服务器。',
   'To shut someone out completely, revoke their link and move the project to new keys.': '要完全阻止某人访问，请撤销其链接并将项目迁移到新密钥。',
   'Move to new keys…': '迁移到新密钥…',
   'Copies everything (with history) into a new project with new keys and deletes the server’s copy of this one. Every existing link stops receiving changes; you hand out new ones.': '将所有内容（含历史记录）复制到使用新密钥的新项目，并删除此项目在服务器上的副本。所有现有链接都将停止接收更改；你需要分发新链接。',
@@ -48,11 +46,17 @@ const zh: Catalog = {
   'Done. This is the project at its new keys: use Share to send collaborators new links.': '完成。这是使用新密钥的项目：请使用“共享”向协作者发送新链接。',
   'Moving failed part-way: {{error}}. The new copy may exist already; reopen this project to check, and try again.': '迁移中途失败：{{error}}。新副本可能已存在；请重新打开此项目查看，然后重试。',
   'Moving failed: {{error}}. Nothing was retired; the project is unchanged.': '迁移失败：{{error}}。未停用任何内容；项目未更改。',
-  'Show your owner link': '显示您的所有者链接',
   '{{name}} can no longer edit, but their link still lets them read new changes. To stop that, open the project on {{server}} and move it to new keys there.': '{{name}} 已无法编辑，但其链接仍可读取新的更改。要阻止这一点，请在 {{server}} 上打开项目并在那里将其移至新密钥。',
   'You own this project.': "这个项目归你所有。",
   "Template link": "模板链接",
   "Whoever opens it gets a new project of their own, starting from this project’s current files: for handing out a template or a starting point. Like the read-only link, it lets them read this project.": "打开它的人会得到一个属于自己的新项目，从此项目当前的文件开始：用于分发模板或起点。与只读链接一样，它允许对方读取此项目。",
+  'Owner link': '所有者链接',
+  'one for each collaborator; each can be revoked': '每位协作者一个，可分别撤销',
+  'anyone with it can read the project': '持有者均可阅读此项目',
+  'whoever opens it gets a new project of their own': '打开者会得到一个属于自己的新项目',
+  'full control: keep it to yourself': '完全控制权：请自己保管',
+  'Your personal edit link': '你的个人编辑链接',
+  'don’t share it': '请勿分享',
 }
 
 export default zh
