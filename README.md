@@ -449,7 +449,8 @@ How a folder copy (browser or app) takes in an edit made on disk:
 - Every file synced with the folder gone from it at once (the folder emptied, or deleted while the app runs) is
   asked about before anything leaves the project: the browser offers to delete them from the project too or stop
   syncing; the app, to delete them or put them back. Some files deleted, or all moved into a subfolder, go through
-  as usual.
+  as usual. A folder deleted outright (its hidden `.texloom` with it) stops syncing in the app, and nothing is
+  written where it was; restored from the Bin with its `.texloom`, it syncs again.
 - The browser writes a link record into the folder (`.texloom-browser/`, hidden, never synced). A folder made where
   the linked one was (after deleting it, by a clone or a restore) has no record: the browser asks whether to sync
   it as a new folder instead of taking every file missing from it for deleted. A folder that's simply gone stops

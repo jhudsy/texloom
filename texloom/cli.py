@@ -137,9 +137,13 @@ async def _run(d: Path, compile_: bool, once: bool, shell_escape: bool | str, gi
     try:
         await asyncio.gather(conn, fs.watch(), merges.run(), turns.run(), keep_overview(), *([bridge.loop()] if bridge else []))
     finally:
+        fs.closed = True
         later.cancel()
-        merges.save()
-        replica.save()
+        try:
+            merges.save()
+            replica.save()
+        except OSError as e:  # the folder gone, say: raised here, this would hide a cancellation (daemon.supervise)
+            log.warning("couldn't save the folder's records: %s", e)
 
 
 def refuse_if_off(pref: str, what: str) -> None:

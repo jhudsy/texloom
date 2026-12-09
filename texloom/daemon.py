@@ -87,6 +87,10 @@ async def supervise(d: Path, run: Callable[[Path], Awaitable[None]], state: Fold
             state.problem = str(e)
             delay = 300
         except Exception as e:  # noqa: BLE001 - one folder's failure mustn't stop the others
+            if (task := asyncio.current_task()) is not None and task.cancelling():
+                # Stopped, and something failed on the way out (saving into a folder that was deleted,
+                # say): still stopped. Retried, it went on syncing, unseen by the app and unstoppable.
+                raise asyncio.CancelledError from e
             log.warning("stopped with an error (%s: %s); retrying in %ds", type(e).__name__, e, int(delay))
             state.problem = f"{type(e).__name__}: {e}"
         state.replica = state.fs = None

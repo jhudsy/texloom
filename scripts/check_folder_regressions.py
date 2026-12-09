@@ -158,11 +158,56 @@ async def emptied() -> None:
         root = Path(d) / "A"
         r, fs, later = await setup(root, Keys.generate())
         import shutil
-        shutil.rmtree(root)
+        from texloom.folder import FolderGone
+        shutil.rmtree(root)  # (to the Bin: its records, in the hidden .texloom, go with it)
         async with r.lock:
             await fs.ingest({"chapter.tex", "main.tex", "refs.bib"})
-        check("the folder deleted while syncing: nothing deleted from the project, the app is to ask",
-              len(r.files) == 3 and fs.emptied == {"n": 3}, (sorted(r.files.keys()), fs.emptied))
+        check("the folder deleted while syncing: nothing deleted from the project, nothing asked (it stops syncing)",
+              len(r.files) == 3 and fs.emptied is None, (sorted(r.files.keys()), fs.emptied))
+        try:  # before 0.5.x, a change from elsewhere now made the folder again, without its records
+            await receive(r, fs, remote_edit(r, "main.tex", "% from elsewhere\n"))
+            gone = False
+        except FolderGone:
+            gone = True
+        check("  a change from elsewhere then doesn't make the folder again: the sync stops", gone and not root.exists(), root.exists())
+
+    with tempfile.TemporaryDirectory() as d:
+        # Asked about an emptied folder, answered once that sync had stopped (the folder went to the
+        # Bin and came back, and another sync has it now): the answer is the old sync's no more.
+        root = Path(d) / "A"
+        r, fs, later = await setup(root, Keys.generate())
+        names = ["chapter.tex", "main.tex", "refs.bib"]
+        for n in names:
+            (root / n).unlink()
+        async with r.lock:
+            await fs.ingest(set(names))
+        fs.closed = True
+        known = (root / ".texloom" / "known.json").read_bytes()
+        await fs.resolve_emptied(delete=False)
+        check("Put them back, answered after that sync stopped: nothing written, its records untouched",
+              not any(p.name in names for p in root.iterdir()) and (root / ".texloom" / "known.json").read_bytes() == known)
+
+    # Stopped (the app does once the folder has gone), a sync whose last save then fails, because the
+    # folder went with its records: it stops all the same. Before, the failure hid the stop and it was
+    # retried, syncing on where the app could neither see nor stop it, alongside the one the app
+    # started once the folder was back.
+    from texloom.daemon import FolderState, supervise
+    runs = 0
+
+    async def run(_d: Path) -> None:
+        nonlocal runs
+        runs += 1
+        try:
+            await asyncio.sleep(3600)
+        finally:
+            raise FileNotFoundError("the folder's records are gone")
+    task = asyncio.create_task(supervise(Path("A"), run, FolderState(Path("A"))))
+    await asyncio.sleep(0.1)
+    task.cancel()
+    await asyncio.wait({task}, timeout=2)
+    await asyncio.sleep(0.1)
+    check("a sync stopped as its folder goes stops, though saving fails on the way out",
+          task.done() and task.cancelled() and runs == 1, (task.done(), runs))
 
 
 # ---- reads --------------------------------------------------------------------------------------

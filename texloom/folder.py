@@ -213,6 +213,13 @@ class CompileRefused(Exception):
     """The document can't be compiled here; the message says why."""
 
 
+class FolderGone(Exception):
+    """The synced folder was deleted or moved away (its records, in .texloom, with it): nothing is
+    written to its old place. Written there, the project's files made a new folder that looked like
+    the old one but wasn't synced, and files put back into it from the Bin met records that weren't
+    theirs."""
+
+
 async def latexmk(cmd: list[str], project: Path, out: Path, cwd: Path, confine: bool = True,
                   timeout: float | None = None, capture: bool = False) -> tuple[int | None, bytes]:
     """Run a latexmk command (latexmk_command) that writes into `out`: confined to `project`
@@ -326,6 +333,7 @@ class FolderSync:
         # {"n": files} while waiting for an answer; _emptied_ok once deleting them was agreed.
         self.emptied: dict | None = None
         self._emptied_ok = False
+        self.closed = False  # this sync has stopped (cli.run): it writes nothing more
         self._last_request = 0.0
         self._asked: dict = {}  # browsers whose compile requests the next compile answers -> their nonce
         self._compiled_at = 0.0  # when the last compile finished (monotonic)
@@ -346,6 +354,11 @@ class FolderSync:
         self._retry_wait = WRITE_RETRY[0]
 
     # --- helpers -------------------------------------------------------------
+    def check_there(self) -> None:
+        """Raise FolderGone if the folder, or its records, have gone from where they were."""
+        if not self.r.dir.is_dir():
+            raise FolderGone(f"{self.root} is gone (deleted or moved?): not syncing it")
+
     def rel(self, p: Path) -> str:
         return p.resolve().relative_to(self.root).as_posix()
 
@@ -833,6 +846,7 @@ class FolderSync:
     async def write_out(self) -> None:
         if self.standby:
             return
+        self.check_there()
         changed = False
         wanted: set[str] = set()
 
@@ -1003,6 +1017,7 @@ class FolderSync:
         if full is None:
             return
         new_lines = self._program_lines(rel, full, data)
+        self.check_there()  # (a subfolder is made if need be, never the folder itself)
         full.parent.mkdir(parents=True, exist_ok=True)
         # Date and size of what we wrote, taken before it goes into place: read afterwards, they
         # could be those of an editor saving at that very moment, and its edit would then look
@@ -1212,6 +1227,8 @@ class FolderSync:
             return False
         if self._emptied_ok:
             return False
+        if not self.r.dir.is_dir():
+            return True  # the folder itself is gone, records and all: it stops syncing (check_there), nothing to ask
         if not self.emptied:
             self.emptied = {"n": len(self.known)}
             log.warning("every file synced with %s (%d) is gone from it: nothing is deleted from the project until "
@@ -1220,10 +1237,14 @@ class FolderSync:
 
     async def resolve_emptied(self, delete: bool) -> None:
         """The app's answer about an emptied folder: delete its files from the project too, or put the
-        project's files back into the folder."""
-        if not self.emptied:
+        project's files back into the folder. Not once this sync has stopped (the folder deleted or
+        moved, say): another may have the folder by then, and its records would be overwritten by these."""
+        if not self.emptied or self.closed:
             return
         async with self.r.lock:
+            if not self.emptied or self.closed:
+                return  # (answered, or stopped, while this waited)
+            self.check_there()
             if delete:
                 self._emptied_ok, self.emptied = True, None
                 await self.ingest(set(self.known))
