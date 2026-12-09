@@ -471,7 +471,34 @@ class FolderSync:
         that save."""
         if not (self.root / rel).exists() or self._stat_matches(rel):
             return False
+        if not self.r.can_write:  # nothing here is taken in: the project's version is written over it
+            return not self._set_aside(rel)
         self._later({rel})
+        return True
+
+    def _set_aside(self, rel: str) -> bool:
+        """A read-only copy: a file saved here is never shared, and waiting to take it in would leave
+        it without collaborators' changes for good (even a save that changed nothing did). The
+        project's version goes back, as a deleted file does; what was saved here, if it differs, is
+        kept beside it as "name (edited here, conflicted copy <time>).tex", a name never shared.
+        False: it couldn't be kept, so the file isn't written over."""
+        full = self.root / rel
+        try:
+            data = full.read_bytes()
+        except OSError:
+            return False
+        if self.known.get(rel, {}).get("h") == (sha(data) if is_text(rel, data) else self.r.keys.blob_id(data)):
+            return True  # saved again unchanged
+        stem, ext = posixpath.splitext(rel)
+        aside = f"{stem} (edited here, conflicted copy {time.strftime('%Y-%m-%d %H%M%S')}){ext}"
+        try:
+            shutil.copy2(full, self.root / aside)
+        except OSError as e:
+            log.warning("read-only link: %s was changed here and couldn't be kept aside (%s), so it doesn't get collaborators' changes", rel, e)
+            return False
+        self._refused.add(aside)  # (not a file-sync service's copy: no warning about it)
+        log.warning("read-only link: %s was changed here, which isn't shared; the project's version replaces it, "
+                    "and what was saved here is kept in %s", rel, aside)
         return True
 
     def _stat_matches(self, rel: str) -> bool:

@@ -78,7 +78,9 @@ async def _run(d: Path, compile_: bool, once: bool, shell_escape: bool | str, gi
     if (state := CURRENT.get()) is not None:  # running under the app or `texloom start`
         state.replica, state.fs = replica, fs
     bridge = None
-    if git or cfg.get("git"):
+    if (git or cfg.get("git")) and not keys.writable:
+        log.warning("git: this folder has a read-only link, so it can't take in commits: its git repository isn't kept in step")
+    elif git or cfg.get("git"):
         from .gitsync import GitBridge
         bridge = GitBridge(d, fs, cfg["git"] if isinstance(cfg.get("git"), dict) else None)
         bridge.name = name
@@ -96,7 +98,7 @@ async def _run(d: Path, compile_: bool, once: bool, shell_escape: bool | str, gi
     async def after_connect() -> None:  # retry anything that couldn't be fetched offline
         await replica.synced.wait()
         replica.name_client(name)
-        if not bridge:
+        if not bridge and keys.writable:
             from .gitsync import clone_of_link
             if await clone_of_link(d, replica.meta.get("github")):
                 log.warning("This folder is a git clone of %s, which the project is kept in step with from the web app. Pulling "

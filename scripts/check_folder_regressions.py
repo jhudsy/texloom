@@ -102,6 +102,24 @@ async def deletions() -> None:
         await receive(r2, fs2, remote_edit(r2, "chapter1.tex", "More.\n"))
         check("read-only: a deleted file is restored", (root2 / "main.tex").exists())
 
+        # a read-only copy: a file saved there, changed or not, still gets collaborators' changes (it
+        # didn't before 0.5.7: the sync waited to take in a save it never takes in); a changed one is kept aside
+        later2: list[set[str]] = []
+        fs2._later = lambda paths: later2.append(set(paths))
+        same, edited = root2 / "main.tex", root2 / "chapter1.tex"
+        same.write_bytes(same.read_bytes())
+        os.utime(same, ns=(same.stat().st_atime_ns, same.stat().st_mtime_ns + 5_000_000_000))
+        edited.write_text("Edited in a read-only copy.\n")
+        await receive(r2, fs2, remote_edit(r2, "main.tex", "% later\n"))
+        await receive(r2, fs2, remote_edit(r2, "chapter1.tex", "Later.\n"))
+        check("read-only: a file saved unchanged gets the change from elsewhere", "% later" in same.read_text())
+        check("read-only: an edited file gets it too", edited.read_text() == str(r2.files["chapter1.tex"]))
+        aside = [p for p in root2.iterdir() if p.name.startswith("chapter1 (edited here, conflicted copy ")]
+        check("read-only: the edit is kept beside it, under a name never shared",
+              len(aside) == 1 and aside[0].read_text() == "Edited in a read-only copy.\n" and fs2.ignored(aside[0].name))
+        check("read-only: the unchanged save isn't kept aside", not any(p.name.startswith("main (") for p in root2.iterdir()))
+        check("read-only: nothing is left waiting", not later2)
+
 
 async def emptied() -> None:
     """Every file synced with the folder gone from it at once (the folder emptied, or deleted while the

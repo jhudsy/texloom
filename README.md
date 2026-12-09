@@ -468,6 +468,10 @@ page](https://texloom.org/help.html), also under its **Help** menu, walks throug
 downloads the first time (they aren't signed with paid certificates yet). The app is the same helper as below,
 with a window: it and `texloom start` share the folder list.
 
+A folder joined with a **read-only link** follows the project, but nothing saved in it is shared. A file saved
+there gets the project's version back when collaborators next change it; if what was saved differs, it's kept
+beside it as `name (edited here, conflicted copy <date>).tex`, which is never shared. A deleted file comes back.
+
 **With the `texloom` helper** (any OS, works without a browser, can compile): install it
 once with [uv](https://docs.astral.sh/uv/) (or pipx):
 
@@ -707,6 +711,9 @@ texloom run ~/papers/demo --git
   server isn't involved, so the project stays end-to-end encrypted.
 - **Options:** `texloom settings <dir> 'git={"interval": 60, "quiet": 120, "push": true}'`.
   `texloom sync <dir> --git` does one round and exits (e.g. from cron).
+- **Not with a read-only link:** such a folder can't take commits into the project, so its repository isn't
+  kept in step (the app's option is off, and `--git` says why). In the browser, a read-only link doesn't sync
+  a linked repository or Dropbox folder either.
 
 To set it up from an existing repository, in the app: *Add project ▸ New project from a git repository…*
 clones it (or, with a folder's path in it such as `papers/2026-loom`, just that folder, as a sparse
@@ -769,7 +776,8 @@ A synced folder keeps `.texloom/comments.md`, an overview of the open comments w
 - **Beside the text:** `texloom lsp` is a language server (also `TeXLoom lsp`, in the app). It shows each open
   comment as a diagnostic on its text (a warning when it mentions you), the thread on hover, and **Resolve** and
   **Open the Review tab** as code actions. It keeps its own copy of the project, so a collaborator's comment appears as
-  soon as it's made, and it follows the quoted text when the buffer has unsaved edits. Set it up in:
+  soon as it's made, and it follows the quoted text when the buffer has unsaved edits. In a folder with a read-only
+  link it shows the comments only, and says once, at the first edit, that edits there aren't shared. Set it up in:
   - **VS Code:** the **TeXLoom comments** extension ([Marketplace](https://marketplace.visualstudio.com/items?itemName=texloom.texloom),
     [Open VSX](https://open-vsx.org/extension/texloom/texloom) for VSCodium and similar; source in `editors/vscode`)
     starts it and shows native comment threads with reply and resolve, and starts new comments from the + beside a

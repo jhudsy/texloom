@@ -10,7 +10,8 @@ a folder synced for "Dana" gets them, two ways:
 - the comments language server (`texloom lsp`), opened like an editor would with a real stdio
   client: comments arrive as diagnostics as soon as they reach it (the one that mentions Dana as a
   warning), hover shows the thread, code actions resolve, reply and resolve reach the collaborator,
-  unsaved edits move the ranges, and comments made in the editor arrive.
+  unsaved edits move the ranges, and comments made in the editor arrive; in a folder with a read-only
+  link it can't comment, says once that edits aren't shared, and git isn't kept in step there.
 
     uv run --extra server python scripts/check_comments.py
 """
@@ -261,10 +262,52 @@ async def language_server(url: str, tmp: Path, tasks: list) -> None:
         res = await c.call("workspace/executeCommand", {"command": "texloom.resolve", "arguments": ["no-such-id"]})
         check("an unknown id is an error, said to the person", "error" in res and any(n.get("method") == "window/showMessage" for n in c.notes), res)
 
+        check("an edit link's folder gets no read-only warning", not any("read-only link" in n["params"].get("message", "") for n in c.notes if n.get("method") == "window/showMessage"))
+
         await c.call("shutdown")
         c.tell("exit", {})
         code = await asyncio.get_running_loop().run_in_executor(None, lambda: lsp.wait(20))
         check("it ends when told to", code == 0, code)
+    finally:
+        if lsp and lsp.poll() is None:
+            lsp.kill()
+
+    # a folder with the read-only link: comments shown, nothing changed, and an edit there is warned about once
+    ro = tmp / "read-only"
+    res = texloom(home, "clone", web.keys.link(url, write=False), str(ro))
+    check("a read-only folder is cloned", res.returncode == 0 and (ro / "main.tex").exists(), res.stderr[-800:])
+    lsp = None
+    try:
+        lsp = subprocess.Popen([sys.executable, "-m", "texloom.cli", "lsp"], cwd=ROOT, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                               stderr=open(tmp / "lsp-ro.log", "w"))  # noqa: SIM115
+        c = Client(lsp)
+        await c.call("initialize", {"processId": None, "rootUri": ro.as_uri(), "capabilities": {}})
+        c.tell("initialized", {})
+        uri = (ro / "main.tex").as_uri()
+        text = (ro / "main.tex").read_text()
+        c.tell("textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "latex", "version": 1, "text": text}})
+        await until(lambda: c.diagnostics(uri), 30)
+        res = await c.call("texloom/comments", {"textDocument": {"uri": uri}})
+        check("read-only: its comments are shown, and it can't write or comment", res["result"]["comments"] and res["result"]["canWrite"] is False
+              and res["result"]["canComment"] is False, res)
+        warned = lambda: [n for n in c.notes if n.get("method") == "window/showMessage" and "read-only link" in n["params"]["message"]]  # noqa: E731
+        check("read-only: opening a file says nothing", not warned())
+        for v in (2, 3):
+            c.tell("textDocument/didChange", {"textDocument": {"uri": uri, "version": v}, "contentChanges": [{"text": "% mine\n" * v + text}]})
+        await until(warned, 10)
+        await c.call("texloom/comments", {"textDocument": {"uri": uri}})  # (everything sent before it has been handled)
+        check("read-only: the first edit gets one warning that it isn't shared", len(warned()) == 1 and warned()[0]["params"]["type"] == 2
+              and "aren't shared" in warned()[0]["params"]["message"], warned())
+        await c.call("shutdown")
+        c.tell("exit", {})
+        await asyncio.get_running_loop().run_in_executor(None, lambda: lsp.wait(20))
+
+        # keeping git in step, asked for in a read-only folder: not done (it can't take commits in), and the folder still syncs
+        git_once = ("import asyncio, sys, logging; from pathlib import Path; from texloom.cli import run; logging.basicConfig(level=logging.INFO); "
+                    "asyncio.run(run(Path(sys.argv[1]), False, once=True, git=True))")
+        res = subprocess.run(PY + [git_once, str(ro)], cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
+        check("read-only: git isn't kept in step, saying why, and the folder syncs", res.returncode == 0
+              and "read-only link, so it can't take in commits" in res.stderr, res.stderr[-800:])
     finally:
         if lsp and lsp.poll() is None:
             lsp.kill()

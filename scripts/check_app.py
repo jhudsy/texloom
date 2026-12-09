@@ -212,6 +212,39 @@ def emptied_folder(win: appmod.Window) -> None:
         settle()
 
 
+def read_only_git(win: appmod.Window) -> None:
+    """A folder with a read-only link can't take commits in: its git option is off, saying why (0.5.7)."""
+    import subprocess
+    from types import SimpleNamespace
+    from texloom import config
+    from texloom.crypto import Keys
+    from texloom.daemon import FolderState
+    print("git in a read-only folder:")
+    keys = Keys.generate()
+    for link, what in ((keys.link("https://texloom.invalid", write=False), "read-only"), (keys.link("https://texloom.invalid"), "edit")):
+        d = Path(tempfile.mkdtemp(dir=os.environ["TEXLOOM_HOME"])).resolve()
+        subprocess.run(["git", "init", "-q", str(d)], check=True)
+        config.save(d, link)
+        config.update_config(d, git=True)
+        st = FolderState(d)
+        st.fs = SimpleNamespace(emptied=None, stopped=None)
+        win.engine.daemon.states[d] = st
+        win.current, win.selected = (lambda d=d: d), (lambda d=d: [d])  # (the folder isn't on this computer's list)
+        try:
+            win.show_window()
+            win.show_detail()
+            settle()
+            if what == "read-only":
+                check(not win.c_git.isEnabled() and not win.c_git.isChecked() and "read-only link" in win.git_note.text(),
+                      "read-only link: the git option is off, saying why")
+            else:
+                check(win.c_git.isEnabled() and win.c_git.isChecked() and "read-only" not in win.git_note.text(), "edit link: it's on as set")
+        finally:
+            del win.engine.daemon.states[d], win.current, win.selected
+            win.hide()
+            settle()
+
+
 def first_run(win: appmod.Window) -> None:
     """The welcome while there are no folders, a creation code entered in Settings, and the Help menu."""
     from texloom import listsync
@@ -531,6 +564,7 @@ def main() -> int:
     windows(win)
     stopped_compile(win)
     emptied_folder(win)
+    read_only_git(win)
     first_run(win)
     away(win)
     list_window()

@@ -12,6 +12,7 @@ comments arrive while it runs and it works beside the app. What it offers:
 - code actions: Resolve, and Open in the browser's Review tab;
 - commands: texloom.resolve [id], texloom.reply [id, text] and texloom.addComment [uri, range, text]
   (an editor that can ask for text, such as the VS Code extension), texloom.openReview [];
+- in a folder with a read-only link, a warning the first time a file is edited (the edit isn't shared);
 - for the VS Code extension: the request texloom/comments {uri} (a file's comments with their
   ranges and threads, and whether it can take new ones) and the notification texloom/changed.
 
@@ -102,6 +103,7 @@ class Lsp:
         self.next_id = 1
         self.waiting: dict[int, asyncio.Future] = {}
         self.stop = asyncio.Event()
+        self.told_read_only = False
 
     # --- wire
     def send(self, msg: dict) -> None:
@@ -384,6 +386,15 @@ class Lsp:
                     "canWrite": writable, "canComment": writable and rel in self.replica.files}
         raise LookupError(method)
 
+    def read_only_edit(self, uri: str) -> None:
+        """Said once, when a file of a folder with a read-only link is first edited: the edit stays here."""
+        r = self.replica
+        if self.told_read_only or not r or r.can_write or (rel := self.rel(uri)) is None or rel not in r.files:
+            return
+        self.told_read_only = True
+        self.message("TeXLoom: this folder has a read-only link, so edits here aren't shared. When the project changes "
+                     "a file you saved, its version replaces yours, and yours is kept beside it as a “conflicted copy”.", WARNING)
+
     async def notification(self, method: str, p: dict) -> None:
         if method == "textDocument/didOpen":
             d = p["textDocument"]
@@ -394,6 +405,7 @@ class Lsp:
             if p.get("contentChanges"):
                 self.docs[uri] = p["contentChanges"][-1]["text"]  # (whole text: sync kind 1)
                 self.publish(uri)
+                self.read_only_edit(uri)
         elif method == "textDocument/didClose":
             self.docs.pop(p["textDocument"]["uri"], None)
             self.notify("textDocument/publishDiagnostics", {"uri": p["textDocument"]["uri"], "diagnostics": []})

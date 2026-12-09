@@ -17,7 +17,7 @@ from . import listsync
 from .cli import code_ok
 from .comments import OVERVIEW, counts
 from .confine import unsandboxed
-from .config import DEFAULT_CONFIG, browser_link, load_config, update_config
+from .config import DEFAULT_CONFIG, browser_link, load, load_config, update_config
 from .dialogs import CopyFolderDialog, ProgramsDialog
 from .dialogs_share import ask_code
 from .gitsync import repo_top
@@ -512,9 +512,14 @@ class ProjectDetailPart:
         self.p_mode.setCurrentIndex(2 if mode in (True, "unrestricted") else 1 if mode == "restricted" else 0)
         self.p_review.setEnabled(mode in (True, "unrestricted"))
         top = repo_top(d)  # the folder itself, a folder above it (the project is part of a repository), or none
-        self.c_git.setEnabled(top is not None)
-        self.c_git.setChecked(bool(cfg.get("git")) and top is not None)
+        try:
+            writable = r.can_write if r else load(d)[0].writable
+        except (OSError, ValueError, KeyError):
+            writable = True
+        self.c_git.setEnabled(top is not None and writable)
+        self.c_git.setChecked(bool(cfg.get("git")) and top is not None and writable)
         self.git_note.setText(
+            _("This folder has a read-only link: it can’t take in commits, so git isn’t kept in step.") if not writable else
             _("This folder isn’t in a git repository. Run “git init” in it first to use this.") if top is None else
             "" if top == d else
             _("This folder is part of the git repository in {top}. Only its files are committed; pulling and pushing take the whole branch, as git pull and git push do.",

@@ -256,6 +256,7 @@ CATALOG: dict[str, str | tuple[str, str] | dict[str, str]] = {
     'Welcome to TeXLoom': 'Willkommen bei TeXLoom',
     'TeXLoom keeps a folder on this computer in step with a project that you and your collaborators edit in the browser, so you can also work on it with your own tools.': 'TeXLoom hält einen Ordner auf diesem Computer synchron mit einem Projekt, das Sie und Ihre Mitarbeitenden im Browser bearbeiten, sodass Sie auch mit Ihren eigenen Werkzeugen daran arbeiten können.',
     'More': 'Mehr',
+    'This folder has a read-only link: it can’t take in commits, so git isn’t kept in step.': 'Dieser Ordner hat einen Nur-Lese-Link: Er kann keine Commits übernehmen, daher wird Git nicht abgeglichen.',
     'This folder isn’t in a git repository. Run “git init” in it first to use this.': 'Dieser Ordner liegt in keinem Git-Repository. Führen Sie darin zuerst „git init“ aus, um dies zu nutzen.',
     'This folder is part of the git repository in {top}. Only its files are committed; pulling and pushing take the whole branch, as git pull and git push do.': 'Dieser Ordner ist Teil des Git-Repositorys in {top}. Nur seine Dateien werden committet; Pull und Push betreffen den ganzen Branch, wie git pull und git push.',
     'A new language is used the next time TeXLoom starts.': 'Eine neue Sprache gilt ab dem nächsten Start von TeXLoom.',
