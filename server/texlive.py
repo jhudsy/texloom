@@ -30,6 +30,7 @@ waits for a mirror.
 from __future__ import annotations
 
 import asyncio
+import gzip
 import hashlib
 import json
 import logging
@@ -64,6 +65,8 @@ IMAGES = [  # where it is: CTAN's mirrors (the redirector picks one) while curre
 RELEASE = "2026-03-01"  # in the files' address: browsers keep a file for good, so another image needs another one
 SECTOR = 2048
 NAME_RE = re.compile(r"^(?:[A-Za-z0-9._+-]{1,255}/){0,8}[A-Za-z0-9._+-]{1,255}$")  # a name, or a path ending in one (\input markdown/markdown)
+BASE_RE = re.compile(r"^[A-Za-z0-9._+-]{1,255}$")  # the last part of a name the server answers for (NAME_RE)
+NAMES = "names.txt"  # every run file's name, sorted: the engine asks only for these (see names())
 MAX_PACKAGE = 300 * 1024 * 1024  # bigger containers (a few font collections) aren't fetched
 WAIT = 25  # seconds a request waits for an install (the engine gives up after 30)
 FAILED_WAIT = 600  # seconds a package that couldn't be fetched isn't tried again (each try asks every mirror)
@@ -269,6 +272,19 @@ class TexLive:
             for pkg, name in self.db.execute("SELECT pkg, name FROM maps"):
                 self.maps[pkg].append(name)
         self.last_used = dict(self.db.execute("SELECT name, used FROM pkgs WHERE installed=1"))
+        names = self.root / NAMES
+        if not names.exists() or names.stat().st_mtime < db.stat().st_mtime:
+            self._write_names()
+
+    def _write_names(self) -> None:
+        """names.txt (and a gzipped copy, which aiohttp sends to browsers that take it): the last part of every run
+        file's name, sorted, one a line (about 180,000 names, 590 KB gzipped)."""
+        names = sorted({b for (b,) in self.db.execute("SELECT DISTINCT base FROM files") if BASE_RE.match(b)})
+        text = "\n".join(names).encode()
+        for name, data in ((NAMES + ".gz", gzip.compress(text, 9, mtime=0)), (NAMES, text)):  # the plain one last (its time is checked)
+            tmp = self.root / (name + ".new")
+            tmp.write_bytes(data)
+            tmp.replace(self.root / name)
 
     def _on_disk(self, pkg: str) -> int:
         """Bytes a package's files take on disk now."""
@@ -697,7 +713,18 @@ class TexLive:
     def routes(self, app: web.Application) -> None:
         """/texlive/<release>/v2/<format>/<name> (see info). A name may have folders in it (markdown.sty's
         \\input markdown/markdown)."""
+        app.router.add_get(r"/texlive/{release}/v2/names.txt", self.names)
         app.router.add_get(r"/texlive/{release}/v2/{fmt:\d{1,3}}/{name:.+}", self.handle)
+
+    async def names(self, request: web.Request) -> web.StreamResponse:
+        """Every run file's name (_write_names). A file TeX can't find in a project is asked for only if it is one of
+        these, alone or with an extension (deploy/patch-busytex.py), so the server never sees the names of a
+        project's own files (a figure in figs/ that graphicx looks for with each extension, say)."""
+        f = self.root / NAMES
+        if request.match_info["release"] != RELEASE or self.db is None or not f.is_file():
+            return web.Response(status=404, headers={"Cache-Control": "no-store"})
+        return web.FileResponse(f, headers={"Cache-Control": "public, max-age=31536000, immutable",  # the URL names the release
+                                            "Content-Type": "text/plain; charset=utf-8"})
 
     async def handle(self, request: web.Request) -> web.StreamResponse:
         release, fmt, name = request.match_info["release"], request.match_info["fmt"], request.match_info["name"]

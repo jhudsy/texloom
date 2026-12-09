@@ -944,6 +944,8 @@ browser to the provider.
 - **Editors are trusted with the project.** A malicious editor can delete or vandalise
   content, or tell the server to drop its copy. Keep your own copies (folder copy, zip,
   or your own git) of work that matters.
+- **In-browser compiles fetch TeX Live packages from the server.** It learns which of TeX Live's files a
+  document uses (bbm's fonts, say), not your own files' names: the browser asks only for names TeX Live has.
 - **The project ID is not secret.** It appears in server logs. It lets someone connect
   and see encrypted traffic sizes and presence, but not content.
 - **Compiling with your own TeX runs TeX on documents others wrote.** The defaults above

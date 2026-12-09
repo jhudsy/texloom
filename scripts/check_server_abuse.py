@@ -221,6 +221,13 @@ async def texlive_maps(tmp: Path) -> None:
         for bad in ("..%2F..%2Fsecret.toml", "markdown%2F..%2Fmarkdown", ".git%2Fconfig", "%2Fetc%2Fpasswd"):
             r = await c.get(f"/texlive/{RELEASE}/v2/26/{bad}")
             check(f"no way out of the cache: {bad}", r.status == 404, r.status)
+        r = await c.get(f"/texlive/{RELEASE}/v2/names.txt", headers={"Accept-Encoding": "gzip"})
+        check("the names the engine may ask for: every run file's, sorted, sent gzipped",
+              r.status == 200 and await r.text() == "fonty.tfm\nmarkdown.sty\nmarkdown.tex\nplain.sty"
+              and r.headers.get("Content-Encoding") == "gzip" and "immutable" in r.headers.get("Cache-Control", ""),
+              (r.status, r.headers.get("Content-Encoding"), await r.text()))
+        r = await c.get(f"/texlive/{YEAR}/v2/names.txt")
+        check("not under another release's address", r.status == 404, r.status)
     check("the endpoint offered names the release's image", tl.info()["endpoint"] == f"/texlive/{RELEASE}/v2", tl.info()["endpoint"])
 
 

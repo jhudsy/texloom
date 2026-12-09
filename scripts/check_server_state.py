@@ -103,7 +103,7 @@ ROUTES = {
     "GET /api/info": "any", "GET /api/health": "any", "GET /metrics": "any", "POST /api/code": "any", "GET /api/arxiv/{id}": "any", "GET /admin": "any",
     "POST /api/changed": "any",
     "GET /api/list/{id}": "any", "PUT /api/list/{id}": "any", "DELETE /api/list/{id}": "any",  # compare-and-swap in the database
-    "GET /texlive/{release}/v2/{fmt}/{name}": "any", "STATIC /core": "any", "GET /": "any", "STATIC /": "any",
+    "GET /texlive/{release}/v2/names.txt": "any", "GET /texlive/{release}/v2/{fmt}/{name}": "any", "STATIC /core": "any", "GET /": "any", "STATIC /": "any",
 }
 
 MUTABLE_CALLS = {"dict", "list", "set", "defaultdict", "OrderedDict", "deque"}

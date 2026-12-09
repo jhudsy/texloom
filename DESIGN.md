@@ -878,7 +878,14 @@ them (and a third as a plain collaborator); with `TEXLOOM_NO_TURNS=1` it shows t
    address: past 400 requests in quick succession (a first compile asks for many, one at a
    time) it slows them to 20 a second rather than refusing them, as the engine takes only a
    404 as a miss. Files are served with a one-year immutable cache (the URL names the
-   release), and the service worker keeps them for offline use. **The release's packages:** the engine's
+   release), and the service worker keeps them for offline use. **Only TeX Live's names:** TeX also asks for
+   files a project lacks: a figure graphicx tries with each extension (`figs/circuit.pdf`, `.png`, …), a chapter
+   not written yet. Those names shouldn't reach the server, so it lists every run file's name in the release
+   (`<endpoint>/names.txt`, about 180,000, 590 KB gzipped, written beside the index); the engine fetches the list
+   once (cached as the files are) and asks only for a name whose last part is on it, alone or with an extension
+   (`deploy/patch-busytex.py`, "TeX Live's names only"; `scripts/check_web_texlive_names.py`). The list is the
+   release's, not what is on the server's disk, so it changes only with the release. (Sending a hash of the name
+   instead would hide nothing: file names are easy to guess.) **The release's packages:** the engine's
    LaTeX format is fixed, and a package newer than it may need a newer LaTeX ("Your LaTeX release is too
    old", nicematrix) or have dropped files (`aastex631.cls`); the corpus found many. So the index and the
    packages come from the release's own image, the `.iso` the engine was built from (`IMAGE` in

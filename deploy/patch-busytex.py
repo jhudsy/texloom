@@ -103,6 +103,36 @@ REMOTE_NAME_FOLDERS = """          // texloom patch: names with folders
           if (!name || name.length > 255 || name.split('/').some(function (p) { return !p || p.charAt(0) === '.'; })) return 0;
 """
 
+# A file TeX can't find in the project was asked of the server by name: a figure graphicx looks for with each extension
+# (figs/transistor.pdf, .png, .jpg…), a file \input before it is written, a class a co-author has and you don't. The
+# server should see nothing of a project, its files' names included. It lists every name TeX Live has (server/texlive.py
+# names.txt, fetched once, cached like the files); the engine asks only for a name whose last part is one of them, alone
+# or with an extension (the server tries the format's ones), and a bitmap font only if TeX Live has its font. Asking
+# for a hash of the name instead would hide nothing: names are easy to guess, and the server would have to know every
+# hash it answers for. If the list can't be had, nothing is asked for (tried again after a minute).
+FETCH_START = """              var endpoint = Module.ENV['TEXLIVE_REMOTE_ENDPOINT'];
+              if (!endpoint) return null;
+"""
+FETCH_KNOWN = """              var endpoint = Module.ENV['TEXLIVE_REMOTE_ENDPOINT'];
+              if (!endpoint) return null;
+              // texloom patch: TeX Live's names only (a project's own file names never reach the server)
+              var known = KPSE_REMOTE.texloomNames;
+              if (!Array.isArray(known) && !(known && Date.now() - known.failed < 60000)) {
+                  var list = new XMLHttpRequest();
+                  list.open('GET', endpoint + (endpoint.endsWith('/') ? '' : '/') + 'names.txt', false);
+                  list.timeout = 60000;
+                  try { list.send(); } catch (e) { }
+                  known = KPSE_REMOTE.texloomNames = list.status === 200 && list.responseText ? list.responseText.split('\\n') : { failed: Date.now() };
+              }
+              if (!Array.isArray(known)) return null;
+              var first = function (x) { var lo = 0, hi = known.length; while (lo < hi) { var mid = (lo + hi) >> 1; if (known[mid] < x) lo = mid + 1; else hi = mid; } return known[lo] || ''; };
+              var stem = format === 1 ? name.replace(/\\.\\d+pk$/, '') : name.slice(name.lastIndexOf('/') + 1);
+              if (first(stem) !== stem && first(stem + '.').lastIndexOf(stem + '.', 0) !== 0) {
+                  KPSE_REMOTE.misses[format + '/' + name] = 1;
+                  return null;
+              }
+"""
+
 # The engine's pdftex.map (which XeLaTeX's xdvipdfmx reads too) was made with updmap from the release's first image,
 # but files fetched from the server come from TeX Live as it is now: a font package updated since (sourcesans 3.2,
 # whose fonts are now SourceSans3-…) has metrics pdfTeX finds and no map line for them, so pdfTeX looks for a bitmap
@@ -502,6 +532,7 @@ PATCHES = [
     # (file, name, [texts it replaces], new text)
     ("busytex/busytex_biber.js", "bib files in folders v2", [ORIGINAL], V2),
     ("busytex/busytex_biber.js", "biber accents", [ARGV], ARGV_NODECODE),
+    ("busytex/busytex.js", "TeX Live's names only", [FETCH_START], FETCH_KNOWN),
     ("busytex/busytex.js", "fetch notice", [FETCH], FETCH_NOTICE),
     ("busytex/busytex.js", "names with folders", [REMOTE_NAME], REMOTE_NAME_FOLDERS),
     ("busytex/busytex.js", "font maps", [SAVED], SAVED_MAPS),
