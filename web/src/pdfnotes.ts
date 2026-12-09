@@ -9,7 +9,7 @@ import { Util, type PDFDocumentProxy } from 'pdfjs-dist'
 import { t, tn, tNodes, locale } from './i18n'
 import { h } from './dom'
 import { getString, setString } from './store'
-import { anchorInPdf, sourceWords, type PdfBox, type TextRun } from './pdfanchor'
+import { anchorInPdf, sourceWords, type Macros, type PdfBox, type TextRun } from './pdfanchor'
 import { quiet } from './quiet'
 import { mentionPicker } from './mention'
 
@@ -27,6 +27,7 @@ export interface PdfNote {
   replies: { by: string; signed: string | null; at: number; text: string }[]
   near: PdfBox | null // SyncTeX's box for its first line
   whole: boolean // on the preamble (before \begin{document}): about the whole document, say
+  macros?: Macros // the project's simple macros, read as they print (pdfanchor.ts)
 }
 
 /** What the card's buttons do. Without `reply` and `resolve` (a read-only link), they aren't there. */
@@ -168,20 +169,20 @@ export class PdfNotes {
   /** Where a comment on `source` is shaded in this PDF: boxes over its words; else SyncTeX's line
    *  (exact false); else, on the preamble, no boxes (pin: a marker in the margin). Also how a comment
    *  made in the PDF is checked to be shown where it was made (output.ts). */
-  async locate(note: Pick<PdfNote, 'source' | 'around' | 'near' | 'whole'>): Promise<{ boxes: PdfBox[]; exact: boolean; pin: boolean }> {
+  async locate(note: Pick<PdfNote, 'source' | 'around' | 'near' | 'whole' | 'macros'>): Promise<{ boxes: PdfBox[]; exact: boolean; pin: boolean }> {
     const pages = this.host.doc()?.numPages ?? 0
     if (note.whole) {
       // the preamble: its words on the first page if they're there (\title, \author), else a marker; a word
       // on its own only with its surroundings beside it (\usepackage{url} isn't on "url" in the text)
-      const n = sourceWords(note.source).length
-      const words = n ? anchorInPdf(note.source, [{ page: 1, runs: await this.pageText(1) }], TOP, note.around, n >= 2) : null
+      const n = sourceWords(note.source, 0, note.source.length, note.macros).length
+      const words = n ? anchorInPdf(note.source, [{ page: 1, runs: await this.pageText(1) }], TOP, note.around, n >= 2, note.macros) : null
       return { boxes: words ?? [], exact: true, pin: !words }
     }
     // the pages around SyncTeX's line (the source may have moved a little since the compile);
     // without SyncTeX, every page of a document that isn't too long
     const around = note.near ? [note.near.page - 1, note.near.page, note.near.page + 1] : pages <= 60 ? Array.from({ length: pages }, (_, i) => i + 1) : []
     const text = await Promise.all(around.filter((p) => p >= 1 && p <= pages).map(async (page) => ({ page, runs: await this.pageText(page) })))
-    const boxes = anchorInPdf(note.source, text, note.near, note.around)
+    const boxes = anchorInPdf(note.source, text, note.near, note.around, true, note.macros)
     return { boxes: boxes ?? (note.near ? [note.near] : []), exact: !!boxes, pin: false }
   }
 

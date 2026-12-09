@@ -4,7 +4,7 @@
 // A click in a Beamer frame (SyncTeX names its \end{frame} for all of it) must find the word clicked.
 import { load, report } from './lib.mjs'
 
-const [{ anchorInSource, findAnywhere, anchorInPdf, wordsAt, environmentEnding, clickInSource, placesInSource, overlap }] = await load('src/pdfanchor.ts')
+const [{ anchorInSource, findAnywhere, anchorInPdf, wordsAt, environmentEnding, clickInSource, placesInSource, overlap, macrosIn, sourceWords }] = await load('src/pdfanchor.ts')
 
 const src = `\\section{Intro}\\label{sec:intro}
 % a comment that is not in the PDF: quick brown fox
@@ -249,4 +249,28 @@ check('a comment on $a\\in\\Aq$ is on its "a", not the "A"', xOf(anchorInPdf('$a
 check('a subscript of two letters is a word of its own', JSON.stringify(anchorInPdf('$\\atta{a,b}$', mathPage, mathNear, mathAround('$\\atta{a,b}$'))?.map((b) => b.x)) === '[213]',
   JSON.stringify(anchorInPdf('$\\atta{a,b}$', mathPage, mathNear, mathAround('$\\atta{a,b}$'))))
 
-report('pdfanchor', bad, `pdfanchor: all ${cases.length + 2 + pdfCases.length + 12 + 5 + clickCases.length + 9} cases found where they should be`)
+// The project's simple macros, read as they print: \Aq is the "A" it makes, \arga{a} is "arg a".
+// Ones that compute what they print, define things or use internals are left as they were.
+const defs = `\\newcommand{\\arga}[1]{\\mathrm{arg}_{#1}}\\newcommand{\\atta}[1]{\\mathrm{att}_{#1}}
+\\newcommand{\\Aq}{A^?}\\newcommand{\\Rq}{R^?}\\newcommand\\sys{TeXLoom\\xspace}\\DeclareMathOperator{\\dom}{dom}
+\\newcommand{\\pair}[2]{(#1, #2)}\\newcommand{\\twice}{\\sys\\sys}\\newcommand{\\loop}{\\loop x}
+\\newcommand{\\maybe}[1]{\\ifx#1\\empty none\\else #1\\fi}\\makeatletter\\newcommand{\\inner}{\\@title}\\makeatother
+\\newcommand{\\opt}[2][x]{#1#2}\\def\\counted{\\the\\value{page}}`
+const ms = macrosIn([defs])
+check('simple macros are read; ones that compute, use internals or take an optional argument are not',
+  JSON.stringify([...ms.keys()].sort()) === JSON.stringify(['\\Aq', '\\Rq', '\\arga', '\\atta', '\\dom', '\\loop', '\\pair', '\\sys', '\\twice']), JSON.stringify([...ms.keys()]))
+const read = (t) => sourceWords(t, 0, t.length, ms).map((w) => `${w.w}@${w.from}-${w.to}`).join(' ')
+check('a macro reads as it prints, its words on its call', read('x \\arga{a} y') === 'x@0-1 arg@2-10 a@2-10 y@11-12', read('x \\arga{a} y'))
+check('arguments in braces or not, macros in macros, and one that calls itself stops',
+  read('\\pair{u}v \\twice \\loop') === 'u@0-9 v@0-9 texloom@10-16 texloom@10-16 x@17-22 x@17-22 x@17-22 x@17-22', read('\\pair{u}v \\twice \\loop'))
+check('without the macros, as before', sourceWords('x \\arga{a} y').map((w) => w.w).join(' ') === 'x a y', 'changed')
+check('a macro missing its argument is left as it is', read('\\pair{u}') === 'u@6-7', read('\\pair{u}'))
+const withMacros = (s) => xOf(anchorInPdf(s, mathPage, mathNear, mathAround(s), true, ms))
+check('with the macros: a comment on \\Aq is on its "A"', withMacros('\\Aq') === 179, JSON.stringify(anchorInPdf('\\Aq', mathPage, mathNear, mathAround('\\Aq'), true, ms)))
+check('with the macros: on \\arga{a}, "arg" and its subscript', JSON.stringify(anchorInPdf('\\arga{a}', mathPage, mathNear, mathAround('\\arga{a}'), true, ms)?.map((b) => b.x)) === '[122,131]',
+  JSON.stringify(anchorInPdf('\\arga{a}', mathPage, mathNear, mathAround('\\arga{a}'), true, ms)))
+const sysSrc = 'Intro.\n\\sys is fast, and \\sys is small.\n'
+const sys = anchorInSource(sysSrc, 2, 2, 'TeXLoom is small', ms)
+check('a selection of what a macro printed is found in the source', sys.exact && sysSrc.slice(sys.from, sys.to) === '\\sys is small', JSON.stringify(sysSrc.slice(sys.from, sys.to)))
+
+report('pdfanchor', bad, `pdfanchor: all ${cases.length + 2 + pdfCases.length + 12 + 5 + clickCases.length + 17} cases found where they should be`)

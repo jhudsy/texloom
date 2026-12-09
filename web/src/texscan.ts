@@ -95,3 +95,62 @@ export function addedProgramLines(path: string, prev: string | null, next: strin
   const before = new Set(programRequests(path, prev ?? '').map((f) => f.text))
   return programRequests(path, next).filter((f) => !before.has(f.text))
 }
+
+// ---- the project's macros (the maths preview's, as KaTeX takes them, and pdfanchor.ts's) -------------------------------------------------------------
+
+/** The `{…}` group starting at `i` (after spaces), or a single token. */
+function group(t: string, i: number): [string, number] | null {
+  while (t[i] === ' ' || t[i] === '\n' || t[i] === '\t') i++
+  if (t[i] === '\\') { const m = /^\\(?:[A-Za-z@]+|.)/.exec(t.slice(i, i + 100)); return m ? [m[0], i + m[0].length] : null }
+  if (t[i] !== '{') return null
+  let depth = 0
+  for (let j = i; j < t.length && j < i + 4000; j++) {
+    if (t[j] === '\\') { j++; continue }
+    if (t[j] === '{') depth++
+    else if (t[j] === '}' && --depth === 0) return [t.slice(i + 1, j), j + 1]
+  }
+  return null
+}
+
+/** Macros defined in the project, as KaTeX's `macros` option. Commands with an optional
+ *  argument are left out (KaTeX macros can't take one). */
+export function projectMacros(texts: Iterable<string>): Record<string, string> {
+  const macros: Record<string, string> = {}
+  let n = 0
+  for (const raw of texts) {
+    const t = raw.replace(COMMENT, '')
+    for (const m of t.matchAll(/\\(?:(?:re|provide)?newcommand|DeclareMathOperator|DeclareRobustCommand|def)(\*?)/g)) {
+      if (n >= 2000) return macros
+      const kind = m[0].slice(1).replace('*', ''), star = m[1] === '*'
+      let i = m.index! + m[0].length
+      let name: string | undefined, body: string | undefined
+      if (kind === 'def') {
+        const nm = /^\s*(\\[A-Za-z@]+)((?:#\d)*)\s*/.exec(t.slice(i, i + 120))
+        if (!nm) continue
+        const g = group(t, i + nm[0].length)
+        if (!g || !t.slice(i + nm[0].length).trimStart().startsWith('{')) continue
+        name = nm[1]; body = g[0]
+      } else {
+        const g = group(t, i)
+        if (!g || !/^\\[A-Za-z@]+$/.test(g[0].trim())) continue
+        name = g[0].trim(); i = g[1]
+        if (kind === 'DeclareMathOperator') {
+          const b = group(t, i)
+          if (!b) continue
+          body = `\\operatorname${star ? '*' : ''}{${b[0]}}`
+        } else {
+          const rest = t.slice(i, i + 40)
+          const args = /^\s*\[(\d)\]/.exec(rest)
+          if (args) { i += args[0].length; if (/^\s*\[/.test(t.slice(i, i + 20))) continue } // optional argument
+          const b = group(t, i)
+          if (!b || !t.slice(i).trimStart().startsWith('{')) continue
+          body = b[0]
+        }
+      }
+      if (body.length > 2000 || name === '\\newcommand') continue
+      macros[name] = body
+      n++
+    }
+  }
+  return macros
+}

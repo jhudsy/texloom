@@ -3,7 +3,9 @@
 // to plain words first: the source loses its commands, braces, comments and accent macros, the PDF
 // text its ligatures, hyphenation and typographic quotes. Words that only one side has (citation
 // numbers in the PDF, label names in the source) are allowed for. If too few words match, the
-// whole of the lines SyncTeX named is used instead.
+// whole of the lines SyncTeX named is used instead. The project's own simple macros read as they
+// print (\Aq as the "A?" it makes), when the caller passes them (macrosIn).
+import { projectMacros } from './texscan'
 
 export interface Anchor { from: number; to: number; exact: boolean }
 
@@ -28,47 +30,104 @@ export function pdfWords(text: string): string[] {
   return [...plain.matchAll(WORD)].map((m) => word(m[0]))
 }
 
-/** The words of LaTeX source between `start` and `end`, each with where it is in the source. */
-export function sourceWords(src: string, start = 0, end = src.length): Word[] {
+/** The project's own macros that read as text when expanded (simpleMacros): name (with its
+ *  backslash) -> body, with #1… for its arguments, and how many it takes. */
+export type Macros = Map<string, { body: string; n: number }>
+
+// A body that computes or decides what it prints, defines things, or uses LaTeX's internals: left
+// as it is (a command that separates words), since what it prints can't be read off it.
+const NOT_SIMPLE = /@|\\(?:if[a-zA-Z]*|else|fi|or|csname|endcsname|expandafter|noexpand|the|number|romannumeral|value|arabic|roman|alph|Alph|fnsymbol|def|edef|gdef|xdef|let|futurelet|newcommand|renewcommand|providecommand|newenvironment|renewenvironment|DeclareRobustCommand|NewDocumentCommand|RenewDocumentCommand|DeclareDocumentCommand|setcounter|addtocounter|stepcounter|refstepcounter|setlength|addtolength|ifthenelse|input|include|makeatletter|makeatother)(?![a-zA-Z])/
+
+/** The simple macros (simpleMacros) defined in `texts`, the project's .tex, .sty and .cls files. */
+export const macrosIn = (texts: Iterable<string>): Macros => simpleMacros(projectMacros(texts))
+
+/** Of the project's macros (projectMacros, texscan.ts: name -> body), those that are plain text,
+ *  maths and formatting with arguments #1…: \Aq -> A^?, \arga{a} -> \mathrm{arg}_{a}, \sys ->
+ *  TeXLoom. Matching reads them as they print. Optional arguments were left out already. */
+export function simpleMacros(defs: Record<string, string>): Macros {
+  const out: Macros = new Map()
+  for (const [name, body] of Object.entries(defs)) {
+    if (!/^\\[A-Za-z]+$/.test(name) || body.length > 300 || NOT_SIMPLE.test(body)) continue
+    out.set(name, { body, n: Math.max(0, ...[...body.matchAll(/#([1-9])/g)].map((m) => +m[1])) })
+  }
+  return out
+}
+
+/** The argument of a macro at `i` (after spaces): a {group}'s inside, a command, or a character; and
+ *  where it ends. Null if there is none before `end`. */
+function argument(src: string, i: number, end: number): [string, number] | null {
+  while (i < end && /\s/.test(src[i])) i++
+  if (i >= end) return null
+  if (src[i] === '\\') { const m = /^\\(?:[A-Za-z]+|.)/.exec(src.slice(i, Math.min(end, i + 40))); return m ? [m[0], i + m[0].length] : null }
+  if (src[i] !== '{') return [src[i], i + 1]
+  let depth = 0
+  for (let j = i; j < end && j < i + 2000; j++) {
+    if (src[j] === '\\') { j++; continue }
+    if (src[j] === '{') depth++
+    else if (src[j] === '}' && --depth === 0) return [src.slice(i + 1, j), j + 1]
+  }
+  return null
+}
+
+/** The words of LaTeX source between `start` and `end`, each with where it is in the source. With
+ *  `macros`, the project's simple macros read as they print, their words placed on the macro's call. */
+export function sourceWords(src: string, start = 0, end = src.length, macros?: Macros): Word[] {
   // first the text as it would read, keeping each character's place in the source
   const chars: string[] = [], at: number[] = [], until: number[] = []
-  const put = (c: string, from: number, to: number) => { chars.push(c); at.push(from); until.push(to) }
-  let i = start
-  while (i < end) {
-    const c = src[i]
-    if (c === '%') { while (i < end && src[i] !== '\n') i++; continue } // a comment
-    if (c === '\\') {
-      const name = /^\\([a-zA-Z]+|.)/.exec(src.slice(i, i + 40))
-      if (!name) { i++; continue }
-      const n = name[1]
-      let j = i + name[0].length
-      if (n in ACCENTS && (n.length === 1 && !/[a-zA-Z]/.test(n) || /^[\s{]/.test(src[j] ?? ''))) {
-        // an accent on the next letter: \'e, \'{e}, \c c, \c{c}
-        while (j < end && /[\s{]/.test(src[j])) j++
-        const base = src[j] === '\\' && /^\\[ij]\b/.test(src.slice(j, j + 3)) ? src[j + 1] : src[j]
-        if (base && /\p{L}/u.test(base)) {
-          j += src[j] === '\\' ? 2 : 1
-          if (src[j] === '}') j++
-          put((base + ACCENTS[n]).normalize('NFC'), i, j)
-          i = j
-          continue
+  const read = (src: string, start: number, end: number, on: [number, number] | null, depth: number) => {
+    const put = (c: string, from: number, to: number) => { chars.push(c); at.push(on ? on[0] : from); until.push(on ? on[1] : to) }
+    let i = start
+    while (i < end) {
+      const c = src[i]
+      if (c === '%') { while (i < end && src[i] !== '\n') i++; continue } // a comment
+      if (c === '\\') {
+        const name = /^\\([a-zA-Z]+|.)/.exec(src.slice(i, i + 40))
+        if (!name) { i++; continue }
+        const n = name[1]
+        let j = i + name[0].length
+        const macro = macros?.get(name[0])
+        if (macro && depth < 4) { // one of the project's: as it prints, if its arguments are there
+          const args: string[] = []
+          let k = j
+          for (let a = 0; a < macro.n; a++) { const g = argument(src, k, end); if (!g) break; args.push(g[0]); k = g[1] }
+          if (args.length === macro.n) {
+            const body = macro.body.replace(/#([1-9])/g, (_, d) => args[+d - 1])
+            put(' ', i, i)
+            read(body, 0, body.length, on ?? [i, k], depth + 1)
+            put(' ', k, k)
+            i = k
+            continue
+          }
         }
+        if (n in ACCENTS && (n.length === 1 && !/[a-zA-Z]/.test(n) || /^[\s{]/.test(src[j] ?? ''))) {
+          // an accent on the next letter: \'e, \'{e}, \c c, \c{c}
+          while (j < end && /[\s{]/.test(src[j])) j++
+          const base = src[j] === '\\' && /^\\[ij]\b/.test(src.slice(j, j + 3)) ? src[j + 1] : src[j]
+          if (base && /\p{L}/u.test(base)) {
+            j += src[j] === '\\' ? 2 : 1
+            if (src[j] === '}') j++
+            put((base + ACCENTS[n]).normalize('NFC'), i, j)
+            i = j
+            continue
+          }
+        }
+        if (n in LETTERS) { // TeX swallows the spaces after \ss, so Stra\ss e reads Straße
+          let k = j
+          while (k < end && (src[k] === ' ' || src[k] === '\t')) k++
+          put(LETTERS[n], i, j); i = k; continue
+        }
+        if (/^[%&$#_{}]$/.test(n)) { put(n, i, j); i = j; continue } // \% and friends are themselves
+        put(' ', i, j) // any other command separates words; its arguments still count
+        i = j
+        continue
       }
-      if (n in LETTERS) { // TeX swallows the spaces after \ss, so Stra\ss e reads Straße
-        let k = j
-        while (k < end && (src[k] === ' ' || src[k] === '\t')) k++
-        put(LETTERS[n], i, j); i = k; continue
-      }
-      if (/^[%&$#_{}]$/.test(n)) { put(n, i, j); i = j; continue } // \% and friends are themselves
-      put(' ', i, j) // any other command separates words; its arguments still count
-      i = j
-      continue
+      if (c === '{' || c === '}' || c === '$') { i++; continue } // \textbf{a}b reads "ab"
+      if (c === '~') { put(' ', i, i + 1); i++; continue }
+      put(c, i, i + 1)
+      i++
     }
-    if (c === '{' || c === '}' || c === '$') { i++; continue } // \textbf{a}b reads "ab"
-    if (c === '~') { put(' ', i, i + 1); i++; continue }
-    put(c, i, i + 1)
-    i++
   }
+  read(src, start, end, null, 0)
   const text = chars.join('')
   const words: Word[] = []
   // chars can hold more than one code unit (an accented letter): map positions through them
@@ -149,7 +208,7 @@ function fit(want: string[], have: Word[], near: number, loose = true, up?: bool
 }
 
 /** Where `selected` (text from the PDF) is in `src`, near lines `first` to `last` (from SyncTeX). */
-export function anchorInSource(src: string, first: number, last: number, selected: string): Anchor {
+export function anchorInSource(src: string, first: number, last: number, selected: string, macros?: Macros): Anchor {
   if (last < first) [first, last] = [last, first]
   const fallback = (): Anchor => {
     const [a, b] = lineSpan(src, first, last)
@@ -165,7 +224,7 @@ export function anchorInSource(src: string, first: number, last: number, selecte
   for (const [above, below] of [[slack, slack], [200, 20]]) {
     const [a] = lineSpan(src, Math.max(1, first - above), Math.max(1, first - above))
     const [, b] = lineSpan(src, last + below, last + below)
-    const have = sourceWords(src, a, b).slice(0, 6000)
+    const have = sourceWords(src, a, b, macros).slice(0, 6000)
     const f = fit(want, have, near)
     if (f) return { from: have[f.lo].from, to: have[f.hi].to, exact: true }
   }
@@ -176,10 +235,10 @@ export function anchorInSource(src: string, first: number, last: number, selecte
  *  `near` first, at most `limit`: for a selection whose nearest copy in the source isn't the one
  *  selected (the title's words, which SyncTeX puts on \maketitle's line, are in the abstract too).
  *  output.ts tries each until one would be shown where the selection is. */
-export function placesInSource(src: string, selected: string, near: number, limit = 20): Anchor[] {
+export function placesInSource(src: string, selected: string, near: number, macros?: Macros, limit = 20): Anchor[] {
   const want = pdfWords(selected).slice(0, 400), n = want.length
   if (!n) return []
-  const have = sourceWords(src)
+  const have = sourceWords(src, 0, src.length, macros)
   // found by its longest word (not the first or last, which can be cut short, if it has others)
   const p = n > 2 ? 1 + want.slice(1, -1).reduce((best, w, i, ws) => (w.length > ws[best].length ? i : best), 0) : want[1]?.length > want[0].length ? 1 : 0
   const key = want[p], out: Anchor[] = []
@@ -243,8 +302,8 @@ export function environmentEnding(src: string, line: number): { from: number; to
 
 /** Where the clicked word (`at` in `words`, the line clicked: wordsAt) is in `body` of src: the
  *  source offset of that word, or of the nearest word of the line found. Null if the line isn't there. */
-export function clickInSource(src: string, body: { from: number; to: number }, words: string[], at: number): number | null {
-  const have = sourceWords(src, body.from, body.to)
+export function clickInSource(src: string, body: { from: number; to: number }, words: string[], at: number, macros?: Macros): number | null {
+  const have = sourceWords(src, body.from, body.to, macros)
   const f = fit(words.slice(0, 200), have, body.from)
   if (!f) return null
   for (let d = 0; d < words.length; d++) {
@@ -255,7 +314,7 @@ export function clickInSource(src: string, body: { from: number; to: number }, w
 
 /** Text SyncTeX can't place (a bibliography made from a .bib file, say): the file that has it, if
  *  any does. Only a close match counts, since there is no line to fall back on. */
-export function findAnywhere(files: { name: string; text: string }[], selected: string): { file: string; from: number; to: number } | null {
+export function findAnywhere(files: { name: string; text: string }[], selected: string, macros?: Macros): { file: string; from: number; to: number } | null {
   const want = pdfWords(selected).slice(0, 200)
   if (want.length < 3) return null // a word or two could be anywhere
   let best: { file: string; from: number; to: number; matched: number } | null = null
@@ -263,7 +322,7 @@ export function findAnywhere(files: { name: string; text: string }[], selected: 
     // a cheap look first: does the file have most of the words at all?
     const folded = fold(text.replace(/-/g, ''))
     if (want.filter((w) => folded.includes(w)).length < want.length * 0.6) continue
-    const have = sourceWords(text).slice(0, 40000)
+    const have = sourceWords(text, 0, text.length, macros).slice(0, 40000)
     const f = fit(want, have, 0)
     if (f && (!best || f.matched > best.matched)) best = { file: name, from: have[f.lo].from, to: have[f.hi].to, matched: f.matched }
   }
@@ -284,8 +343,8 @@ const CONTEXT = 8, MAX_CONTEXT = 256 // words either side: at first, and at most
  *  them (`beside`); null if too few of its own were found. CONTEXT words either side at first, twice
  *  as many while that fits more than one place equally well (a sentence written twice), until it fits
  *  one or there are no more; then the copy nearest `near`. */
-function inContext(want: Word[], [before, after]: [string, string], have: Word[], near: number): { mine: number[]; beside: boolean } | null {
-  const bw = sourceWords(before), aw = sourceWords(after)
+function inContext(want: Word[], [before, after]: [string, string], have: Word[], near: number, macros?: Macros): { mine: number[]; beside: boolean } | null {
+  const bw = sourceWords(before, 0, before.length, macros), aw = sourceWords(after, 0, after.length, macros)
   let found: { mine: number[]; beside: boolean } | null = null
   for (let k = CONTEXT; k <= MAX_CONTEXT; k *= 2) {
     const b = bw.slice(-k), a = aw.slice(0, k)
@@ -306,13 +365,13 @@ function inContext(want: Word[], [before, after]: [string, string], have: Word[]
  *  either side of it in the source, found next to each other (or with a word or two between, which
  *  the symbol may have made: α) and in one place only, as inContext finds them. The characters
  *  between those words, or null. */
-function between([before, after]: [string, string], have: Word[], near: number): { from: number; to: number } | null {
-  const bw = sourceWords(before).map((w) => w.w), aw = sourceWords(after).map((w) => w.w)
+function between([before, after]: [string, string], have: Word[], near: number, macros?: Macros): { from: number; to: number } | null {
+  const bw = sourceWords(before, 0, before.length, macros), aw = sourceWords(after, 0, after.length, macros)
   let found: { from: number; to: number } | null = null
   for (let k = CONTEXT; k <= MAX_CONTEXT; k *= 2) {
     const b = bw.slice(-k), a = aw.slice(0, k)
     if (!b.length || !a.length) break
-    const f = fit([...b, ...a], have, near, false)
+    const f = fit([...b, ...a].map((w) => w.w), have, near, false, [...b, ...a].map((w) => !!w.up))
     const x = f?.pairs[b.length - 1] ?? -1, y = f?.pairs[b.length] ?? -1
     if (!f || x < 0 || y <= x || y - x > 3) break // the words either side not found, or not next to each other
     found = { from: have[x].to, to: have[y].from }
@@ -344,9 +403,10 @@ const GAP = 3 // PDF words between two of a comment's that are shaded with them 
  *  to tell the copies apart (see inContext). `alone` false: its words count only with some of their
  *  surroundings beside them (a word of the preamble's \title is in the title, not wherever else it is).
  *  Only its own words are shaded, with what is between them when that's a word or two on the same page
- *  (a citation number), not a figure or a page's foot and head between two parts of a paragraph. */
-export function anchorInPdf(source: string, pages: { page: number; runs: TextRun[] }[], near: PdfBox | null, around?: [string, string], alone = true): PdfBox[] | null {
-  const own = sourceWords(source).slice(0, 300), want = own.map((w) => w.w)
+ *  (a citation number), not a figure or a page's foot and head between two parts of a paragraph.
+ *  `macros`: the project's simple ones, read as they print (\\Aq is the "A?" it makes). */
+export function anchorInPdf(source: string, pages: { page: number; runs: TextRun[] }[], near: PdfBox | null, around?: [string, string], alone = true, macros?: Macros): PdfBox[] | null {
+  const own = sourceWords(source, 0, source.length, macros).slice(0, 300), want = own.map((w) => w.w)
   if (want.length ? !near && want.length < 3 : !around) return null
   // the pages' text as one string, each character knowing its run
   let text = ''
@@ -372,7 +432,7 @@ export function anchorInPdf(source: string, pages: { page: number; runs: TextRun
   }
   const spans: [number, number][] = [] // the characters to shade
   if (!want.length) { // no words (\triangle, $\le$): what is between the words either side of it
-    const g = around && between(around, have, at)
+    const g = around && between(around, have, at, macros)
     if (!g) return null
     let { from, to } = g
     while (from < to && /\s/.test(text[from])) from++
@@ -383,7 +443,7 @@ export function anchorInPdf(source: string, pages: { page: number; runs: TextRun
     }
     spans.push([from, to])
   } else {
-    const c = around && inContext(own, around, have, at)
+    const c = around && inContext(own, around, have, at, macros)
     if (!alone && !c?.beside) return null
     const f = c?.mine ?? fit(want, have, at, false, own.map((w) => !!w.up))?.pairs.filter((j) => j >= 0)
     if (!f?.length) return null

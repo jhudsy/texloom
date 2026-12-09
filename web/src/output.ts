@@ -6,7 +6,7 @@ import { h, saveFile, sleep, verticalResizer } from './dom'
 import { icon } from './icons'
 import { quiet } from './quiet'
 import { PdfView, type CommentTarget, type PdfSelection } from './pdfview'
-import { anchorInSource, clickInSource, environmentEnding, findAnywhere, overlap, placesInSource, wordsAt, type Anchor } from './pdfanchor'
+import { anchorInSource, clickInSource, environmentEnding, findAnywhere, macrosIn, overlap, placesInSource, wordsAt, type Anchor, type Macros } from './pdfanchor'
 import { addItem, allItems, rangeOf, reply, setResolved } from './review'
 import type { PdfNote } from './pdfnotes'
 import { openContextMenu } from './contextmenu'
@@ -148,6 +148,11 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
 
   // double-click or right-click → “Go to source” in the PDF: jump to the source line
   pdfView.menuExtras = () => [[t('Open the PDF in a separate window'), popOut], ...present.menuItems() /* present */, [t('Download the PDF'), () => dlBtn.click()], [t('Compile'), () => { compile() }]]
+  // the project's simple macros (\newcommand{\Aq}{A^?}), read as they print when matching the source
+  // to the PDF's text: from its .tex, .sty and .cls files, read again only once they've changed
+  let macroCache: Macros | null = null
+  r.files.observeDeep(() => (macroCache = null))
+  const macros = () => (macroCache ??= macrosIn([...r.files.entries()].filter(([p]) => /\.(tex|sty|cls|ltx)$/i.test(p)).map(([, t]) => t.toString())))
   pdfView.onPick = async (page, x, y) => {
     const st = await syncTex()
     const hit = st?.toSource(page, x, y)
@@ -157,7 +162,7 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
       const src = r.files.get(hit.file)?.toString()
       const body = src != null ? environmentEnding(src, hit.line) : null
       const clicked = body && wordsAt(await pdfView.notes.pageText(page), x, y)
-      const at = clicked && clickInSource(src!, body, clicked.words, clicked.at)
+      const at = clicked && clickInSource(src!, body, clicked.words, clicked.at, macros())
       if (at == null) goto(hit.file, hit.line, true)
       else {
         const before = src!.slice(0, at)
@@ -171,24 +176,24 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
   // what each says and is on, and SyncTeX's box for its first line to look for its words near.
   async function notes(): Promise<PdfNote[]> {
     const st = await syncTex()
-    const texts = new Map<string, string>()
+    const texts = new Map<string, string>(), ms = macros()
     return allItems(r).flatMap((it): PdfNote[] => {
       const rg = rangeOf(r, it.id), yt = r.files.get(it.file)
       if (it.resolved || it.merge || !rg || !yt) return []
       if (!texts.has(it.file)) texts.set(it.file, yt.toString())
       const src = texts.get(it.file)!
       const note = { id: it.id, kind: it.kind, by: it.by, signed: it.signed, at: it.at, text: it.text, quote: it.quote, replies: it.replies }
-      return [{ ...note, ...onText(st, it.file, src, rg.from, rg.to) }]
+      return [{ ...note, ...onText(st, it.file, src, rg.from, rg.to, ms) }]
     })
   }
   /** What a comment on src[from, to) of `file` is on, as the PDF's shading looks for it (pdfnotes.ts). */
-  function onText(st: SyncTex | null, file: string, src: string, from: number, to: number): Pick<PdfNote, 'source' | 'around' | 'near' | 'whole'> {
+  function onText(st: SyncTex | null, file: string, src: string, from: number, to: number, macros: Macros): Pick<PdfNote, 'source' | 'around' | 'near' | 'whole' | 'macros'> {
     const source = src.slice(from, to)
     const around: [string, string] = [src.slice(src.lastIndexOf('\n', from - AROUND) + 1, from), src.slice(to, to + AROUND)]
     // the preamble (\usepackage and the like) mostly makes no text, and SyncTeX's nearest line would be the document's first
     const begin = src.indexOf('\\begin{document}')
-    if (begin >= 0 && to <= begin) return { source, around, near: null, whole: true } // (pdfnotes.ts: its words on the first page, else a marker)
-    return { source, around, near: st?.toPdf(file, src.slice(0, from).split('\n').length) ?? null, whole: false }
+    if (begin >= 0 && to <= begin) return { source, around, near: null, whole: true, macros } // (pdfnotes.ts: its words on the first page, else a marker)
+    return { source, around, near: st?.toPdf(file, src.slice(0, from).split('\n').length) ?? null, whole: false, macros }
   }
   let notesTimer: ReturnType<typeof setTimeout> | undefined
   const showNotes = () => {
@@ -214,22 +219,23 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
   async function commentTarget(sel: PdfSelection): Promise<CommentTarget | string> {
     const st = await syncTex()
     const texts = () => [...r.files.entries()].map(([name, yt]) => ({ name, text: yt.toString() }))
+    const ms = macros()
     const a = st?.toSource(sel.start.page, sel.start.x, sel.start.y)
     const b = st?.toSource(sel.end.page, sel.end.x, sel.end.y)
     let at: { file: string; from: number; to: number; exact: boolean } | null = null
     if (a && r.files.has(a.file)) {
       const src = r.files.get(a.file)!.toString()
-      let m = anchorInSource(src, a.line, b?.file === a.file ? b.line : a.line, sel.text)
+      let m = anchorInSource(src, a.line, b?.file === a.file ? b.line : a.line, sel.text, ms)
       // shown where it was selected, else it's another copy of the words: the title's, which SyncTeX
       // puts on \maketitle's line, are often in the abstract below it too. The other copies are tried.
-      const there = async (c: Anchor) => overlap((await pdfView.notes.locate(onText(st, a.file, src, c.from, c.to))).boxes, sel.boxes)
+      const there = async (c: Anchor) => overlap((await pdfView.notes.locate(onText(st, a.file, src, c.from, c.to, ms))).boxes, sel.boxes)
       if (m.exact && !(await there(m))) {
-        for (const c of placesInSource(src, sel.text, m.from)) if (c.from !== m.from && await there(c)) { m = c; break }
+        for (const c of placesInSource(src, sel.text, m.from, ms)) if (c.from !== m.from && await there(c)) { m = c; break }
       }
       at = { file: a.file, ...m }
     }
     if (!at?.exact) {
-      const found = findAnywhere(texts(), sel.text)
+      const found = findAnywhere(texts(), sel.text, ms)
       if (found) at = { ...found, exact: true }
     }
     if (!at) return st ? t('Couldn’t find where this text is in the source.') : t('Compile first: the PDF has no SyncTeX data yet.')

@@ -4,7 +4,8 @@
 A project's open comments are shaded over their words in the PDF; clicking the shading opens the
 comment beside it, to read, reply to (@ offers the collaborators) and resolve without leaving the PDF. One button in the PDF's
 toolbar hides or shows them and says how many there are. The download button then offers the PDF
-with the comments in it as the PDF's own (highlights with a note), for any PDF reader.
+with the comments in it as the PDF's own (highlights with a note), for any PDF reader. A comment on one
+of the project's macros is shaded over the words it prints.
 
     cd web && npm run build && cd ..
     uv run --extra server --with playwright python scripts/check_web_pdfnotes.py
@@ -21,6 +22,8 @@ from webcheck import MOD, select
 
 TEXT = "Hello brave new world"
 FILES = {"main.tex": f"\\documentclass{{article}}\n\\usepackage{{url}}\n\\begin{{document}}\n{TEXT}.\n\\end{{document}}\n"}
+# the same text, its first three words from a macro of the project's (pdfanchor.ts reads it as it prints)
+MACRO_FILES = {"main.tex": "\\documentclass{article}\n\\newcommand{\\hbn}{Hello brave new}\n\\begin{document}\n\\hbn world.\n\\end{document}\n"}
 
 
 def pdf_objects(data: bytes) -> bytes:
@@ -131,6 +134,27 @@ def main() -> None:
         page.wait_for_timeout(800)
         s.check("resolving it there resolves the comment, and its shading goes", notes.count() == 0
                 and page.evaluate("() => [...__texloom.r.review.values()].filter(m => m.get('resolved')).length") == 1)
+
+        # a comment on one of the project's macros: shaded over the words it prints
+        macro = s.project(MACRO_FILES)
+        compile_as(macro, TEXT)
+        macro.wait_for_selector(".pane.output canvas", timeout=20000)
+        i = MACRO_FILES["main.tex"].index("\\hbn world")
+        select(macro, "main.tex", i, i + len("\\hbn"))
+        macro.keyboard.press(f"{MOD}+Alt+m")
+        macro.wait_for_selector(".rdraft textarea")
+        macro.keyboard.type("Which three?")
+        macro.keyboard.press(f"{MOD}+Enter")
+        macro.locator("button.tab", has_text="PDF").click()
+        shaded = macro.locator(".pane.output .pdf-note:not(.pin)")
+        try:
+            shaded.first.wait_for(timeout=10000)
+        except Exception:  # noqa: BLE001
+            pass
+        box, words = (shaded.first.bounding_box() if shaded.count() else None), macro.locator(".pane.output .page").first.bounding_box()
+        share = box["width"] / words["width"] if box and words else 0
+        s.check("a comment on a macro (\\hbn, for “Hello brave new”) is shaded over what it prints", shaded.count() == 1 and share > 0.5,
+                f"{shaded.count()} shaded, {share:.2f} of the page's width")
         s.done()
 
 
