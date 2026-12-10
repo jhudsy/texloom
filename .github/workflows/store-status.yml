@@ -1,0 +1,22 @@
+# TeXLoom Desktop in the Microsoft Store: signs in to Partner Center as release builds do (app.yml's
+# store job, with the same repository secrets) and shows the current submission's status. Changes
+# nothing. Run by hand (Actions → Store status → Run workflow).
+name: Store status
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  status:
+    runs-on: windows-latest
+    steps:
+      - uses: microsoft/microsoft-store-apppublisher@v1.1
+      - name: Sign in to Partner Center
+        run: >-
+          msstore reconfigure --tenantId "${{ secrets.AZURE_AD_TENANT_ID }}" --sellerId "${{ secrets.SELLER_ID }}"
+          --clientId "${{ secrets.AZURE_AD_APPLICATION_CLIENT_ID }}" --clientSecret "${{ secrets.AZURE_AD_APPLICATION_SECRET }}"
+      - name: The submission's status (TeXLoom Desktop, Store ID 9P2F8CVP0P98)
+        run: msstore submission status 9P2F8CVP0P98

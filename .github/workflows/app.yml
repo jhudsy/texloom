@@ -95,3 +95,30 @@ jobs:
         with:
           files: out/*
           generate_release_notes: true
+
+  # TeXLoom Desktop in the Microsoft Store: each release's package goes in as a new submission, which
+  # Microsoft certifies and then publishes. The account's Entra application signs in (repository secrets;
+  # without them, as on a fork, nothing is sent). Partner Center refuses a submission while another is
+  # still being certified: then this fails and the package is uploaded by hand later.
+  store:
+    if: startsWith(github.ref, 'refs/tags/v') && !startsWith(github.ref, 'refs/tags/vscode-')
+    needs: build
+    runs-on: windows-latest
+    env:
+      SELLER_ID: ${{ secrets.SELLER_ID }}
+    steps:
+      - uses: actions/download-artifact@v7
+        if: env.SELLER_ID != ''
+        with:
+          name: store-TeXLoom-Desktop.msix
+          path: store
+      - uses: microsoft/microsoft-store-apppublisher@v1.1
+        if: env.SELLER_ID != ''
+      - name: Sign in to Partner Center
+        if: env.SELLER_ID != ''
+        run: >-
+          msstore reconfigure --tenantId "${{ secrets.AZURE_AD_TENANT_ID }}" --sellerId "${{ secrets.SELLER_ID }}"
+          --clientId "${{ secrets.AZURE_AD_APPLICATION_CLIENT_ID }}" --clientSecret "${{ secrets.AZURE_AD_APPLICATION_SECRET }}"
+      - name: Submit the package (TeXLoom Desktop, Store ID 9P2F8CVP0P98)
+        if: env.SELLER_ID != ''
+        run: msstore publish "store/TeXLoom-Desktop.msix" -id 9P2F8CVP0P98
