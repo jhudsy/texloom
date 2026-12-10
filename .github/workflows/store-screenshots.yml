@@ -1,0 +1,24 @@
+# Screenshots of the desktop app for its Microsoft Store listing (scripts/store_screenshots.py): real
+# sample projects on a throwaway server, the app's window and dialogs in the Windows style. Run by
+# hand (Actions → Store screenshots → Run workflow); the PNGs are the run's artifact.
+name: Store screenshots
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+      - uses: ./.github/actions/qt-libs
+      - run: uv run --extra app --extra server python scripts/store_screenshots.py store-screenshots
+      - uses: actions/upload-artifact@v6
+        with:
+          name: store-screenshots
+          path: store-screenshots/*.png
+          retention-days: 30

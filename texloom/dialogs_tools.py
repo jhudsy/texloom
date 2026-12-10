@@ -13,7 +13,7 @@ from PySide6.QtCore import Qt
 
 from .config import load
 from .i18n import _
-from .packaged import app_executable
+from .packaged import app_executable, from_store
 from .ui import fit_to_text, heading, note
 
 
@@ -53,7 +53,8 @@ class ConnectToolDialog(QtWidgets.QDialog):
             how.setOpenExternalLinks(True)
             lay.addWidget(how)
         else:
-            lay.addWidget(note(_("Your tool runs the TeXLoom app for this, so there’s nothing else to install. If you move the app, connect your tool again."), None))
+            lay.addWidget(note(_("Your tool runs the TeXLoom app for this, so there’s nothing else to install.") if from_store() else  # (its alias stays put)
+                               _("Your tool runs the TeXLoom app for this, so there’s nothing else to install. If you move the app, connect your tool again."), None))
         if self.keys.writable:
             lay.addWidget(heading(_("Choose what the tool may do"), wrap=True))
             for access, label in (("suggest", _("Suggest changes for people to accept")), ("edit", _("Edit files directly")), ("read", _("Read the project only"))):
