@@ -11,6 +11,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import __version__
 from .i18n import _
+from .packaged import STORE_PAGE, from_store
 from .ui import ICON, MAC, attach, in_background, inform, warn
 
 log = logging.getLogger("texloom")
@@ -44,7 +45,12 @@ class UpdatesPart:
     def check_updates(self, asked: bool = False) -> None:
         """Ask GitHub for the newest release (in the background). A newer one shows "Update
         available" in the toolbar and tray; `asked` (Help ▸ Check for updates…) also says when
-        this is the newest, or that GitHub couldn't be reached (offline, rate-limited: tried again tomorrow)."""
+        this is the newest, or that GitHub couldn't be reached (offline, rate-limited: tried again tomorrow).
+        The Store's TeXLoom Desktop is updated by the Store: asked, it opens the app's page there."""
+        if from_store():
+            if asked:
+                QtGui.QDesktopServices.openUrl(QtCore.QUrl(STORE_PAGE))
+            return
         in_background(latest_release, lambda found, err: self.updates_found(found, err, asked))
 
     def updates_found(self, found: tuple[str, str] | None, err, asked: bool) -> None:

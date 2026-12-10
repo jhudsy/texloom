@@ -17,6 +17,7 @@ from .crypto import Keys
 from .folder import copy_project_files
 from .i18n import _, app_pref, lang_pref, set_app_pref, set_lang_pref
 from .locales import NAMES
+from .packaged import from_store
 from .paths import state_dir
 from .dialogs_share import CodeField, NameBox
 from .ui import AMBER, GREY, MAC, Dialog, Engine, known_server, note, program_what, project_name, red, server_choices, shade, slug, tint
@@ -221,7 +222,8 @@ class SettingsDialog(QtWidgets.QDialog):
         self.updates.setChecked(bool(app_pref("check_updates", True)))
         self.updates.setToolTip(_("Asks GitHub, where TeXLoom is published, for the latest version. Nothing about you or your projects is sent."))
         self.updates.toggled.connect(lambda on: set_app_pref("check_updates", on))
-        lay.addRow(_("Updates"), self.updates)
+        if not from_store():  # (the Store updates its TeXLoom Desktop)
+            lay.addRow(_("Updates"), self.updates)
         self.allow_mcp = QtWidgets.QCheckBox(_("Let AI tools connect to my projects (MCP)"))
         self.allow_mcp.setChecked(bool(app_pref("allow_mcp", True)))
         self.allow_mcp.setToolTip(_("Lets an AI tool on this computer, such as Claude Code, read and edit your projects and their comments"))

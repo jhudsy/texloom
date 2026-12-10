@@ -13,6 +13,7 @@ from PySide6.QtCore import Qt
 
 from .config import load
 from .i18n import _
+from .packaged import app_executable
 from .ui import fit_to_text, heading, note
 
 
@@ -21,7 +22,7 @@ def texloom_command() -> tuple[str, bool]:
     downloadable app runs it itself (packaging/app_main.py). Run from source, it's the texloom command
     beside this Python (its virtual environment), by its full path. Otherwise, one installed with uv."""
     if getattr(sys, "frozen", False):
-        return sys.executable, False
+        return app_executable(), False
     here = Path(sys.executable).with_name("texloom.exe" if sys.platform == "win32" else "texloom")
     if here.exists():
         return str(here), False

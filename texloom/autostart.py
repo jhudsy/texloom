@@ -9,6 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from .packaged import app_executable
 from .registry import config_dir
 
 LABEL = "org.texloom.helper"
@@ -38,8 +39,19 @@ def command(app: bool) -> tuple[list[str], bool]:
     if getattr(sys, "frozen", False):  # a downloaded app
         if sys.platform == "darwin" and (b := app_bundle()):
             return ["/usr/bin/open", "-g", "-a", str(b), "--args", "--hidden"], False
-        return [sys.executable, "--hidden"], True
+        return [app_executable(), "--hidden"], True
     return [*executable(), "app", "--hidden"], True
+
+
+def refresh() -> None:
+    """Windows: point an app's login item at this app when another copy made it (one since moved,
+    or the downloaded app before the Store's), so the next login starts this one."""
+    p = _win_script()
+    if sys.platform != "win32" or not getattr(sys, "frozen", False) or not p.exists():
+        return
+    old, new = p.read_text(errors="replace"), vbs(command(True)[0], log_file())
+    if "--hidden" in old and old != new:  # (`texloom start`'s login item is left alone)
+        p.write_text(new)
 
 
 def log_file() -> Path:

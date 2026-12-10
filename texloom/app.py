@@ -695,6 +695,10 @@ def main(argv: list[str] | None = None) -> None:
             DockFollowsWindows(app)
 
     register_url_scheme()
+    try:
+        autostart.refresh()
+    except OSError as e:
+        log.warning("couldn't update the login item: %s", e)
     engine.start()
     if not hidden or tray is None:
         win.show_window()

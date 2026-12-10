@@ -14,6 +14,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from . import registry
+from .packaged import app_executable
 from .ui import ICON
 
 log = logging.getLogger("texloom")
@@ -51,7 +52,7 @@ def parse_url(url: str) -> tuple[str, ...] | None:
 def register_url_scheme() -> None:
     """Make texloom:// links open this app (Windows and Linux; macOS uses the app bundle)."""
     if getattr(sys, "frozen", False):
-        cmd = [sys.executable]
+        cmd = [app_executable()]
     else:
         exe = shutil.which("texloom-app") or shutil.which("texloom")
         if not exe:
