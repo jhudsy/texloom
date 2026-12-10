@@ -13,5 +13,9 @@ const OTHERS: Record<string, SlideAction> = {
 
 export const slideAction = (key: string): SlideAction | null => (NEXT.has(key) ? 'next' : PREV.has(key) ? 'prev' : OTHERS[key] ?? null)
 
+/** The key pressed, with the digit row's keys as their digits: on a French (AZERTY) or Czech keyboard
+ *  they type & é " … without Shift, and a frame's number is typed without it there too. */
+export const keyOf = (e: KeyboardEvent) => /^Digit[0-9]$/.test(e.code) && !/^[0-9]$/.test(e.key) && !e.shiftKey ? e.code.slice(5) : e.key
+
 /** Whether a key press is for the slides: not with ⌘, Ctrl or Alt (the browser's), nor Tab (moving between buttons). */
 export const plainKey = (e: KeyboardEvent) => !(e.metaKey || e.ctrlKey || e.altKey || e.key === 'Tab')

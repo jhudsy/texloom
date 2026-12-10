@@ -136,6 +136,32 @@ def main() -> None:
         page.wait_for_timeout(200)
         s.check("Esc, then Tab, moves on from the editor without typing", not page.evaluate(in_editor) and page.evaluate(text) == MAIN)
 
+        # commenting lines out: ⌘/ (CodeMirror's), and ⌘⌥C / Ctrl+Alt+C for keyboards where / needs Shift
+        # (on a French Mac ⌘⇧: is ⌘⇧/, which opens the Help menu before the page sees it)
+        page.evaluate("() => { const v = __texloom.view(); v.focus(); v.dispatch({ selection: { anchor: 0 } }) }")
+        for combo in (f"{MOD}+/", f"{MOD}+Alt+c"):
+            page.keyboard.press(combo)
+            page.wait_for_timeout(200)
+            s.check(f"{combo} comments the line out", page.evaluate(text).startswith("% \\documentclass"), repr(page.evaluate(text)[:30]))
+            page.keyboard.press(combo)
+            page.wait_for_timeout(200)
+            s.check("and back in", page.evaluate(text) == MAIN, repr(page.evaluate(text)[:30]))
+        # as other keyboards send them: ⌥C types ç or © (French) on a Mac; elsewhere Ctrl+Shift+7 is Ctrl+/ on a
+        # German keyboard (on a Mac ⌘⇧7 isn't: CodeMirror reads ⌘⇧ keys as US ones, and it's the Help menu's)
+        mod = "metaKey" if MOD == "Meta" else "ctrlKey"
+        sent = [("ç", "KeyC", 67, "altKey", "⌘⌥C as a US or German Mac sends it (ç)"), ("©", "KeyC", 67, "altKey", "⌘⌥C as a French Mac sends it (©)")]
+        if MOD == "Control":
+            sent.append(("/", "Digit7", 55, "shiftKey", "Ctrl+Shift+7 on a German keyboard (/)"))
+        for key, code, keycode, extra, what in sent:
+            send = """([key, code, keyCode, mod, extra]) => { const e = new KeyboardEvent('keydown', { key, code, [mod]: true, [extra]: true, bubbles: true, cancelable: true })
+              Object.defineProperty(e, 'keyCode', { get: () => keyCode }); __texloom.view().contentDOM.dispatchEvent(e) }"""
+            page.evaluate(send, [key, code, keycode, mod, extra])
+            page.wait_for_timeout(200)
+            s.check(f"{what} comments the line out", page.evaluate(text).startswith("% \\documentclass"), repr(page.evaluate(text)[:30]))
+            page.evaluate(send, [key, code, keycode, mod, extra])
+            page.wait_for_timeout(200)
+            s.check("and back in", page.evaluate(text) == MAIN, repr(page.evaluate(text)[:30]))
+
         page.locator(".pane.output").click(position={"x": 5, "y": 5})
         page.keyboard.press("?")
         short = page.locator("dialog.shortcuts[open]")

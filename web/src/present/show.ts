@@ -6,7 +6,7 @@
 import { h } from '../dom'
 import { t } from '../i18n'
 import { quiet } from '../quiet'
-import { plainKey, slideAction } from './keys'
+import { keyOf, plainKey, slideAction } from './keys'
 import { Pointer } from './pointer'
 import { SlideShow } from './slideshow'
 import { hidePointerWhenStill, movieUrls, Stage, type MovieFile } from './stage'
@@ -59,7 +59,7 @@ export function showFullScreen(data: Uint8Array, from: number, src: TalkSource, 
     if (!plainKey(e)) return
     e.preventDefault()
     e.stopPropagation()
-    const rest = show ? show.press(e.key) : slideAction(e.key)
+    const rest = show ? show.press(keyOf(e)) : slideAction(keyOf(e))
     if (rest === 'stop') stop()
     else if (rest === 'pointer') pointer.set(!pointer.on)
   }

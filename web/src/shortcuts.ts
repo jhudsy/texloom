@@ -37,7 +37,7 @@ function groups(): [string, Row[]][] {
       [t('Bold, italic (\\textbf, \\textit around the selection)'), `${keys('Mod-b')}  ${keys('Mod-i')}`],
       [t('Find and replace in this file'), 'Mod-f'],
       [t('Go to a line'), 'Mod-Alt-g'],
-      [t('Comment lines out or back in (%)'), 'Mod-/'],
+      [t('Comment lines out or back in (%)'), `${keys('Mod-/')}  ${keys('Mod-Alt-c')}`],
       [t('Undo, redo'), { mac: `${keys('Mod-z')}  ${keys('Mod-Shift-z')}`, other: `${keys('Mod-z')}  ${keys('Mod-y')}` }],
       [t('Select the next match of the selection'), 'Mod-d'],
       [t('Move the line up or down'), `${keys('Alt-ArrowUp')}  ${keys('Alt-ArrowDown')}`],

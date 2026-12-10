@@ -7,7 +7,7 @@ import { $, debounce, h } from '../dom'
 import { t } from '../i18n'
 import { quiet } from '../quiet'
 import { presentChannel, type Message } from './channel'
-import { plainKey } from './keys'
+import { keyOf, plainKey } from './keys'
 import { Pointer } from './pointer'
 import { Slides } from './render'
 import { hidePointerWhenStill, movieUrls, Stage } from './stage'
@@ -78,7 +78,7 @@ export function openAudience(project: string) {
     if (!plainKey(e)) return
     e.preventDefault()
     if (e.key === 'f' || e.key === 'F') toggleFull()
-    else say({ t: 'key', key: e.key })
+    else say({ t: 'key', key: keyOf(e) })
   })
   // a click: full screen the first time, then the next slide (as in other presentation programs)
   app.addEventListener('click', () => { if (!full()) toggleFull(); else say({ t: 'key', key: 'click' }) })

@@ -214,7 +214,7 @@ the original's history, comments or collaborators, and it counts towards your st
 |---|---|
 | **⌘S** / **Ctrl+S** | compile |
 | **⌘B** / **Ctrl+B**, **⌘I** / **Ctrl+I** | wrap the selection in `\textbf{}` / `\textit{}` (or insert an empty one; press again to unwrap) |
-| **⌘/** / **Ctrl+/** | comment or uncomment lines |
+| **⌘/** / **Ctrl+/**, or **⌘⌥C** / **Ctrl+Alt+C** | comment or uncomment lines (the second works on keyboards where / needs Shift, such as French or German ones) |
 | `\begin{…}` + **Enter** | adds the matching `\end{…}` (and `\item` for lists) |
 | typing `\` | completes commands and environments; `\begin{table}`, `figure`, `itemize`, `align`, … come with their usual contents. **Tab** moves between the fields to fill in |
 | inside `\includegraphics{`, `\cite{`, `\ref{`, `\input{`, `\usepackage{` | suggests the project's images, bibliography keys (with titles), labels, files and common packages |

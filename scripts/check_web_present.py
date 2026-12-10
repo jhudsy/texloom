@@ -327,6 +327,13 @@ def main() -> None:
         audience.keyboard.press("Enter")
         on(film, 7)
         s.check("  typed in the audience window too", True)
+        # a French (AZERTY) keyboard's 2 key, without Shift: é, still the digit 2 here; Esc lets go of it
+        film.evaluate("() => dispatchEvent(new KeyboardEvent('keydown', { key: 'é', code: 'Digit2', bubbles: true, cancelable: true }))")
+        film.wait_for_timeout(200)
+        s.check("  the digit row's keys are digits on any keyboard (é on a French one is 2)", goto.is_visible() and goto.inner_text() == "Frame 2: Enter to go there", goto.inner_text())
+        film.keyboard.press("Escape")
+        film.wait_for_timeout(200)
+        s.check("  and Esc forgets the number, nothing moved", goto.is_hidden() and film.evaluate("() => document.querySelector('.present').dataset.page") == "7")
         audience.locator('.present-jump[data-to="GoToPage"]').click()  # (Beamer's “go to page” symbol)
         goto.wait_for(timeout=5000)
         s.check("  Beamer's “go to page” symbol asks the presenter for a number", goto.inner_text() == "Go to frame: type its number, then Enter", goto.inner_text())

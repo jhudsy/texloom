@@ -13,7 +13,7 @@ import { loadKatex, mathSpans, projectMacros, render as renderMath } from '../ma
 import { quiet } from '../quiet'
 import { getString, setString } from '../store'
 import { audienceAddress, presentChannel, type Message } from './channel'
-import { plainKey, slideAction } from './keys'
+import { keyOf, plainKey, slideAction } from './keys'
 import { Pointer } from './pointer'
 import { SlideShow } from './slideshow'
 import { movieUrls, Stage, type MovieFile } from './stage'
@@ -296,7 +296,7 @@ export async function startPresenting(host: PresentHost, file: MovieFile): Promi
     if ((e.target as HTMLElement | null)?.tagName === 'BUTTON' && (e.key === 'Enter' || e.key === ' ')) return // (a button with the focus is pressed)
     e.preventDefault()
     e.stopPropagation()
-    key(e.key)
+    key(keyOf(e))
   }
   addEventListener('keydown', onKey, true)
   // a button clicked lets go of the focus, so that a clicker's space or Enter moves the slides, not presses it again

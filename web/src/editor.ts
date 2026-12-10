@@ -5,7 +5,7 @@ import { EditorView, basicSetup } from 'codemirror'
 import { EditorState, Compartment, RangeSet, StateEffect, StateField, Text } from '@codemirror/state'
 import { Decoration, gutter, GutterMarker, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 import { StreamLanguage, indentUnit } from '@codemirror/language'
-import { indentLess, insertTab } from '@codemirror/commands'
+import { indentLess, insertTab, toggleComment } from '@codemirror/commands'
 import { stex } from '@codemirror/legacy-modes/mode/stex'
 import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next'
 import { editorText } from './editortext'
@@ -236,6 +236,11 @@ export function createEditorPane(r: Replica, writable: boolean, index: ProjectIn
             Prec.high(keymap.of([
               { key: 'Mod-Alt-m', run: () => { hooks.menu.review('comment'); return true } },
               { key: 'Mod-Alt-s', run: () => { if (writable) hooks.menu.symbols(); return writable }, preventDefault: true },
+              // ⌘⌥C / Ctrl+Alt+C comments lines out or back in, as ⌘/ (CodeMirror's) does, on every keyboard.
+              // On a Mac whose / needs Shift (French: ⇧:, German: ⇧7) ⌘/ can't be typed: macOS gives ⌘⇧/ to
+              // the Help menu, and CodeMirror reads ⌘⇧ keys by their place on a US keyboard. A letter is
+              // found by its character, wherever it is; AltGr+C (ć, ©) still types on Windows
+              { key: 'Mod-Alt-c', run: toggleComment, preventDefault: true },
             ])),
             EditorState.readOnly.of(!writable),
             EditorView.editable.of(writable),
