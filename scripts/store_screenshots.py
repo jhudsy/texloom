@@ -185,8 +185,8 @@ def shoot(docs: Path, theirs: Path) -> int:
     engine = Engine()
     win = appmod.Window(engine, activity)
     engine.start()
-    win.resize(1440, 860)
     win.show_window()
+    win.resize(1440, 860)  # after showing: CI's Windows screen is 1024×768, and a new window is fitted to it
     folders = [(docs / f).resolve() for f in PROJECTS]
     wait_for(lambda: all(describe(d, engine)[0].startswith("Up to date") for d in folders), 120, "every project up to date")
 
