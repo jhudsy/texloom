@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Screenshots of the desktop app for its Microsoft Store listing (TeXLoom Desktop), from real
 projects: a throwaway server, a few sample LaTeX projects on it, a co-author's computer editing one
-of them, and the app's own window and dialogs on top, each grabbed and set on a 1920×1080 backdrop.
+of them, and the app's own window and dialogs on top, each grabbed and set on a 16:9 backdrop.
 
     uv run --extra app --extra server python scripts/store_screenshots.py [OUT]   # PNGs in OUT (store-screenshots/)
 
@@ -84,9 +84,11 @@ def wait_for(cond, secs: float, what: str) -> None:
 
 
 def backdrop(shot: QtGui.QPixmap, over: QtGui.QPixmap | None = None, title: str = "TeXLoom") -> QtGui.QImage:
-    """The window (and a dialog over it) on a 1920×1080 backdrop in TeXLoom's green, with a
-    title bar and shadow, as on a Windows desktop."""
-    W, H, bar = 1920, 1080, 32
+    """The window (and a dialog over it) on a 16:9 backdrop in TeXLoom's green just larger than it
+    (at least 1366×768, the Store's smallest), with a title bar and shadow, as on a Windows desktop."""
+    bar = 32
+    W = max(1366, shot.width() + 240, (shot.height() + bar + 120) * 16 // 9)
+    H = W * 9 // 16
     img = QtGui.QImage(W, H, QtGui.QImage.Format_ARGB32)
     p = QtGui.QPainter(img)
     p.setRenderHint(QtGui.QPainter.Antialiasing)
@@ -185,8 +187,8 @@ def shoot(docs: Path, theirs: Path) -> int:
     engine = Engine()
     win = appmod.Window(engine, activity)
     engine.start()
+    win.resize(1440, 860)  # (CI's Windows screen is 1024×768: Windows fits it to that)
     win.show_window()
-    win.resize(1440, 860)  # after showing: CI's Windows screen is 1024×768, and a new window is fitted to it
     folders = [(docs / f).resolve() for f in PROJECTS]
     wait_for(lambda: all(describe(d, engine)[0].startswith("Up to date") for d in folders), 120, "every project up to date")
 
