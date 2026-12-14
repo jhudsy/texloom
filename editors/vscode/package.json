@@ -2,7 +2,7 @@
   "name": "texloom",
   "displayName": "TeXLoom comments",
   "description": "The comments and suggestions of a TeXLoom project, in your own editor: as threads beside the text, with reply and resolve.",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "publisher": "texloom",
   "license": "AGPL-3.0-or-later",
   "repository": {
@@ -70,6 +70,12 @@
         "icon": "$(check)"
       },
       {
+        "command": "texloom.deleteThread",
+        "title": "Delete for everyone…",
+        "category": "TeXLoom",
+        "icon": "$(trash)"
+      },
+      {
         "command": "texloom.replyThread",
         "title": "Reply",
         "category": "TeXLoom"
@@ -99,6 +105,10 @@
         {
           "command": "texloom.createThread",
           "when": "false"
+        },
+        {
+          "command": "texloom.deleteThread",
+          "when": "false"
         }
       ],
       "comments/commentThread/title": [
@@ -108,8 +118,13 @@
           "when": "commentController == texloom && commentThread == texloom-open"
         },
         {
-          "command": "texloom.showReview",
+          "command": "texloom.deleteThread",
           "group": "navigation@2",
+          "when": "commentController == texloom && commentThread =~ /^texloom-(open|suggestion)$/"
+        },
+        {
+          "command": "texloom.showReview",
+          "group": "navigation@3",
           "when": "commentController == texloom"
         }
       ],

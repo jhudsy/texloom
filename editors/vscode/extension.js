@@ -81,7 +81,8 @@ async function show(editor) {
     th.range = range
     th.comments = comments(c)
     th.label = c.mentionsMe ? 'Mentions you' : c.kind === 'suggestion' ? 'Suggested change' : 'Comment'
-    th.contextValue = res.canWrite && c.kind === 'comment' ? 'texloom-open' : 'texloom-readonly'
+    // open: reply, resolve, delete; suggestion: delete (accepted or rejected in the Review tab)
+    th.contextValue = !res.canWrite ? 'texloom-readonly' : c.kind === 'comment' ? 'texloom-open' : 'texloom-suggestion'
     th.canReply = !!res.canWrite
     th.state = vscode.CommentThreadState.Unresolved
     th.collapsibleState = c.mentionsMe ? vscode.CommentThreadCollapsibleState.Expanded : vscode.CommentThreadCollapsibleState.Collapsed
@@ -117,7 +118,7 @@ async function commentable(doc) {
 }
 
 function activate(context) {
-  const api = { threads, commentable } // (for the extension's own test)
+  const api = { threads, commentable, ask: null } // (for the extension's own test; ask: answers the delete dialog)
   const cmd = command()
   if (!cmd) {
     vscode.window.showWarningMessage('TeXLoom comments needs the TeXLoom app or the texloom command-line helper (texloom.org/download). Install it, or set “texloom.command”.')
@@ -164,6 +165,14 @@ function activate(context) {
     vscode.commands.registerCommand('texloom.resolveThread', (thread) => {
       const id = ids.get(thread)
       if (id) run('texloom.resolve', [id])
+    }),
+    vscode.commands.registerCommand('texloom.deleteThread', async (thread) => {
+      const id = ids.get(thread)
+      if (!id) return
+      const c = thread.comments[0], what = thread.contextValue === 'texloom-suggestion' ? 'suggested change' : 'comment'
+      const yes = await (api.ask || vscode.window.showWarningMessage)(`Delete ${c ? c.author.name : 'this'}’s ${what}, with its replies, for everyone?`,
+        { modal: true, detail: 'Resolving it instead keeps the discussion in the Review tab.' }, 'Delete for everyone')
+      if (yes) run('texloom.delete', [id, true]) // (asked here: the language server doesn't ask again)
     }),
     vscode.commands.registerCommand('texloom.showReview', () => run('texloom.openReview', [])), // (the server's own command is texloom.openReview)
     vscode.commands.registerCommand('texloom.refresh', () => refresh(0)),
