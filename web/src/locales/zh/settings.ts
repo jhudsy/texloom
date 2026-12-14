@@ -128,6 +128,10 @@ const zh: Catalog = {
   'Its storage counts against the code it was first stored with.': '它的存储计入首次存储时所用的代码。',
   "This project is kept in step with the git repository {{repo}}. Don’t choose a folder that’s in a clone of it: changes would then come into the clone twice, through the folder and through git. For a clone, use the TeXLoom app with “Keep this folder’s git repository in step”.": "此项目与 git 仓库 {{repo}} 保持同步。请不要选择位于其克隆中的文件夹：否则更改会两次进入克隆，一次通过文件夹，一次通过 git。对于克隆，请使用 TeXLoom 应用并开启“保持此文件夹的 git 仓库同步”。",
   "You can change all of these later, in Settings.": "这些都可以稍后在设置中更改。",
+  "Keys:": "按键：",
+  "Standard": "标准",
+  "Vim: :w compiles; u and Ctrl+R undo and redo only your own typing, as the usual undo does.": "Vim：:w 编译；u 和 Ctrl+R 只撤销和重做你自己的输入，与平常的撤销一样。",
+  "Emacs: C-x C-s compiles, C-/ undoes only your own typing and C-y pastes what C-k or C-w cut. Emacs keys come first in the editor, so on Windows and Linux Ctrl+A, Ctrl+B, Ctrl+S, Ctrl+V and Ctrl+W do what they do in Emacs (Shift+Insert pastes).": "Emacs：C-x C-s 编译，C-/ 只撤销你自己的输入，C-y 粘贴 C-k 或 C-w 剪下的内容。编辑器中 Emacs 按键优先，因此在 Windows 和 Linux 上 Ctrl+A、Ctrl+B、Ctrl+S、Ctrl+V 和 Ctrl+W 的作用与在 Emacs 中相同（Shift+Insert 粘贴）。",
 }
 
 export default zh

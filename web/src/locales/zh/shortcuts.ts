@@ -39,6 +39,10 @@ const zh: Catalog = {
   'First, last page': '第一页、最后一页',
   'Fit the width or a whole page': '适合宽度或整页',
   'Click the zoom percentage': '点击缩放百分比',
+  "With {{name}} keys": "使用 {{name}} 按键",
+  "Undo, redo (only your own typing)": "撤销、重做（只限你自己的输入）",
+  "Find in this file": "在此文件中查找",
+  "Cut to the end of the line, paste what you cut": "剪切到行尾，粘贴剪下的内容",
 }
 
 export default zh

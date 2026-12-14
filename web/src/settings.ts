@@ -7,6 +7,7 @@ import { h, dialog } from './dom'
 import { myName } from './myname'
 import { detectMain, mainFile } from './projectfiles'
 import { locale, t, LANGUAGES, langPref, setLangPref, type Lang } from './i18n'
+import { keyMode, type KeyMode } from './keymodes'
 import { editorMarkup, type Markup } from './review'
 import { zoteroSection, zoteroStatus } from './zoteroui'
 import { githubSection, gitStatus } from './githubui'
@@ -21,6 +22,19 @@ import { confirmStopStoring } from './storagenotice'
 import { getString, readJson, setString, writeJson } from './store'
 
 /** "Codes come from whoever runs this server", with the server's own page about them once known. */
+/** The note under Settings ▸ Editor ▸ Keys: what Vim's or Emacs's keys do in TeXLoom. */
+const keysNoteEl = h('p', { class: 'muted small' })
+function keysNote(el: HTMLElement): HTMLElement {
+  const mode = keyMode.mode()
+  el.hidden = mode === 'standard'
+  el.textContent = mode === 'vim'
+    ? t('Vim: :w compiles; u and Ctrl+R undo and redo only your own typing, as the usual undo does.')
+    : mode === 'emacs'
+      ? t('Emacs: C-x C-s compiles, C-/ undoes only your own typing and C-y pastes what C-k or C-w cut. Emacs keys come first in the editor, so on Windows and Linux Ctrl+A, Ctrl+B, Ctrl+S, Ctrl+V and Ctrl+W do what they do in Emacs (Shift+Insert pastes).')
+      : ''
+  return el
+}
+
 function codeSourceSlot(): HTMLElement {
   const slot = h('span', {})
   import('./storagenotice').then(async ({ codeSource }) => slot.replaceChildren(codeSource(await serverInfo())))
@@ -232,6 +246,11 @@ export async function settingsDialog(r: Replica, link: (write: boolean) => strin
         h('select', { 'aria-label': t('Suggested changes in the editor:'), onchange: (e: any) => editorMarkup.set(e.target.value as Markup) },
           ...([['none', t('Not marked (see the Review tab)')], ['simple', t('Underlined')], ['all', t('In full (removed text struck through)')]] as [Markup, string][])
             .map(([v, label]) => h('option', { value: v, selected: editorMarkup.mode() === v }, label)))),
+      h('label', { class: 'field' }, t('Keys:'),
+        h('select', { 'aria-label': t('Keys:'), onchange: (e: any) => { keyMode.set(e.target.value as KeyMode); keysNote(keysNoteEl) } },
+          ...([['standard', t('Standard')], ['vim', 'Vim'], ['emacs', 'Emacs']] as [KeyMode, string][])
+            .map(([v, label]) => h('option', { value: v, selected: keyMode.mode() === v }, label)))),
+      keysNote(keysNoteEl),
     ] },
     storage: { label: t('Sync & storage'), body: () => [
       h('h4', {}, t('Syncing'), h('small', { class: 'muted' }, ' — ' + t('only on this device'))),

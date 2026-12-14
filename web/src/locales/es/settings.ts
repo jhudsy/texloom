@@ -128,6 +128,10 @@ const es: Catalog = {
   'Its storage counts against the code it was first stored with.': 'Su almacenamiento cuenta para el código con el que se guardó por primera vez.',
   "This project is kept in step with the git repository {{repo}}. Don’t choose a folder that’s in a clone of it: changes would then come into the clone twice, through the folder and through git. For a clone, use the TeXLoom app with “Keep this folder’s git repository in step”.": "Este proyecto se mantiene al día con el repositorio git {{repo}}. No elijas una carpeta que esté en un clon de él: los cambios llegarían dos veces al clon, por la carpeta y por git. Para un clon, usa la app TeXLoom con «Mantener al día el repositorio git de esta carpeta».",
   "You can change all of these later, in Settings.": "Puedes cambiar todo esto más tarde, en Ajustes.",
+  "Keys:": "Teclas:",
+  "Standard": "Estándar",
+  "Vim: :w compiles; u and Ctrl+R undo and redo only your own typing, as the usual undo does.": "Vim: :w compila; u y Ctrl+R deshacen y rehacen solo lo que has escrito tú, como el deshacer habitual.",
+  "Emacs: C-x C-s compiles, C-/ undoes only your own typing and C-y pastes what C-k or C-w cut. Emacs keys come first in the editor, so on Windows and Linux Ctrl+A, Ctrl+B, Ctrl+S, Ctrl+V and Ctrl+W do what they do in Emacs (Shift+Insert pastes).": "Emacs: C-x C-s compila, C-/ deshace solo lo que has escrito tú y C-y pega lo que cortaron C-k o C-w. Las teclas de Emacs tienen prioridad en el editor, así que en Windows y Linux Ctrl+A, Ctrl+B, Ctrl+S, Ctrl+V y Ctrl+W hacen lo que hacen en Emacs (Mayús+Insert pega).",
 }
 
 export default es

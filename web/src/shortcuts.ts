@@ -3,6 +3,7 @@
 import { dialog, h } from './dom'
 import { t } from './i18n'
 import { presentShortcuts } from './present' // present
+import { keyMode } from './keymodes'
 
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
 
@@ -47,6 +48,7 @@ function groups(): [string, Row[]][] {
       [t('Leave the editor (Esc, then Tab)'), `${keys('Escape')}  ${keys('Tab')}`],
       [t('Suggest completions'), { mac: keys('Alt-i'), other: keys('Ctrl-Space') }],
     ]],
+    ...keyModeShortcuts(),
     [t('Writing a comment'), [
       [t('Save it'), 'Mod-Enter'],
       [t('Close it while it’s empty'), 'Escape'],
@@ -66,6 +68,23 @@ function groups(): [string, Row[]][] {
       [t('New line'), 'Shift-Enter'],
     ]],
   ]
+}
+
+/** With Vim or Emacs keys chosen (Settings ▸ Editor), the ones that do TeXLoom's things. */
+function keyModeShortcuts(): [string, Row[]][] {
+  const mode = keyMode.mode()
+  if (mode === 'vim') return [[t('With {{name}} keys', { name: 'Vim' }), [
+    [t('Compile'), ':w'],
+    [t('Undo, redo (only your own typing)'), `u  ${keys('Ctrl-r')}`],
+    [t('Find in this file'), '/'],
+  ]]]
+  if (mode === 'emacs') return [[t('With {{name}} keys', { name: 'Emacs' }), [
+    [t('Compile'), 'C-x C-s'],
+    [t('Undo, redo (only your own typing)'), 'C-/  S-C-/'],
+    [t('Find in this file'), 'C-s'],
+    [t('Cut to the end of the line, paste what you cut'), 'C-k  C-y'],
+  ]]]
+  return []
 }
 
 function shown(how: Row[1]): HTMLElement {

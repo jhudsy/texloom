@@ -128,6 +128,10 @@ const de: Catalog = {
   'Its storage counts against the code it was first stored with.': 'Sein Speicher zählt zu dem Code, mit dem es zuerst gespeichert wurde.',
   "This project is kept in step with the git repository {{repo}}. Don’t choose a folder that’s in a clone of it: changes would then come into the clone twice, through the folder and through git. For a clone, use the TeXLoom app with “Keep this folder’s git repository in step”.": "Dieses Projekt wird mit dem Git-Repository {{repo}} abgeglichen. Wählen Sie keinen Ordner, der in einem Klon davon liegt: Änderungen kämen sonst zweimal in den Klon, über den Ordner und über Git. Verwenden Sie für einen Klon die TeXLoom-App mit „Git-Repository dieses Ordners auf Stand halten“.",
   "You can change all of these later, in Settings.": "Sie können all das später in den Einstellungen ändern.",
+  "Keys:": "Tasten:",
+  "Standard": "Standard",
+  "Vim: :w compiles; u and Ctrl+R undo and redo only your own typing, as the usual undo does.": "Vim: :w kompiliert; u und Strg+R machen nur Ihre eigenen Eingaben rückgängig bzw. wiederholen sie, wie das gewohnte Rückgängig.",
+  "Emacs: C-x C-s compiles, C-/ undoes only your own typing and C-y pastes what C-k or C-w cut. Emacs keys come first in the editor, so on Windows and Linux Ctrl+A, Ctrl+B, Ctrl+S, Ctrl+V and Ctrl+W do what they do in Emacs (Shift+Insert pastes).": "Emacs: C-x C-s kompiliert, C-/ macht nur Ihre eigenen Eingaben rückgängig und C-y fügt ein, was C-k oder C-w ausgeschnitten hat. Emacs-Tasten gehen im Editor vor, daher tun Strg+A, Strg+B, Strg+S, Strg+V und Strg+W unter Windows und Linux, was sie in Emacs tun (Umschalt+Einfg fügt ein).",
 }
 
 export default de

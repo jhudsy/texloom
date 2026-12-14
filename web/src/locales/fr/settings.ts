@@ -154,6 +154,10 @@ const fr: Catalog = {
   'Its storage counts against the code it was first stored with.': 'Son stockage est décompté du code avec lequel il a été stocké la première fois.',
   "This project is kept in step with the git repository {{repo}}. Don’t choose a folder that’s in a clone of it: changes would then come into the clone twice, through the folder and through git. For a clone, use the TeXLoom app with “Keep this folder’s git repository in step”.": "Ce projet est synchronisé avec le dépôt git {{repo}}. Ne choisissez pas un dossier qui se trouve dans un clone de ce dépôt : les modifications arriveraient deux fois dans le clone, par le dossier et par git. Pour un clone, utilisez l’app TeXLoom avec « Garder le dépôt git de ce dossier synchronisé ».",
   "You can change all of these later, in Settings.": "Vous pourrez modifier tout cela plus tard, dans les Paramètres.",
+  "Keys:": "Touches :",
+  "Standard": "Standard",
+  "Vim: :w compiles; u and Ctrl+R undo and redo only your own typing, as the usual undo does.": "Vim : :w compile ; u et Ctrl+R annulent et rétablissent seulement votre propre saisie, comme l’annulation habituelle.",
+  "Emacs: C-x C-s compiles, C-/ undoes only your own typing and C-y pastes what C-k or C-w cut. Emacs keys come first in the editor, so on Windows and Linux Ctrl+A, Ctrl+B, Ctrl+S, Ctrl+V and Ctrl+W do what they do in Emacs (Shift+Insert pastes).": "Emacs : C-x C-s compile, C-/ annule seulement votre propre saisie et C-y colle ce que C-k ou C-w ont coupé. Les touches d’Emacs passent en premier dans l’éditeur : sous Windows et Linux, Ctrl+A, Ctrl+B, Ctrl+S, Ctrl+V et Ctrl+W font donc ce qu’elles font dans Emacs (Maj+Inser colle).",
 }
 
 export default fr

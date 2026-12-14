@@ -39,6 +39,10 @@ const de: Catalog = {
   'First, last page': 'Erste, letzte Seite',
   'Fit the width or a whole page': 'Breite oder ganze Seite einpassen',
   'Click the zoom percentage': 'Auf die Zoom-Prozentzahl klicken',
+  "With {{name}} keys": "Mit {{name}}-Tasten",
+  "Undo, redo (only your own typing)": "Rückgängig, wiederholen (nur Ihre eigenen Eingaben)",
+  "Find in this file": "In dieser Datei suchen",
+  "Cut to the end of the line, paste what you cut": "Bis zum Zeilenende ausschneiden, Ausgeschnittenes einfügen",
 }
 
 export default de

@@ -58,6 +58,23 @@ function pdfjsCmaps(): Plugin {
   }
 }
 
+/** @replit/codemirror-emacs registers its commands and keys in calls it marks pure (the @__PURE__ annotation),
+ *  so a bundler drops them as unused: Emacs mode then had no commands (C-y, M-w, C-x C-x… did nothing,
+ *  and only CodeMirror's own Mac bindings like C-a still worked). Its two registrations kept. It's
+ *  left out of the dev server's prebundling (optimizeDeps below) so that this applies there too. */
+function keepEmacsCommands(): Plugin {
+  return {
+    name: 'keep-emacs-commands',
+    transform(code, id) {
+      if (!id.includes('@replit/codemirror-emacs')) return null
+      const kept = code.replace('/*@__PURE__*/EmacsHandler.bindKey(', 'EmacsHandler.bindKey(').replace('/*@__PURE__*/EmacsHandler.addCommands(', 'EmacsHandler.addCommands(')
+      // a new version of the package that changed these lines stops the build, to be looked at (does it still need this?)
+      if (kept.includes('@__PURE__*/EmacsHandler.') || !kept.includes('EmacsHandler.addCommands(')) this.error('@replit/codemirror-emacs changed: check that Emacs mode still has its commands (keepEmacsCommands in vite.config.ts)')
+      return { code: kept, map: null }
+    },
+  }
+}
+
 /** Write /licenses.txt: TeXLoom's own licence and where its source is, then every package bundled
  *  into the app (the dependencies in package.json and theirs) with its licence text, then what
  *  isn't an npm package: TeX Live, TeXCount and the TeX engine's patches. */
@@ -123,7 +140,7 @@ const appVersion = /^version = "([^"]+)"/m.exec(readFileSync(new URL('../pyproje
 
 export default defineConfig({
   define: { __TEXLOOM_VERSION__: JSON.stringify(appVersion) },
-  plugins: [pdfjsCmaps(), serviceWorker(), licences()],
+  plugins: [pdfjsCmaps(), serviceWorker(), licences(), keepEmacsCommands()],
   server: {
     port: 5173,
     proxy: {
@@ -133,7 +150,7 @@ export default defineConfig({
       '/core': 'http://localhost:8787',
     },
   },
-  optimizeDeps: { exclude: ['texlyre-busytex'] },
+  optimizeDeps: { exclude: ['texlyre-busytex', '@replit/codemirror-emacs'] },
   build: { target: 'es2022' },
   worker: { format: 'es' }, // (gsworker.ts: Ghostscript's loader is a module)
 })

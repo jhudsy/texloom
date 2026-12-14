@@ -5,7 +5,7 @@ import { EditorView, basicSetup } from 'codemirror'
 import { EditorState, Compartment, RangeSet, StateEffect, StateField, Text } from '@codemirror/state'
 import { Decoration, gutter, GutterMarker, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 import { StreamLanguage, indentUnit } from '@codemirror/language'
-import { indentLess, insertTab, toggleComment } from '@codemirror/commands'
+import { indentLess, insertTab, redo as historyRedo, toggleComment, undo as historyUndo } from '@codemirror/commands'
 import { stex } from '@codemirror/legacy-modes/mode/stex'
 import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next'
 import { editorText } from './editortext'
@@ -27,6 +27,7 @@ import { Prec, type Extension } from '@codemirror/state'
 import { suggestMode, suggestSession, type SuggestSession } from './suggestmode'
 import type { ReviewMap } from './review'
 import { reanchor } from './suggestcore'
+import { keyMode, keyModeExtension } from './keymodes'
 import { broken, checking, firstDifference, wellFormed } from './invariants'
 import { sharedPos, viewPos, type SharedPos, type ViewPos } from './positions'
 
@@ -97,6 +98,7 @@ export function createEditorPane(r: Replica, writable: boolean, index: ProjectIn
   const authorsSlot = new Compartment()
   const spellSlot = new Compartment()
   const mathSlot = new Compartment()
+  const keySlot = new Compartment() // Vim or Emacs keys, if chosen (keymodes.ts)
   const mathExt = () => (hooks.mathPreview() && isTexFile(current) ? (mathExtension ??= mathPreview(r.files)) : [])
   let mathExtension: Extension | undefined
   const spellExt = () => { const sp = hooks.spell(); return spellcheck(sp.on, sp.lang, isTexFile(current)) }
@@ -197,6 +199,7 @@ export function createEditorPane(r: Replica, writable: boolean, index: ProjectIn
           doc: s ? s.initial : yt.toString(),
           extensions: [
             editorText, // line breaks as in the shared text; never half an emoji (editortext.ts)
+            Prec.highest(keySlot.of([])), // before the rest: Vim's and Emacs's keys come first (loaded below)
             basicSetup,
             StreamLanguage.define(stex),
             EditorView.lineWrapping,
@@ -247,6 +250,7 @@ export function createEditorPane(r: Replica, writable: boolean, index: ProjectIn
           ],
         }),
       })
+      applyKeyMode()
       return
     }
     const info = r.bin.get(path)
@@ -342,6 +346,22 @@ export function createEditorPane(r: Replica, writable: boolean, index: ProjectIn
     view.dispatch({ selection: { anchor: a, head: b }, effects: EditorView.scrollIntoView(a, { y: 'center' }) })
     view.focus()
   }
+
+  // Vim or Emacs keys: undo as ⌘Z undoes here (the shared text's, or while suggesting, the view's own),
+  // and compiling as ⌘S does
+  const yUndo = yUndoManagerKeymap[0].run!, yRedo = yUndoManagerKeymap[2].run!
+  const keyHooks = {
+    undo: (v: EditorView) => (session ? historyUndo(v) : yUndo(v)),
+    redo: (v: EditorView) => (session ? historyRedo(v) : yRedo(v)),
+    compile: () => hooks.onCompile(),
+  }
+  function applyKeyMode() {
+    const v = view
+    if (!v) return
+    keyModeExtension(keyMode.mode(), keyHooks).then((ext) => { if (view === v) v.dispatch({ effects: keySlot.reconfigure(ext) }) })
+      .catch((e) => console.error('the editor’s key bindings didn’t load', e))
+  }
+  keyMode.watch(applyKeyMode)
 
   /** Suggest mode went on or off: show the file again, with or without its own view. */
   suggestMode.watch(() => {
