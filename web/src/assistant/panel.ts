@@ -7,7 +7,7 @@ import { aiPrefs, inUse, listModels, MAX_INSTRUCTIONS, onAssistantChange, PRESET
 import { createSession, explainError, tokensIn, type LlmSession, type TurnEvents, type TurnResult } from './llm'
 import { ASSISTANT, jsonSchema, runTool, toolsFor, type Change, type ToolCtx, type ToolDef } from './tools'
 import { serverTools } from './servers'
-import { assistantSettings, otherWay } from './setup'
+import { assistantSettings, ownAppLine } from './setup'
 import { md } from './md'
 import { locale, t, tn } from '../i18n'
 import { commonEnds, refine, wordDiff } from '../worddiff'
@@ -480,7 +480,7 @@ export function createAssistantPanel(host: PanelHost): HTMLElement {
       host.writable ? t('It can read, search and edit files and compile this project.') : t('It can read, search and compile this project.'),
       t('Edits appear for collaborators like anyone else’s.'),
       !ready ? t('To start, set it up with a key from Anthropic, OpenAI or OpenRouter, or with a model server of your own.') : !cfg.model ? t('Choose a model above.') : '',
-    ].filter(Boolean).join(' ')), otherWay(host))
+    ].filter(Boolean).join(' ')), ownAppLine(host))
   }
   intro()
   renderCtx()

@@ -41,7 +41,7 @@ class ConnectToolDialog(QtWidgets.QDialog):
         self.keys, self.server = load(folder)
         self.access = "suggest" if self.keys.writable else "read"
         self.command, to_install = texloom_command()
-        self.setWindowTitle(_("Use an AI agent on your computer"))
+        self.setWindowTitle(_("Connect your own AI app"))
         self.setMinimumWidth(620)
         lay = QtWidgets.QVBoxLayout(self)
         lay.addWidget(note(_("Tools that support MCP, such as Claude Code, Claude Desktop or Cursor, can work on this project like a collaborator. They run on your computer under your own account with that tool, so no API key is needed here."), None))

@@ -775,6 +775,12 @@ dialog.settings.tabbed[open] { display: flex; flex-direction: column; }
 /* the PDF bar's offer of a collaborator's newer main PDF while another document's is shown (output.ts) */
 .pdfbar .newer { max-width: 24em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-other { margin-top: 8px; }
+.ai-ways { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 10px; }
+.ai-way { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px 12px; display: flex; flex-direction: column; }
+.ai-way h5 { margin: 4px 0 2px; font-size: 13px; color: var(--fg); }
+.ai-way .row { margin-top: auto; }
+@media (max-width: 640px) { .ai-ways { grid-template-columns: 1fr; } }
+.tool-servers-section > summary { cursor: pointer; font-weight: 600; font-size: 13px; }
 .tool-servers-section { margin-top: 12px; }
 .tool-server { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; margin: 6px 0; display: grid; gap: 4px; }
 .tool-server .url { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 auto; }

@@ -1,8 +1,6 @@
 import type { Catalog } from '../../i18n'
 
 const zh: Catalog = {
-  'Use an AI agent on your computer…': '使用你电脑上的 AI 智能体…',
-  'Use an AI agent on your computer': '使用你电脑上的 AI 智能体',
   'Tools that support MCP, such as Claude Code, Claude Desktop or Cursor, can work on this project like a collaborator. They run on your computer under your own account with that tool, so no API key is needed here.': '支持 MCP 的工具（如 Claude Code、Claude Desktop 或 Cursor）可以像协作者一样处理此项目。它们在您的电脑上使用您自己的账户运行，因此这里无需 API 密钥。',
   'How to install uv': '如何安装 uv',
   'Choose what the tool may do': '选择该工具可以执行的操作',
@@ -18,7 +16,6 @@ const zh: Catalog = {
   'What your tool runs': '你的工具运行什么',
   'The TeXLoom app, in Applications: nothing more to install': '“应用程序”中的 TeXLoom 应用：无需再安装',
   'The TeXLoom command-line helper, installed once': 'TeXLoom 命令行助手（安装一次即可）',
-  'If the TeXLoom desktop app is on this computer, nothing more needs installing: open this project in the app and choose Use an AI agent on your computer… there, for lines that run the app itself. Otherwise, install the TeXLoom command-line helper once:': '如果这台电脑上装有 TeXLoom 桌面应用，就无需再安装：在应用中打开此项目，并在那里选择“使用你电脑上的 AI 智能体…”，即可得到直接运行该应用的命令。否则，请安装一次 TeXLoom 命令行助手：',
   "If the file already has “mcpServers”, put the “texloom” part inside it.": "如果文件中已有“mcpServers”，请把“texloom”部分放进去。",
   "Run this in a terminal, in the folder you start Claude Code from.": "在终端中、在您启动 Claude Code 的文件夹里运行此命令。",
   "In Claude Desktop, open Settings ▸ Developer ▸ Edit Config, add this to the file, then restart Claude Desktop.": "在 Claude Desktop 中打开 Settings ▸ Developer ▸ Edit Config，将此内容添加到文件中，然后重启 Claude Desktop。",
@@ -26,6 +23,16 @@ const zh: Catalog = {
   "Add this to the tool’s MCP settings, as its documentation describes.": "按照该工具文档的说明，将此内容添加到它的 MCP 设置中。",
   "The program you want to connect": "您要连接的程序",
   "Another tool": "其他工具",
+  'Connect your own AI app…': '连接你自己的 AI 应用…',
+  'Connect your own AI app': '连接你自己的 AI 应用',
+  'If the TeXLoom desktop app is on this computer, nothing more needs installing: open this project in the app and choose Connect your own AI app… in its Project menu (Use an AI agent on your computer… before version 0.5.13), for lines that run the app itself. Otherwise, install the TeXLoom command-line helper once:': '如果这台电脑上装有 TeXLoom 桌面应用，就无需再安装：在应用中打开此项目，并在其“项目”菜单中选择“连接你自己的 AI 应用…”（0.5.13 之前的版本为“使用你电脑上的 AI 智能体…”），即可得到直接运行该应用的命令。否则，请安装一次 TeXLoom 命令行助手：',
+  'Already use Claude Code, Cursor or another AI app? It can work on this project instead, with your account there.': '已经在用 Claude Code、Cursor 或其他 AI 应用？它也可以处理这个项目，使用你在那里的账户。',
+  'Assistant: {{status}}': '助手：{{status}}',
+  'Assistant in TeXLoom': 'TeXLoom 中的助手',
+  'Your own AI app': '你自己的 AI 应用',
+  'Claude Code, Cursor, Claude Desktop or another app that supports MCP, with your own account there, so no key is needed here. You chat in that app, and it works on this project like a collaborator, under its own name.': 'Claude Code、Cursor、Claude Desktop 或其他支持 MCP 的应用，使用你在那里的账户，因此这里不需要密钥。你在那个应用里对话，它像协作者一样以自己的名字处理这个项目。',
+  'AI': 'AI',
+  'Extra tools for the Assistant': '助手的额外工具',
 }
 
 export default zh

@@ -792,7 +792,7 @@ A synced folder keeps `.texloom/comments.md`, an overview of the open comments w
   - **Helix:** a `[language-server.texloom]` with `command = "texloom", args = ["lsp"]`, added to the `latex`
     language's `language-servers`.
   - **Zed, Sublime Text** (LSP package) **and Kate** have a "custom server" setting that takes the same command.
-- **Show comments in your editor…** (the app's Project menu, beside Use an AI agent on your computer) shows the right
+- **Show comments in your editor…** (the app's Project menu, beside Connect your own AI app) shows the right
   command and snippet for each editor. The app's Settings has a switch for each of the two servers (MCP for AI
   tools, and this one); when one is off, the command refuses to start on that computer.
 - **Replying and starting a comment** need an editor that can ask for text, as the VS Code extension does (the
@@ -810,7 +810,7 @@ claude mcp add texloom -- texloom mcp '<edit link>'         # or straight from a
 
 With the downloadable app there's nothing more to install: the binary inside it runs the server
 too (`/Applications/TeXLoom.app/Contents/MacOS/TeXLoom mcp …` on a Mac, `TeXLoom.exe mcp …` in the
-app's folder on Windows). **Use an AI agent on your computer…** in the app gives the lines with its path.
+app's folder on Windows). **Connect your own AI app…** in the app (its Project menu) gives the lines with its path.
 
 The agent appears to everyone as **Claude (agent)** (change with `--name`), with its own
 cursor and its lines credited in "who wrote this". Its tools: list, read, search, write and
@@ -846,7 +846,7 @@ decide when to ask you first. `write_file` and `edit_file` are marked destructiv
 ## Assistant
 
 The **Assistant** tab next to the PDF is a chat that works on the project like a
-collaborator. It's set up in **Settings ▸ Integrations ▸ Assistant**, for your browser rather than the project,
+collaborator. It's set up in **Settings ▸ Integrations ▸ AI**, for your browser rather than the project,
 and the tab (with **Ask the Assistant** on compile errors and **Ask the assistant** in the editor's right-click
 menu) appears once a provider is set up, in every project you open there. **Turn off** there hides them again and
 keeps what's set up, for **Turn on**; to forget a key, choose its provider in **Assistant settings…** and **Remove** it.
@@ -902,7 +902,7 @@ a few thousand. A model that thinks before answering can take a few minutes over
 
 ### More tools and more context
 
-**Tools for the Assistant**, under ⚙, adds tools from other MCP servers for it to use beside its own: a
+**Extra tools for the Assistant**, under ⚙ (folded away until you open it), adds tools from other MCP servers for it to use beside its own: a
 literature search, a reference manager, your lab's own tools. Give the server's address (https, or http on this
 computer) and a token if it needs one, and **Test** lists its tools. The requests go straight from your browser to
 that server, so only servers on the web that allow requests from the page (CORS) work; servers that run as local
@@ -913,7 +913,7 @@ edits** is on, each call shows the tool and its arguments and waits for **Allow*
 **Trusted**. Its tools are named after the server, so they can't stand in for the built-in ones, and
 **What the assistant is sent…** lists them with their size.
 
-**Use an AI agent on your computer…** (in Settings ▸ Integrations ▸ Assistant, and in the tab) shows how to connect a tool you already use through
+**Connect your own AI app…** (Settings ▸ Integrations ▸ AI, beside the assistant, and a line in the tab) shows how to connect an app you already use through
 [MCP](#agents-mcp) instead, such as Claude Code. It runs under your own account with that tool, so it
 needs no API key here. It's separate from the tab: you talk to the tool in its own window, and its work
 shows up in the project under its name.

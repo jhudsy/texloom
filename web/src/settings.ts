@@ -293,7 +293,7 @@ export async function settingsDialog(r: Replica, link: (write: boolean) => strin
     integrations: { label: t('Integrations'), body: () => [
       whose(t('Your accounts are yours alone and stay with you; what a project links to is shared with everyone in it.')),
       ...([ // in alphabetical order
-        [t('Assistant'), assistantStatus, () => assistantSection({ writable: w, link })],
+        [t('AI'), assistantStatus, () => assistantSection({ writable: w, link })],
         ['Dropbox', () => dropboxStatus(r), () => dropboxSection(r, () => prefs.name, w)],
         [t('Git repositories'), () => gitStatus(r), () => githubSection(r, () => prefs.name, w)],
         ['Zotero', () => zoteroStatus(r), () => zoteroSection(r, () => prefs.name, w)],

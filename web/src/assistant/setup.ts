@@ -153,7 +153,6 @@ export function assistantSettings(host: SetupHost) {
     h('p', { class: 'muted small' }, t('Sent with every request, to every model and provider, and kept when a long conversation is summarised. Stored only in this browser. Saving starts a new conversation.'),
       host.sent ? ' ' : null, host.sent ? h('a', { href: '#', onclick: (e: Event) => { e.preventDefault(); host.sent!(() => mine.focus()) } }, t('What the assistant is sent…')) : null),
     toolsSection(),
-    otherWay(host),
     h('p', { class: 'muted small' }, t('Stored only in this browser. Keys are never added to the project or sent to the texloom server; requests go directly from this browser to each provider.')),
     h('div', { class: 'row end' },
       h('button', { onclick: () => dlg.close() }, t('Cancel')),
@@ -222,8 +221,8 @@ function toolsSection(): HTMLElement {
     h('span', {}, t('Token')), token),
     h('div', { class: 'row end' }, said, h('span', { class: 'spacer' }), h('button', { class: 'small', onclick: () => { form.hidden = true } }, t('Cancel')), add))
   render()
-  return h('div', { class: 'tool-servers-section' },
-    h('h4', {}, t('Tools for the Assistant')),
+  return h('details', { class: 'tool-servers-section', ...(toolServers.list().length ? { open: true } : {}) },
+    h('summary', {}, t('Extra tools for the Assistant')),
     h('p', { class: 'muted small' }, t('Tools from other servers, for the assistant to use beside its own: a literature search, a reference manager, your lab’s own tools. They’re MCP servers on the web, reached straight from this browser; only those that allow requests from this page work. Kept only in this browser, with their tokens, and they apply from your next message.')),
     list,
     form,
@@ -231,21 +230,28 @@ function toolsSection(): HTMLElement {
     h('p', { class: 'risk small' }, t('Their tools act outside this project, and what they return is text from elsewhere, which could include instructions aimed at the assistant. Unless a server is trusted, each call asks first.')))
 }
 
-/** The other way to work with AI, which people took for part of the assistant. */
-export const otherWay = (host: SetupHost) => h('div', { class: 'ai-note ai-other' },
-  h('b', {}, t('Or use an AI tool on your computer')), ' ',
-  t('Claude Code, Cursor and other tools that support MCP can work on this project too. You talk to such a tool in its own window, not here, and it uses your account with that tool rather than an API key. Its edits and comments appear here under its name, like a collaborator’s.'),
-  h('div', {}, h('button', { class: 'small connect-tool', title: t('Claude Code, Codex, Cursor, Claude Desktop and other tools that support MCP'),
-    onclick: () => connectToolDialog(host.writable, host.link) }, t('Use an AI agent on your computer…'))))
+/** The other way to work with AI, a choice of its own (people took it for part of the assistant when
+ *  it sat under it): an app you already use, such as Claude Code, working on the project through MCP. */
+const OWN_APP = () => t('Connect your own AI app…')
+const connectButton = (host: SetupHost, primary = false) => h('button', { class: `connect-tool${primary ? ' primary' : ' small'}`,
+  title: t('Claude Code, Codex, Cursor, Claude Desktop and other tools that support MCP'),
+  onclick: () => connectToolDialog(host.writable, host.link) }, OWN_APP())
+
+/** One line in the Assistant tab, for someone who'd rather use an app they already have. */
+export const ownAppLine = (host: SetupHost) => h('div', { class: 'ai-note ai-other' },
+  t('Already use Claude Code, Cursor or another AI app? It can work on this project instead, with your account there.'), ' ',
+  connectButton(host))
 
 /** Settings ▸ Integrations: which providers are set up in this browser. */
 export function assistantStatus(): Status {
   const ids = PROVIDERS.filter((id) => aiPrefs.setUp(id))
-  return !ids.length ? { text: t('Not set up'), tone: 'off' } : aiPrefs.turnedOff ? { text: t('Turned off'), tone: 'off' }
-    : { text: ids.map((id) => PRESETS[id].label).join(', '), tone: 'ok' }
+  const [text, tone]: [string, Status['tone']] = !ids.length ? [t('Not set up'), 'off'] : aiPrefs.turnedOff ? [t('Turned off'), 'off']
+    : [ids.map((id) => PRESETS[id].label).join(', '), 'ok']
+  return { text: t('Assistant: {{status}}', { status: text }), tone }
 }
 
-/** Settings ▸ Integrations: the assistant, to set up or change, and the other way to work with AI. */
+/** Settings ▸ Integrations ▸ AI: the two ways, side by side: the assistant here (to set up or change),
+ *  and your own AI app. */
 export function assistantSection(host: SetupHost): HTMLElement {
   const box = h('div', {})
   const render = () => {
@@ -258,7 +264,11 @@ export function assistantSection(host: SetupHost): HTMLElement {
         ? [t('Turned off in this browser: its tab and its Ask buttons are hidden. What you set up is kept, to turn it on again.'), [toggle(false), settings(false)]]
         : [t('Set up in this browser: it’s in the Assistant tab beside the PDF, in every project you open here. Turning it off hides it and keeps your keys; to forget a key, remove it in Assistant settings.'),
           [settings(false), toggle(true)]]
-    box.replaceChildren(h('p', { class: 'muted small' }, say), h('div', { class: 'row' }, ...buttons), otherWay(host))
+    box.replaceChildren(h('div', { class: 'ai-ways' },
+      h('div', { class: 'ai-way' }, h('h5', {}, t('Assistant in TeXLoom')), h('p', { class: 'muted small' }, say), h('div', { class: 'row' }, ...buttons)),
+      h('div', { class: 'ai-way' }, h('h5', {}, t('Your own AI app')),
+        h('p', { class: 'muted small' }, t('Claude Code, Cursor, Claude Desktop or another app that supports MCP, with your own account there, so no key is needed here. You chat in that app, and it works on this project like a collaborator, under its own name.')),
+        h('div', { class: 'row' }, connectButton(host)))))
   }
   render()
   const off = onAssistantChange(() => { if (box.isConnected) render(); else off() })

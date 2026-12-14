@@ -1,8 +1,6 @@
 import type { Catalog } from '../../i18n'
 
 const fr: Catalog = {
-  'Use an AI agent on your computer…': 'Utiliser un agent d’IA sur votre ordinateur…',
-  'Use an AI agent on your computer': 'Utiliser un agent d’IA sur votre ordinateur',
   'Tools that support MCP, such as Claude Code, Claude Desktop or Cursor, can work on this project like a collaborator. They run on your computer under your own account with that tool, so no API key is needed here.': 'Les outils compatibles MCP, comme Claude Code, Claude Desktop ou Cursor, peuvent travailler sur ce projet comme un collaborateur. Ils s’exécutent sur votre ordinateur avec votre propre compte, donc aucune clé API n’est nécessaire ici.',
   'How to install uv': 'Comment installer uv',
   'Choose what the tool may do': 'Choisissez ce que l’outil peut faire',
@@ -18,7 +16,6 @@ const fr: Catalog = {
   'What your tool runs': 'Ce que lance votre outil',
   'The TeXLoom app, in Applications: nothing more to install': 'L’application TeXLoom, dans Applications : rien de plus à installer',
   'The TeXLoom command-line helper, installed once': 'L’outil en ligne de commande TeXLoom, installé une fois',
-  'If the TeXLoom desktop app is on this computer, nothing more needs installing: open this project in the app and choose Use an AI agent on your computer… there, for lines that run the app itself. Otherwise, install the TeXLoom command-line helper once:': 'Si l’application de bureau TeXLoom est sur cet ordinateur, il n’y a rien de plus à installer : ouvrez ce projet dans l’application et choisissez Utiliser un agent d’IA sur votre ordinateur… pour obtenir des lignes qui lancent l’application elle-même. Sinon, installez une fois l’outil en ligne de commande TeXLoom :',
   "If the file already has “mcpServers”, put the “texloom” part inside it.": "Si le fichier contient déjà « mcpServers », placez-y la partie « texloom ».",
   "Run this in a terminal, in the folder you start Claude Code from.": "Lancez ceci dans un terminal, dans le dossier d’où vous démarrez Claude Code.",
   "In Claude Desktop, open Settings ▸ Developer ▸ Edit Config, add this to the file, then restart Claude Desktop.": "Dans Claude Desktop, ouvrez Settings ▸ Developer ▸ Edit Config, ajoutez ceci au fichier, puis redémarrez Claude Desktop.",
@@ -26,6 +23,16 @@ const fr: Catalog = {
   "Add this to the tool’s MCP settings, as its documentation describes.": "Ajoutez ceci aux réglages MCP de l’outil, comme l’indique sa documentation.",
   "The program you want to connect": "Le programme à connecter",
   "Another tool": "Un autre outil",
+  'Connect your own AI app…': 'Connecter votre propre application d’IA…',
+  'Connect your own AI app': 'Connecter votre propre application d’IA',
+  'If the TeXLoom desktop app is on this computer, nothing more needs installing: open this project in the app and choose Connect your own AI app… in its Project menu (Use an AI agent on your computer… before version 0.5.13), for lines that run the app itself. Otherwise, install the TeXLoom command-line helper once:': 'Si l’application de bureau TeXLoom est sur cet ordinateur, il n’y a rien de plus à installer : ouvrez ce projet dans l’application et choisissez Connecter votre propre application d’IA… dans son menu Projet (Utiliser un agent d’IA sur votre ordinateur… avant la version 0.5.13) pour obtenir des lignes qui lancent l’application elle-même. Sinon, installez une fois l’outil en ligne de commande TeXLoom :',
+  'Already use Claude Code, Cursor or another AI app? It can work on this project instead, with your account there.': 'Vous utilisez déjà Claude Code, Cursor ou une autre application d’IA ? Elle peut travailler sur ce projet à la place, avec votre compte chez elle.',
+  'Assistant: {{status}}': 'Assistant : {{status}}',
+  'Assistant in TeXLoom': 'Assistant dans TeXLoom',
+  'Your own AI app': 'Votre propre application d’IA',
+  'Claude Code, Cursor, Claude Desktop or another app that supports MCP, with your own account there, so no key is needed here. You chat in that app, and it works on this project like a collaborator, under its own name.': 'Claude Code, Cursor, Claude Desktop ou une autre application compatible MCP, avec votre propre compte chez elle : aucune clé n’est donc nécessaire ici. Vous discutez dans cette application, et elle travaille sur ce projet comme un collaborateur, sous son propre nom.',
+  'AI': 'IA',
+  'Extra tools for the Assistant': 'Outils supplémentaires pour l’Assistant',
 }
 
 export default fr
