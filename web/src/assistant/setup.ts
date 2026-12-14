@@ -255,11 +255,11 @@ export function assistantStatus(): Status {
 export function assistantSection(host: SetupHost): HTMLElement {
   const box = h('div', {})
   const render = () => {
-    const settings = (primary: boolean) => h('button', { class: primary ? 'primary' : '', onclick: () => assistantSettings(host) }, t('Assistant settings…'))
-    const toggle = (off: boolean) => h('button', { class: off ? '' : 'primary', onclick: () => { aiPrefs.turnedOff = off } }, off ? t('Turn off') : t('Turn on'))
+    const settings = (primary: boolean) => h('button', { class: primary ? 'primary small' : 'small', onclick: () => assistantSettings(host) }, t('Assistant settings…'))
+    const toggle = (off: boolean) => h('button', { class: off ? 'small' : 'primary small', onclick: () => { aiPrefs.turnedOff = off } }, off ? t('Turn off') : t('Turn on'))
     const [say, buttons] = !anySetUp()
       ? [t('An assistant in a tab beside the PDF that reads, searches, edits and compiles the project for you, with a key from Anthropic, OpenAI or OpenRouter, or a model server of your own. It’s set up for this browser only, and its tab appears once it is.'),
-        [h('button', { class: 'primary', onclick: () => assistantSettings(host) }, t('Set up the assistant…'))]]
+        [h('button', { class: 'primary small', onclick: () => assistantSettings(host) }, t('Set up the assistant…'))]]
       : aiPrefs.turnedOff
         ? [t('Turned off in this browser: its tab and its Ask buttons are hidden. What you set up is kept, to turn it on again.'), [toggle(false), settings(false)]]
         : [t('Set up in this browser: it’s in the Assistant tab beside the PDF, in every project you open here. Turning it off hides it and keeps your keys; to forget a key, remove it in Assistant settings.'),
