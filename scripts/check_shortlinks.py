@@ -78,6 +78,17 @@ async def register(c: TestClient, owner: Keys) -> None:
     await ws.close()
 
 
+async def needs_code(tmp: Path) -> None:
+    """Where only projects made with a creation code are kept, a project without one is told so: it never will be."""
+    app = make_app(Settings(database=f"sqlite:///{tmp}/n.db", data=tmp / "n", codes=CodeBook(None, "0")))
+    async with TestClient(TestServer(app)) as c:
+        owner = Keys.generate()
+        sid, sealed, headers = made(owner, owner, str(c.make_url("")).rstrip("/"), CODES[0])
+        r = await c.put(f"/api/short/{sid}", data=sealed, headers=headers)
+        check("a project without a creation code, on a server that needs one, is told it needs one",
+              r.status == 404 and (await r.json())["code"] == "needs-code", r.status)
+
+
 async def server_side(tmp: Path) -> None:
     app = make_app(Settings(database=f"sqlite:///{tmp}/t.db", data=tmp, codes=CodeBook(None)))
     async with TestClient(TestServer(app)) as c:
@@ -189,6 +200,8 @@ async def main() -> None:
     same_as_web()
     with tempfile.TemporaryDirectory() as d:
         await server_side(Path(d))
+    with tempfile.TemporaryDirectory() as d:
+        await needs_code(Path(d))
     with tempfile.TemporaryDirectory() as d:
         await in_database(Path(d), f"sqlite:{Path(d) / 's.db'}", "SQLite")
     try:

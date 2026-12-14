@@ -43,6 +43,7 @@ const split = (link: string) => { const i = link.indexOf('/#'); return { server:
 const made = (): Record<string, string> => readJson<Record<string, string>>(MADE, {})
 const why = (status: number, code?: string) =>
   code === 'unknown-project' ? t('the project isn’t on its server yet: try again once it has synced')
+  : code === 'needs-code' ? t('its server keeps only projects made with a creation code, and short links need the project kept there. Send the full link instead: it works just as well')
   : code === 'short-full' ? t('this project has as many short links as it may')
   : code === 'deleted' ? t('the project was deleted')
   : status === 404 || status === 405 ? t('its server doesn’t make short links')

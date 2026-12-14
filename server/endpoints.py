@@ -316,8 +316,9 @@ class Endpoints:
             raise web.HTTPForbidden(text="bad signature")
         if await self.store.deleted(project):
             return web.json_response({"code": "deleted"}, status=410)
-        if await self.store.owner_of(project) is None:  # not kept here (yet): nothing to link to
-            return web.json_response({"code": "unknown-project"}, status=404)
+        if await self.store.owner_of(project) is None:  # not kept here: nothing to link to
+            # where only projects made with a creation code are kept, waiting won't help: say so
+            return web.json_response({"code": "unknown-project" if self.policy.anyone_creates() else "needs-code"}, status=404)
         stored = await shorts.put(sid, project, data, who)
         if stored == "full":
             return web.json_response({"code": "short-full"}, status=507)
