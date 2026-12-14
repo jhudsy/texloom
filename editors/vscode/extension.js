@@ -56,16 +56,16 @@ function comments(c) {
   return [first, ...c.replies.map((rp) => ({ body: plain(rp.text), mode: vscode.CommentMode.Preview, author: { name: who(rp.by, rp.verified) } }))]
 }
 
-async function show(editor) {
-  const doc = editor.document
-  if (!client || doc.uri.scheme !== 'file') return
+/** A file's comment threads (by its URI), as the project has them now: those whose comments have gone go. */
+async function show(uri) {
+  if (!client || uri.scheme !== 'file') return
   let res
   try {
-    res = await client.sendRequest('texloom/comments', { textDocument: { uri: doc.uri.toString() } })
+    res = await client.sendRequest('texloom/comments', { textDocument: { uri: uri.toString() } })
   } catch { return }
   name = res.name
   const want = style() !== 'problems'
-  const prefix = `${doc.uri.toString()}#`
+  const prefix = `${uri.toString()}#`
   const keep = new Set()
   for (const c of want ? res.comments : []) {
     const key = prefix + c.id
@@ -74,7 +74,7 @@ async function show(editor) {
     const range = new vscode.Range(r.start.line, r.start.character, r.end.line, r.end.character)
     let th = threads.get(key)
     if (!th) {
-      th = controller.createCommentThread(doc.uri, range, [])
+      th = controller.createCommentThread(uri, range, [])
       ids.set(th, c.id)
       threads.set(key, th)
     }
@@ -92,9 +92,18 @@ async function show(editor) {
   }
 }
 
+/** Shows the files on screen again, and every file with threads: a comment deleted or resolved
+ *  while its file wasn't on screen used to stay in the Comments panel and in a tab behind. */
 function refresh(delay = 300) {
   clearTimeout(timer)
-  timer = setTimeout(() => vscode.window.visibleTextEditors.forEach(show), delay)
+  timer = setTimeout(() => {
+    const uris = new Map(vscode.window.visibleTextEditors.map((e) => [e.document.uri.toString(), e.document.uri]))
+    for (const key of threads.keys()) {
+      const u = key.slice(0, key.lastIndexOf('#')) // (a # in a file's name is %23 in its URI)
+      if (!uris.has(u)) uris.set(u, vscode.Uri.parse(u))
+    }
+    uris.forEach(show)
+  }, delay)
 }
 
 async function run(cmd, args) {
