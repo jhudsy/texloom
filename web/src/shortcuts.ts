@@ -2,6 +2,7 @@
 // TeXLoom's own (whose keys can be changed here: keybindings.ts), and the editor's (CodeMirror's)
 // that are worth knowing.
 import { dialog, h } from './dom'
+import { quiet } from './quiet'
 import { t } from './i18n'
 import { presentShortcuts } from './present' // present
 import { keyMode, modeKeyList } from './keymodes'
@@ -169,7 +170,7 @@ export function showShortcuts() {
   const unwatch = watchKeys(render)
   dlg.addEventListener('close', () => { open = null; removeEventListener('keydown', onKey, true); unwatch() })
   render()
-  modeKeyList().then((m) => { mode = m; if (open === dlg) render() }).catch(() => {})
+  modeKeyList().then((m) => { mode = m; if (open === dlg) render() }).catch((e) => quiet('Emacs’s keys not loaded: no clashes with them shown', e))
 }
 
 /** ? anywhere but in a text field opens the list. */
