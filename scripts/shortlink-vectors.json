@@ -1,0 +1,26 @@
+{
+ "about": "Short links (texloom/shortlink.py, web/src/shortlinks.ts): a code's Argon2id id and key, and a link sealed with that key. Checked by scripts/check_shortlinks.py and web/scripts/check-shortlinks.mjs.",
+ "links": [
+  {
+   "code": "k7Qm2xPw9aRt",
+   "id": "f104f4009c447bf3a471286dbf85d7f4",
+   "key": "eb59e0363ab3620a08ef2fe7718bcf102a5e598a757b9bc478eb0b8f900bbab3",
+   "fragment": "p=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&k=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+   "sealed": "njgxqsee3cHEUa9AJyT_8t_AAbvB0Dw1gv-NhegkRZRxBC4jhJXUprMSu9DsDKUD9D_AF-6gexH7hmYvGQFNYu49NMcztu2epnVC1Ox_SoLncPUFe62LPgCmWzSnXvZDCfpAvS550--TWK_yZL7PNZUMoKYlk4M"
+  },
+  {
+   "code": "111111111111",
+   "id": "0de631e9631709595a6875fde957636e",
+   "key": "5c1f05627f3104ad93a54d127b8166efb016c62e7a556b4dc146ef25eaca7f72",
+   "fragment": "p=CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA&k=DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA&c=1",
+   "sealed": "0Bd1iCUaVq39zaVThOOcgbdxZSbQNp5dZ_BSwvJZHWsig3SMFrjB3bLzK8NSnPplUVJ_6f4f3GmmuDOw9-K6wLpzYU0WYyJ-MCT5-i1sjh3ABvYU-NMJ4vdbvxXpiMNGZ1uaj1JZZpWFfNPP_vmDZOeQxrpU_RfPgjuK"
+  },
+  {
+   "code": "zzzzzzzzzzzz",
+   "id": "359adcd1884ebcf71614492f84727052",
+   "key": "f1bd08f3b1c41df8d349b343b3ee74569edb2766f7ce99e77c9ef106d1f02c8c",
+   "fragment": "p=EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEA&k=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFA&m=GGGG&g=HHHH&n=",
+   "sealed": "RysIqI4-Z28Ip2HvBye8naslI75s0BEnfwpN3HDnykcnsD6numUsAWt9XKKTlEmw1hQJDca68d-03jONYUqYhVa-Q_bg4JJ2hff3EAG7HSqR0yHt78B7jDL-oBBL_1OfxpJjZtUd9jVnb4LNXOk1-J5XIbD1p6oMLNFYw16XRrlY14vgRnP73w"
+  }
+ ]
+}

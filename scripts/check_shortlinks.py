@@ -2,8 +2,9 @@
 """Short links (server/shortlinks.py, web/src/shortlinks.ts, texloom/shortlink.py), against a
 throwaway server (SQLite, nothing online):
 
-- the web app and the desktop app turn a code into the same id and key (Argon2id), so a short
-  link made in a browser opens in the desktop app and on the command line;
+- the desktop app turns a code into the id and key in scripts/shortlink-vectors.json (Argon2id),
+  which web/scripts/check-shortlinks.mjs checks the web app against, so a short link made in a
+  browser opens in the desktop app and on the command line;
 - only someone who can sign for a project (its owner, a personal link not revoked) can make one,
   and only for a project the server keeps;
 - what's stored is the sealed link: the desktop app opens it again to the full link;
@@ -17,7 +18,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -36,28 +36,18 @@ from server.files import FolderFiles  # noqa: E402
 from server.policy import CodeBook  # noqa: E402
 from server.store import Store  # noqa: E402
 from texloom import shortlink  # noqa: E402
-from texloom.crypto import Keys, b64e, revoke_msg, seal  # noqa: E402
+from texloom.crypto import Keys, b64d, b64e, revoke_msg, seal, unseal  # noqa: E402
 
 CODES = ["k7Qm2xPw9aRt", "111111111111", "zzzzzzzzzzzz"]
 
 
-def web_derive(codes: list[str]) -> list[str] | None:
-    """What the web app's Argon2id (@noble/hashes, as web/src/shortlinks.ts uses it) makes of each code, in hex."""
-    js = ("import { argon2id } from '@noble/hashes/argon2.js';"
-          f"const codes = {json.dumps(codes)};"
-          "console.log(JSON.stringify(codes.map((c) => Buffer.from(argon2id(c, 'texloom short link v1', { t: 2, m: 65536, p: 1, dkLen: 48 })).toString('hex'))))")
-    try:
-        out = subprocess.run(["node", "--input-type=module", "-e", js], cwd=ROOT / "web", capture_output=True, text=True, timeout=120, check=True)
-    except (OSError, subprocess.SubprocessError) as e:
-        print(f"  (node: {e})")
-        return None
-    return json.loads(out.stdout)
-
-
 def same_as_web() -> None:
-    web = web_derive(CODES)
-    ours = [sid + key.hex() for sid, key in map(shortlink.derive, CODES)]
-    check("the web app and the desktop app turn a code into the same id and key", web == ours, f"{web} != {ours}")
+    """scripts/shortlink-vectors.json, which web/scripts/check-shortlinks.mjs checks the web app against."""
+    v = json.loads((ROOT / "scripts/shortlink-vectors.json").read_text())
+    for link in v["links"]:
+        sid, key = shortlink.derive(link["code"])
+        check(f"{link['code']}: the id and key the web app finds", (sid, key.hex()) == (link["id"], link["key"]), (sid, key.hex()))
+        check(f"{link['code']}: opens what the vectors seal", unseal(key, b64d(link["sealed"])).decode() == link["fragment"])
     src = (ROOT / "web/src/shortlinks.ts").read_text()
     check("the web app's settings are the desktop app's (salt, Argon2id's cost, the code's alphabet)",
           "'texloom short link v1'" in src and "{ t: 2, m: 64 * 1024, p: 1, dkLen: 48 }" in src
