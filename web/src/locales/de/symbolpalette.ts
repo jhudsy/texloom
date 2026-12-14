@@ -20,7 +20,6 @@ const de: Catalog = {
   'This symbol needs {{line}} in your preamble.': 'Dieses Symbol benötigt {{line}} in Ihrer Präambel.',
   '{{cmd}} (needs {{line}})': '{{cmd}} (benötigt {{line}})',
   'No symbols found.': 'Keine Symbole gefunden.',
-  'Insert a symbol at the cursor (⌘⌥S / Ctrl+Alt+S)': 'Symbol am Cursor einfügen (⌘⌥S / Strg+Alt+S)',
   "Suggested adding {{line}} to {{main}}.": "Vorgeschlagen, {{line}} zu {{main}} hinzuzufügen.",
 }
 

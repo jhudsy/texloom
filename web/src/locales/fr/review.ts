@@ -4,7 +4,6 @@ const fr: Catalog = {
   'The text has changed since this was suggested.\n\nNow: “{{now}}”\nSuggested replacement: “{{suggested}}”\n\nApply anyway?':
     'Le texte a changé depuis cette suggestion.\n\nActuellement : « {{now}} »\nRemplacement suggéré : « {{suggested}} »\n\nAppliquer quand même ?',
   'Show resolved': 'Afficher les résolus',
-  'Comment on the selected text (⌘⌥M / Ctrl+Alt+M)': 'Commenter le texte sélectionné (⌘⌥M / Ctrl+Alt+M)',
   '💬 Comment': '💬 Commenter',
   'Open a text file and select some text first.': 'Ouvrez d’abord un fichier texte et sélectionnez du texte.',
   'Select the text you want to comment on.': 'Sélectionnez le texte à commenter.',
@@ -51,7 +50,6 @@ const fr: Catalog = {
   "{{name}} suggests adding “{{text}}”": "{{name}} suggère d’ajouter « {{text}} »",
   "{{name}} suggests removing “{{text}}”": "{{name}} suggère de supprimer « {{text}} »",
   "{{name}} suggests “{{old}}” → “{{new}}”": "{{name}} suggère « {{old}} » → « {{new}} »",
-  "Suggest mode: what you type in the editor becomes suggestions for others to accept or reject (⌘⌥E / Ctrl+Alt+E)": "Mode suggestion : ce que vous tapez dans l’éditeur devient des suggestions que les autres acceptent ou refusent (⌘⌥E / Ctrl+Alt+E)",
   "No open comments or suggestions. Select text in the editor and choose 💬 Comment, or turn on ✎ Suggest mode and type.": "Aucun commentaire ni suggestion ouvert. Sélectionnez du texte dans l’éditeur et choisissez 💬 Commenter, ou activez ✎ Mode suggestion et tapez.",
   "⚠ Check merge": "⚠ Vérifier la fusion",
   "{{me}} and {{others}} both changed this paragraph while working apart, and the changes were merged. Check that it reads as intended.": "{{me}} et {{others}} ont tous deux modifié ce paragraphe chacun de leur côté, et les modifications ont été fusionnées. Vérifiez qu’il se lit comme prévu.",

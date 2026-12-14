@@ -1,0 +1,37 @@
+import type { Catalog } from '../../i18n'
+
+const es: Catalog = {
+  "Bold (\\textbf around the selection)": "Negrita (\\textbf alrededor de la selección)",
+  "Italic (\\textit around the selection)": "Cursiva (\\textit alrededor de la selección)",
+  "Paste": "Pegar",
+  "Cut": "Cortar",
+  "Select all": "Seleccionar todo",
+  "Redo": "Rehacer",
+  "Find": "Buscar",
+  "The address bar": "La barra de direcciones",
+  "Turning the PDF’s pages": "Pasar las páginas del PDF",
+  "The browser keeps {{keys}} for itself.": "El navegador se reserva {{keys}}.",
+  "Without ⌘, Ctrl or Alt it would type in the editor and in text fields.": "Sin ⌘, Ctrl o Alt escribiría en el editor y en los campos de texto.",
+  "{{keys}} leaves the editor and moves between buttons.": "{{keys}} sale del editor y pasa de un botón a otro.",
+  "Same key as “{{what}}”.": "La misma tecla que «{{what}}».",
+  "Instead of the usual “{{what}}”.": "En lugar del habitual «{{what}}».",
+  "Instead of one of the editor’s own keys.": "En lugar de una de las teclas propias del editor.",
+  "{{name}} keys use it first in the editor.": "Las teclas de {{name}} la usan primero en el editor.",
+  " ({{keys}})": " ({{keys}})",
+  "Change gives one of TeXLoom’s commands other keys, in this browser.": "«Cambiar» da otras teclas a un comando de TeXLoom, en este navegador.",
+  "Usual keys for all": "Teclas habituales para todos",
+  "Press the new keys…": "Pulsa las teclas nuevas…",
+  "No key": "Sin tecla",
+  "Change the keys for “{{what}}”": "Cambiar las teclas de «{{what}}»",
+  "Change": "Cambiar",
+  "Back to {{keys}}": "Volver a {{keys}}",
+  "Usual key": "Tecla habitual",
+  "Compile {{file}}": "Compilar {{file}}",
+  "Show the editor’s line in the PDF": "Mostrar en el PDF la línea del editor",
+  "Insert a symbol at the cursor": "Insertar un símbolo en el cursor",
+  "Show the cursor’s line in the PDF": "Mostrar en el PDF la línea del cursor",
+  "Suggest mode: what you type in the editor becomes suggestions for others to accept or reject": "Modo sugerencia: lo que escribes en el editor se convierte en sugerencias que otros aceptan o rechazan",
+  "Go to the source of the spot you last clicked in the PDF, or the middle of the view{{keys}}. Double-click or right-click the PDF also works.": "Ir a la fuente del último punto en que hiciste clic en el PDF, o del centro de la vista{{keys}}. También funciona con doble clic o clic derecho en el PDF.",
+}
+
+export default es

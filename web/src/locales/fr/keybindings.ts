@@ -1,0 +1,37 @@
+import type { Catalog } from '../../i18n'
+
+const fr: Catalog = {
+  "Bold (\\textbf around the selection)": "Gras (\\textbf autour de la sélection)",
+  "Italic (\\textit around the selection)": "Italique (\\textit autour de la sélection)",
+  "Paste": "Coller",
+  "Cut": "Couper",
+  "Select all": "Tout sélectionner",
+  "Redo": "Rétablir",
+  "Find": "Rechercher",
+  "The address bar": "La barre d’adresse",
+  "Turning the PDF’s pages": "Tourner les pages du PDF",
+  "The browser keeps {{keys}} for itself.": "Le navigateur garde {{keys}} pour lui.",
+  "Without ⌘, Ctrl or Alt it would type in the editor and in text fields.": "Sans ⌘, Ctrl ou Alt, elle taperait dans l’éditeur et dans les champs de texte.",
+  "{{keys}} leaves the editor and moves between buttons.": "{{keys}} quitte l’éditeur et passe d’un bouton à l’autre.",
+  "Same key as “{{what}}”.": "Même touche que « {{what}} ».",
+  "Instead of the usual “{{what}}”.": "À la place de l’habituel « {{what}} ».",
+  "Instead of one of the editor’s own keys.": "À la place d’une des touches propres à l’éditeur.",
+  "{{name}} keys use it first in the editor.": "Les touches {{name}} l’utilisent d’abord dans l’éditeur.",
+  " ({{keys}})": " ({{keys}})",
+  "Change gives one of TeXLoom’s commands other keys, in this browser.": "« Modifier » donne d’autres touches à une commande de TeXLoom, dans ce navigateur.",
+  "Usual keys for all": "Touches habituelles pour toutes",
+  "Press the new keys…": "Appuyez sur les nouvelles touches…",
+  "No key": "Aucune touche",
+  "Change the keys for “{{what}}”": "Modifier les touches de « {{what}} »",
+  "Change": "Modifier",
+  "Back to {{keys}}": "Revenir à {{keys}}",
+  "Usual key": "Touche habituelle",
+  "Compile {{file}}": "Compiler {{file}}",
+  "Show the editor’s line in the PDF": "Afficher dans le PDF la ligne de l’éditeur",
+  "Insert a symbol at the cursor": "Insérer un symbole au curseur",
+  "Show the cursor’s line in the PDF": "Afficher la ligne du curseur dans le PDF",
+  "Suggest mode: what you type in the editor becomes suggestions for others to accept or reject": "Mode suggestion : ce que vous tapez dans l’éditeur devient des suggestions que les autres acceptent ou refusent",
+  "Go to the source of the spot you last clicked in the PDF, or the middle of the view{{keys}}. Double-click or right-click the PDF also works.": "Aller à la source de l’endroit cliqué en dernier dans le PDF, ou du milieu de la vue{{keys}}. Un double-clic ou un clic droit sur le PDF fonctionne aussi.",
+}
+
+export default fr

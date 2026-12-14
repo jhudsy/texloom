@@ -11,7 +11,6 @@ const pt: Catalog = {
   'Comment on the selected text': 'Comentar o texto selecionado',
   'Suggest mode on or off': 'Ligar ou desligar o modo de sugestão',
   'Insert a symbol': 'Inserir um símbolo',
-  'Bold, italic (\\textbf, \\textit around the selection)': 'Negrito, itálico (\\textbf, \\textit à volta da seleção)',
   'Find and replace in this file': 'Procurar e substituir neste ficheiro',
   'Go to a line': 'Ir para uma linha',
   'Comment lines out or back in (%)': 'Comentar ou descomentar linhas (%)',

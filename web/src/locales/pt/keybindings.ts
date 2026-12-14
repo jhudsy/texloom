@@ -1,0 +1,37 @@
+import type { Catalog } from '../../i18n'
+
+const pt: Catalog = {
+  "Bold (\\textbf around the selection)": "Negrito (\\textbf em volta da seleção)",
+  "Italic (\\textit around the selection)": "Itálico (\\textit em volta da seleção)",
+  "Paste": "Colar",
+  "Cut": "Recortar",
+  "Select all": "Selecionar tudo",
+  "Redo": "Refazer",
+  "Find": "Procurar",
+  "The address bar": "A barra de endereços",
+  "Turning the PDF’s pages": "Virar as páginas do PDF",
+  "The browser keeps {{keys}} for itself.": "O navegador reserva {{keys}} para si.",
+  "Without ⌘, Ctrl or Alt it would type in the editor and in text fields.": "Sem ⌘, Ctrl ou Alt, ela digitaria no editor e nos campos de texto.",
+  "{{keys}} leaves the editor and moves between buttons.": "{{keys}} sai do editor e passa de um botão para outro.",
+  "Same key as “{{what}}”.": "A mesma tecla que “{{what}}”.",
+  "Instead of the usual “{{what}}”.": "Em vez do habitual “{{what}}”.",
+  "Instead of one of the editor’s own keys.": "Em vez de uma das teclas próprias do editor.",
+  "{{name}} keys use it first in the editor.": "As teclas do {{name}} a usam primeiro no editor.",
+  " ({{keys}})": " ({{keys}})",
+  "Change gives one of TeXLoom’s commands other keys, in this browser.": "“Alterar” dá outras teclas a um comando do TeXLoom, neste navegador.",
+  "Usual keys for all": "Teclas habituais para todos",
+  "Press the new keys…": "Pressione as novas teclas…",
+  "No key": "Nenhuma tecla",
+  "Change the keys for “{{what}}”": "Alterar as teclas de “{{what}}”",
+  "Change": "Alterar",
+  "Back to {{keys}}": "Voltar a {{keys}}",
+  "Usual key": "Tecla habitual",
+  "Compile {{file}}": "Compilar {{file}}",
+  "Show the editor’s line in the PDF": "Mostrar no PDF a linha do editor",
+  "Insert a symbol at the cursor": "Inserir um símbolo no cursor",
+  "Show the cursor’s line in the PDF": "Mostrar no PDF a linha do cursor",
+  "Suggest mode: what you type in the editor becomes suggestions for others to accept or reject": "Modo sugestão: o que você digita no editor vira sugestões para os outros aceitarem ou recusarem",
+  "Go to the source of the spot you last clicked in the PDF, or the middle of the view{{keys}}. Double-click or right-click the PDF also works.": "Ir para o código-fonte do último ponto clicado no PDF, ou do centro da visualização{{keys}}. Clique duplo ou clique direito no PDF também funcionam.",
+}
+
+export default pt

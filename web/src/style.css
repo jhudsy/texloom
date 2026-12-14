@@ -282,6 +282,12 @@ dialog.shortcuts table.keys td { padding: 3px 0; vertical-align: top; }
 dialog.shortcuts table.keys td:last-child { text-align: right; white-space: nowrap; padding-left: 16px; }
 dialog.shortcuts kbd { display: inline-block; min-width: 1.4em; padding: 1px 6px; margin-left: 4px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px;
   background: var(--panel); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; text-align: center; }
+dialog.shortcuts table.keys td button { margin-left: 6px; padding: 1px 7px; font-size: 12px; }
+dialog.shortcuts kbd.also { opacity: .7; }
+dialog.shortcuts .clash-note { color: var(--warn); margin-top: 2px; }
+dialog.shortcuts tr.refused .clash-note { color: var(--err); }
+dialog.shortcuts tr.clash > td:last-child kbd { border-color: var(--warn); }
+dialog.shortcuts .recording { color: var(--accent); font-style: italic; }
 dialog.dlg h4 { margin: 18px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 .radios { display: flex; flex-direction: column; gap: 6px; }
 .radio { display: flex; gap: 8px; align-items: flex-start; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }

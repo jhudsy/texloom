@@ -1,0 +1,37 @@
+import type { Catalog } from '../../i18n'
+
+const zh: Catalog = {
+  "Bold (\\textbf around the selection)": "粗体（在所选内容外加 \\textbf）",
+  "Italic (\\textit around the selection)": "斜体（在所选内容外加 \\textit）",
+  "Paste": "粘贴",
+  "Cut": "剪切",
+  "Select all": "全选",
+  "Redo": "重做",
+  "Find": "查找",
+  "The address bar": "地址栏",
+  "Turning the PDF’s pages": "翻阅 PDF 页面",
+  "The browser keeps {{keys}} for itself.": "浏览器保留了 {{keys}}。",
+  "Without ⌘, Ctrl or Alt it would type in the editor and in text fields.": "不带 ⌘、Ctrl 或 Alt 的按键会在编辑器和文本框中输入字符。",
+  "{{keys}} leaves the editor and moves between buttons.": "{{keys}} 用于离开编辑器和在按钮之间移动。",
+  "Same key as “{{what}}”.": "与“{{what}}”的按键相同。",
+  "Instead of the usual “{{what}}”.": "取代平常的“{{what}}”。",
+  "Instead of one of the editor’s own keys.": "取代编辑器自身的一个按键。",
+  "{{name}} keys use it first in the editor.": "在编辑器中 {{name}} 按键优先使用它。",
+  " ({{keys}})": "（{{keys}}）",
+  "Change gives one of TeXLoom’s commands other keys, in this browser.": "“更改”可为 TeXLoom 的命令换用其他按键，仅限此浏览器。",
+  "Usual keys for all": "全部恢复默认按键",
+  "Press the new keys…": "请按下新按键…",
+  "No key": "无按键",
+  "Change the keys for “{{what}}”": "更改“{{what}}”的按键",
+  "Change": "更改",
+  "Back to {{keys}}": "恢复为 {{keys}}",
+  "Usual key": "默认按键",
+  "Compile {{file}}": "编译 {{file}}",
+  "Show the editor’s line in the PDF": "在 PDF 中显示编辑器所在行",
+  "Insert a symbol at the cursor": "在光标处插入符号",
+  "Show the cursor’s line in the PDF": "在 PDF 中显示光标所在行",
+  "Suggest mode: what you type in the editor becomes suggestions for others to accept or reject": "建议模式：你在编辑器中输入的内容会成为建议，由他人接受或拒绝",
+  "Go to the source of the spot you last clicked in the PDF, or the middle of the view{{keys}}. Double-click or right-click the PDF also works.": "转到 PDF 中上次点击位置的源代码，或视图中央位置{{keys}}。也可以双击或右键点击 PDF。",
+}
+
+export default zh

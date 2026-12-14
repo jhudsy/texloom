@@ -9,6 +9,7 @@ import type { Replica } from './replica'
 import { b64d, b64e, signer } from './crypto'
 import { debounce, h } from './dom'
 import { t, tn, locale } from './i18n'
+import { keyedTitle, withKey } from './keybindings'
 import { applyChange, placeOf, reanchor } from './suggestcore'
 import { byReading, readingOrder } from './navigate'
 import { isWordChar, refine, wordDiff, type DiffOp } from './worddiff'
@@ -495,8 +496,8 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
   const doneBar = h('div', { class: 'ai-bar rbulk', hidden: true })
   const resolveAllBtn = h('button', { title: t('Resolve every open comment'), onclick: () => resolveAll() }, t('Resolve all…')) as HTMLButtonElement
   const pickBtn = h('button', { title: t('Select the comments and suggestions on the text selected in the editor'), onclick: () => selectFromEditor() }, t('Select in text'))
-  const modeBtn = h('button', { class: 'suggest-mode', title: t('Suggest mode: what you type in the editor becomes suggestions for others to accept or reject (⌘⌥E / Ctrl+Alt+E)'),
-    onclick: () => host.suggesting.set(!host.suggesting.on()) })
+  const modeBtn = keyedTitle(h('button', { class: 'suggest-mode',
+    onclick: () => host.suggesting.set(!host.suggesting.on()) }), () => withKey(t('Suggest mode: what you type in the editor becomes suggestions for others to accept or reject'), 'suggestMode'))
   const showMode = () => {
     const on = host.suggesting.on()
     modeBtn.textContent = on ? t('✎ Suggest mode: on') : t('✎ Suggest mode')
@@ -507,7 +508,7 @@ export function createReviewPanel(host: ReviewHost): ReviewPanel {
   showMode()
   const el = h('div', { class: 'review' },
     h('div', { class: 'ai-bar' },
-      host.writable ? h('button', { title: t('Comment on the selected text (⌘⌥M / Ctrl+Alt+M)'), onclick: () => addComment() }, t('💬 Comment')) : null,
+      host.writable ? keyedTitle(h('button', { onclick: () => addComment() }, t('💬 Comment')), () => withKey(t('Comment on the selected text'), 'comment')) : null,
       host.writable ? modeBtn : null,
       h('span', { class: 'spacer' }),
       host.writable ? pickBtn : null,

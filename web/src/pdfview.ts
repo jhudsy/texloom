@@ -5,6 +5,7 @@
 // (invisible text in place, to select and copy) and its link layer (hyperref's citations,
 // references and URLs), with a link service of our own that scrolls this view.
 import * as pdfjs from 'pdfjs-dist'
+import { commandFor } from './keybindings'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { t } from './i18n'
 import { h } from './dom'
@@ -214,10 +215,9 @@ export class PdfView {
       this.openMenu(e.clientX, e.clientY, [...comment, ...copy, [t('Go to source here'), () => this.onPick?.(at.page, at.x, at.y)], ...(this.menuExtras?.() ?? [])])
     })
     this.el.addEventListener('keydown', (e) => {
-      // C comments on the selection (nothing is typed in the PDF, so a plain key is free; the editor's
-      // ⌘⌥M also works here, except in a popped-out window on a Mac, where it minimises the windows)
-      const plainC = e.key.toLowerCase() === 'c' && !e.metaKey && !e.ctrlKey && !e.altKey
-      if ((plainC || (e.code === 'KeyM' && e.altKey && (e.metaKey || e.ctrlKey))) && this.onComment) {
+      // C (or the editor's ⌘⌥M) comments on the selection, unless changed (keybindings.ts)
+      const id = commandFor(e, 'pdf')
+      if ((id === 'pdfComment' || id === 'comment') && this.onComment) {
         const sel = this.selectedText() && this.selection()
         if (sel) { e.preventDefault(); this.commentOn(sel) }
         return

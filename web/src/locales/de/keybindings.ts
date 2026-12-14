@@ -1,0 +1,37 @@
+import type { Catalog } from '../../i18n'
+
+const de: Catalog = {
+  "Bold (\\textbf around the selection)": "Fett (\\textbf um die Auswahl)",
+  "Italic (\\textit around the selection)": "Kursiv (\\textit um die Auswahl)",
+  "Paste": "Einfügen",
+  "Cut": "Ausschneiden",
+  "Select all": "Alles auswählen",
+  "Redo": "Wiederholen",
+  "Find": "Suchen",
+  "The address bar": "Die Adressleiste",
+  "Turning the PDF’s pages": "Im PDF blättern",
+  "The browser keeps {{keys}} for itself.": "{{keys}} behält der Browser für sich.",
+  "Without ⌘, Ctrl or Alt it would type in the editor and in text fields.": "Ohne ⌘, Strg oder Alt würde die Taste im Editor und in Textfeldern tippen.",
+  "{{keys}} leaves the editor and moves between buttons.": "{{keys}} verlässt den Editor und wechselt zwischen Schaltflächen.",
+  "Same key as “{{what}}”.": "Dieselbe Taste wie „{{what}}“.",
+  "Instead of the usual “{{what}}”.": "Statt des üblichen „{{what}}“.",
+  "Instead of one of the editor’s own keys.": "Statt einer der eigenen Tasten des Editors.",
+  "{{name}} keys use it first in the editor.": "{{name}}-Tasten verwenden sie im Editor zuerst.",
+  " ({{keys}})": " ({{keys}})",
+  "Change gives one of TeXLoom’s commands other keys, in this browser.": "„Ändern“ gibt einem TeXLoom-Befehl andere Tasten, in diesem Browser.",
+  "Usual keys for all": "Übliche Tasten für alle",
+  "Press the new keys…": "Neue Tasten drücken …",
+  "No key": "Keine Taste",
+  "Change the keys for “{{what}}”": "Tasten für „{{what}}“ ändern",
+  "Change": "Ändern",
+  "Back to {{keys}}": "Zurück zu {{keys}}",
+  "Usual key": "Übliche Taste",
+  "Compile {{file}}": "{{file}} kompilieren",
+  "Show the editor’s line in the PDF": "Zeile des Editors im PDF anzeigen",
+  "Insert a symbol at the cursor": "Symbol am Cursor einfügen",
+  "Show the cursor’s line in the PDF": "Zeile des Cursors im PDF anzeigen",
+  "Suggest mode: what you type in the editor becomes suggestions for others to accept or reject": "Vorschlagsmodus: Was Sie im Editor tippen, wird zu Vorschlägen, die andere annehmen oder ablehnen",
+  "Go to the source of the spot you last clicked in the PDF, or the middle of the view{{keys}}. Double-click or right-click the PDF also works.": "Zur Quelle der zuletzt im PDF angeklickten Stelle oder der Ansichtsmitte springen{{keys}}. Doppelklick oder Rechtsklick auf das PDF funktioniert ebenfalls.",
+}
+
+export default de

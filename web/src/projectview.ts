@@ -2,6 +2,7 @@
 import { texliveEndpoint, warmUp } from './compile'
 import type { Problem } from './latexlog'
 import { listenForShortcutsKey } from './shortcuts'
+import { commandFor, keyedTitle, keySuffix, withKey } from './keybindings'
 import * as Y from 'yjs'
 import { Keys } from './crypto'
 import { Replica } from './replica'
@@ -115,7 +116,6 @@ export async function openProject(keys: Keys, server: string) {
   suggestMode.start(keys.project, writable, () => me.name) // before the editor, which reads it
   const editor = createEditorPane(r, writable, index, {
     onCompile: () => output.compile(),
-    onSync: () => syncToPdf(),
     problems: (file) => output.problems().filter((p) => p.file === file),
     review: (file, map) => reviewExtension(r, file, (id) => { openReview(); review()?.focus(id) }, map),
     menu: {
@@ -330,9 +330,9 @@ export async function openProject(keys: Keys, server: string) {
   }
   const leftBtns: Record<LeftTab, HTMLButtonElement> = {
     files: h('button', { class: 'tab active', onclick: () => showLeft('files') }, t('Files')),
-    search: h('button', { class: 'tab', title: t('Search all files (⌘⇧F / Ctrl+Shift+F)'), onclick: () => showLeft('search') }, t('Search')),
+    search: keyedTitle(h('button', { class: 'tab', onclick: () => showLeft('search') }, t('Search')), () => withKey(t('Search all files'), 'searchProject')),
     outline: h('button', { class: 'tab', title: t('Sections and word count'), onclick: () => showLeft('outline') }, t('Outline')),
-    symbols: h('button', { class: 'tab symtab', hidden: !writable, title: t('Insert a symbol at the cursor (⌘⌥S / Ctrl+Alt+S)'), 'aria-label': t('Symbols'), onclick: () => showLeft('symbols') }, 'Ω'),
+    symbols: keyedTitle(h('button', { class: 'tab symtab', hidden: !writable, 'aria-label': t('Symbols'), onclick: () => showLeft('symbols') }, 'Ω'), () => withKey(t('Insert a symbol at the cursor'), 'symbols')),
   }
   function showLeft(t: LeftTab) {
     for (const k of Object.keys(leftPanes) as LeftTab[]) { leftPanes[k].hidden = k !== t; leftBtns[k].classList.toggle('active', k === t) }
@@ -481,13 +481,13 @@ export async function openProject(keys: Keys, server: string) {
   const foldBtn = h('button', { class: 'foldbtn', onpointerdown: (e: Event) => e.stopPropagation(), ondblclick: (e: Event) => e.stopPropagation(), onclick: () => layout.toggle('left') })
   const splitL = h('div', { class: 'split' }, foldBtn)
   // Overleaf-style arrows on the editor/PDF divider: jump between the source and the PDF
-  const arrow = (label: string, title: string, run: () => void) => h('button', {
-    title, 'aria-label': title.split(' (')[0],
+  const arrow = (label: string, name: string, title: () => string, run: () => void) => keyedTitle(h('button', {
+    'aria-label': name,
     onpointerdown: (e: Event) => e.stopPropagation(), ondblclick: (e: Event) => e.stopPropagation(), onclick: run,
-  }, label)
+  }, label), title)
   const syncArrows = h('div', { class: 'syncarrows' },
-    arrow('→', t('Show the cursor’s line in the PDF (⌘⌥→ / Ctrl+Alt+→)'), () => syncToPdf()),
-    arrow('←', t('Go to the source of the spot you last clicked in the PDF, or the middle of the view (⌘⌥← / Ctrl+Alt+←). Double-click or right-click the PDF also works.'), () => syncToSource()))
+    arrow('→', t('Show in PDF'), () => withKey(t('Show the cursor’s line in the PDF'), 'showInPdf'), () => syncToPdf()),
+    arrow('←', t('Go to source'), () => t('Go to the source of the spot you last clicked in the PDF, or the middle of the view{{keys}}. Double-click or right-click the PDF also works.', { keys: keySuffix('showSource') }), () => syncToSource()))
   const splitR = h('div', { class: 'split' }, syncArrows)
   const mainEl = h('main', {})
   const risk = riskBanner(r, writable, () => openSettings('storage'))
@@ -559,27 +559,20 @@ export async function openProject(keys: Keys, server: string) {
   tree.start()
 
   listenForShortcutsKey() // ? lists them all
-  // ⌘S / Ctrl+S compiles from anywhere (the editor handles it itself when focused)
+  // The commands whose keys work anywhere on the page (⌘S compiles…; keybindings.ts), the editor too
   document.addEventListener('keydown', (e) => {
-    if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
-      e.preventDefault()
+    if (e.defaultPrevented) return // the editor's (or Vim's, Emacs's) already: a second compile at once used to hang the first
+    const id = commandFor(e, 'anywhere')
+    if (!id) return
+    e.preventDefault()
+    if (id === 'compile') output.compile()
+    else if (id === 'showInPdf') syncToPdf()
+    else if (id === 'showSource') syncToSource()
+    else if (id === 'searchProject') {
       layout.reveal('left')
       showLeft('search')
       const sel = editor.selection()
       if (sel && sel.to > sel.from && !sel.text.includes('\n')) search.focus(sel.text)
-      return
-    }
-    if ((e.metaKey || e.ctrlKey) && e.altKey && !e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
-      // ⌘⌥→ in the editor is handled there; from elsewhere (e.g. the PDF) both directions work
-      if (e.key === 'ArrowRight' && editor.view()?.hasFocus) return
-      e.preventDefault()
-      if (e.key === 'ArrowLeft') syncToSource(); else syncToPdf()
-      return
-    }
-    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 's') {
-      if (e.defaultPrevented) return // the editor's own ⌘S already compiled: a second compile at once used to hang the first
-      e.preventDefault()
-      output.compile()
     }
   })
   // stop the browser from opening files dropped outside the file tree

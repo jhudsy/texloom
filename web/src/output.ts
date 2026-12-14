@@ -17,6 +17,7 @@ import { allFiles, fileBase, mainFile, isDocument, rootOf } from './projectfiles
 import { parseLog, type Problem } from './latexlog'
 import { SyncTex } from './synctex'
 import { t, tn, locale } from './i18n'
+import { keyedTitle, keySuffix, watchKeys, withKey } from './keybindings'
 import { getString, setString } from './store'
 import { assistantReady, onAssistantChange } from './assistant/providers'
 import { presentControls } from './present' // present
@@ -106,7 +107,7 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
   }
   const dlBtn: HTMLButtonElement = h('button', { class: 'iconbtn', title: t('Download the PDF'), 'aria-label': t('Download the PDF'), 'aria-haspopup': 'menu', disabled: true,
     onclick: () => downloadPdf(dlBtn) }, icon('download'), t('PDF'))
-  const compileBtn = h('button', { class: 'primary', title: t('Compile (⌘S / Ctrl+S)'), onclick: (e: Event) => {
+  const compileBtn = h('button', { class: 'primary', title: withKey(t('Compile'), 'compile'), onclick: (e: Event) => {
     if (stopRunning) { e.stopImmediatePropagation(); again = null; stopRunning() } else compile() // stopping shouldn't change what's on show
   } }, t('Compile')) as HTMLButtonElement
   let stopRunning: (() => void) | null = null
@@ -117,10 +118,11 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
   const setRunning = (stop: (() => void) | null, label = t('Stop'), title = t('Stop this compile')) => {
     stopRunning = stop
     compileBtn.textContent = stop ? label : t('Compile')
-    compileBtn.title = stop ? title : t('Compile (⌘S / Ctrl+S)')
+    compileBtn.title = stop ? title : withKey(t('Compile'), 'compile')
     compileBtn.classList.toggle('primary', !stop)
     compileBtn.classList.toggle('danger', !!stop)
   }
+  watchKeys(() => { if (!stopRunning) compileBtn.title = withKey(t('Compile'), 'compile') }) // its key changed in the shortcuts list
   const windowBtn = h('button', { class: 'to-window wide-only iconbtn', title: t('Open the PDF in a separate window, for example on another screen. It updates when you compile.'), onclick: () => popOut() }, icon('window'), t('Pop out')) // labelled: as an icon alone, people didn't find it
   const popOut = () => {
     if (!pdfWindow.open()) info.textContent = t('Your browser blocked the new window: allow pop-ups for this site and try again.')
@@ -133,9 +135,9 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
     bytes: (f) => { const b = r.bin.get(f); return b ? r.getBlob(b.h) : Promise.resolve(null) },
   }, (msg) => { info.textContent = msg })
   compileBtn.addEventListener('pointerenter', () => { // says which file, when it isn't the main one
-    if (stopRunning || device().compile === 'local') return
-    const file = target()
-    compileBtn.title = file && file !== mainFile(r) ? t('Compile {{file}} (⌘S / Ctrl+S)', { file }) : t('Compile (⌘S / Ctrl+S)')
+    if (stopRunning) return
+    const file = device().compile === 'local' ? null : target()
+    compileBtn.title = withKey(file && file !== mainFile(r) ? t('Compile {{file}}', { file }) : t('Compile'), 'compile')
   })
   const summary = h('button', { class: 'psummary', title: t('Show problems'), hidden: true, onclick: () => { setLogOpen(true); showLogView(false) } })
 
@@ -520,8 +522,9 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
       if (on && o?.pdf && o.pdf !== loadedPdf) renderLatest().catch(console.error) // compiled while nobody was looking
     },
   }
-  const backBtn = h('button', { class: 'narrow-only', title: t('Go to the source of the spot you last clicked in the PDF, or the middle of the view (⌘⌥← / Ctrl+Alt+←). Or double-click / right-click the PDF.'), 'aria-label': t('Go to source'), onclick: () => { if (!showInSource()) info.textContent = t('Compile first: the PDF has no SyncTeX data yet.') } }, '⇤')
-  const syncBtn = h('button', { class: 'narrow-only', title: t('Show the editor’s line in the PDF (⌘⌥→ / Ctrl+Alt+→)'), 'aria-label': t('Show in PDF'), onclick: () => out.syncRequest?.() }, '⇥')
+  const backBtn = keyedTitle(h('button', { class: 'narrow-only', 'aria-label': t('Go to source'), onclick: () => { if (!showInSource()) info.textContent = t('Compile first: the PDF has no SyncTeX data yet.') } }, '⇤'),
+    () => t('Go to the source of the spot you last clicked in the PDF, or the middle of the view{{keys}}. Double-click or right-click the PDF also works.', { keys: keySuffix('showSource') }))
+  const syncBtn = keyedTitle(h('button', { class: 'narrow-only', 'aria-label': t('Show in PDF'), onclick: () => out.syncRequest?.() }, '⇥'), () => withKey(t('Show the editor’s line in the PDF'), 'showInPdf'))
   dlBtn.before(backBtn, syncBtn) // small windows only: the arrows on the divider aren't shown there
   renderProblems()
   if (ask) onAssistantChange(renderProblems) // its Ask buttons come and go with an assistant set up

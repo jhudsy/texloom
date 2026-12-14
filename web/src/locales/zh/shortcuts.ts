@@ -11,7 +11,6 @@ const zh: Catalog = {
   'Comment on the selected text': '评论所选文本',
   'Suggest mode on or off': '开启或关闭建议模式',
   'Insert a symbol': '插入符号',
-  'Bold, italic (\\textbf, \\textit around the selection)': '粗体、斜体（在所选内容外加 \\textbf、\\textit）',
   'Find and replace in this file': '在此文件中查找和替换',
   'Go to a line': '跳转到某一行',
   'Comment lines out or back in (%)': '注释或取消注释行（%）',

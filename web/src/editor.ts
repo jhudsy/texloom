@@ -14,7 +14,7 @@ import type { Replica } from './replica'
 import { h, saveFile } from './dom'
 import { locale, t, tn } from './i18n'
 import { blankNonProse, countWords } from './navigate'
-import { latexSupport, recheck, type AddReference, type ProjectIndex } from './latex'
+import { latexSupport, recheck, wrapWith, type AddReference, type ProjectIndex } from './latex'
 import { imageDropExtension } from './pasteimage'
 import { spellcheck } from './spell'
 import { isTexFile } from './projectfiles'
@@ -28,6 +28,7 @@ import { suggestMode, suggestSession, type SuggestSession } from './suggestmode'
 import type { ReviewMap } from './review'
 import { reanchor } from './suggestcore'
 import { keyMode, keyModeExtension } from './keymodes'
+import { commandFor } from './keybindings'
 import { broken, checking, firstDifference, wellFormed } from './invariants'
 import { sharedPos, viewPos, type SharedPos, type ViewPos } from './positions'
 
@@ -68,7 +69,6 @@ const flashField = StateField.define<DecorationSet>({
 
 export interface EditorHooks {
   onCompile: () => void
-  onSync: () => void // show the current line in the PDF
   problems: (file: string) => Problem[] // last compile's problems for a file
   review: (file: string, map?: ReviewMap) => Extension // comment/suggestion highlights
   userName: () => string
@@ -200,6 +200,17 @@ export function createEditorPane(r: Replica, writable: boolean, index: ProjectIn
           extensions: [
             editorText, // line breaks as in the shared text; never half an emoji (editortext.ts)
             Prec.highest(keySlot.of([])), // before the rest: Vim's and Emacs's keys come first (loaded below)
+            // then TeXLoom's own commands, by the keys in the shortcuts list (keybindings.ts); those that work
+            // anywhere (⌘S…) are the page's (projectview.ts)
+            Prec.highest(EditorView.domEventHandlers({
+              keydown: (e, v) => {
+                const id = commandFor(e, 'editor')
+                const run = id && commands[id]
+                if (!run || !run(v)) return false
+                e.preventDefault()
+                return true
+              },
+            })),
             basicSetup,
             StreamLanguage.define(stex),
             EditorView.lineWrapping,
@@ -208,7 +219,7 @@ export function createEditorPane(r: Replica, writable: boolean, index: ProjectIn
             // collaborators' changes), and text put back is the text that was deleted, so the comments on it
             // come back with it (CodeMirror's typed it in again, as new text)
             s ? s.extension : [Prec.high(keymap.of(yUndoManagerKeymap)), yCollab(yt, r.awareness, { undoManager: undoer = undoerFor(yt, path) })],
-            latexSupport(index, { onCompile: hooks.onCompile, onSync: hooks.onSync, problems: () => sharedToViewLines(current ? hooks.problems(current) : []), addReference: writable ? hooks.addReference : undefined, checks: () => hooks.checks() && isTexFile(current) }),
+            latexSupport(index, { problems: () => sharedToViewLines(current ? hooks.problems(current) : []), addReference: writable ? hooks.addReference : undefined, checks: () => hooks.checks() && isTexFile(current) }),
             imageDropExtension(r, writable),
             spellSlot.of(spellExt()),
             editorMenu(hooks.menu),
@@ -220,31 +231,11 @@ export function createEditorPane(r: Replica, writable: boolean, index: ProjectIn
             // test builds: once things settle, the editor shows exactly the shared text (it didn't for
             // files saved on Windows before 0.4.21), and both are well formed (invariants.ts)
             checking() && !s ? EditorView.updateListener.of((u) => { if (u.docChanged) checkSoon(u.view, yt, path) }) : [],
-            // ⌘⌥E / Ctrl+Alt+E: suggest mode on or off. By the physical key, since keyboards report
-            // Alt with letters differently on each system (on a Mac, ⌥E is a dead key)
-            Prec.highest(EditorView.domEventHandlers({
-              keydown: (e) => {
-                if (!(writable && e.code === 'KeyE' && e.altKey && (e.metaKey || e.ctrlKey))) return false
-                if (e.getModifierState?.('AltGraph')) return false // AltGr+E types € on many keyboards
-                e.preventDefault()
-                suggestMode.set(!suggestMode.on())
-                return true
-              },
-            })),
             // Tab types a tab (or indents the selected lines) and Shift+Tab takes one away, rather than
             // moving to the next thing on the page; Escape then Tab still leaves the editor (CodeMirror's
             // own way out for keyboard users). Tabs, as the \begin…\end the editor adds (latex.ts).
             indentUnit.of('\t'),
             keymap.of([{ key: 'Tab', run: (v) => writable && insertTab(v), shift: (v) => writable && indentLess(v) }]),
-            Prec.high(keymap.of([
-              { key: 'Mod-Alt-m', run: () => { hooks.menu.review('comment'); return true } },
-              { key: 'Mod-Alt-s', run: () => { if (writable) hooks.menu.symbols(); return writable }, preventDefault: true },
-              // ⌘⌥C / Ctrl+Alt+C comments lines out or back in, as ⌘/ (CodeMirror's) does, on every keyboard.
-              // On a Mac whose / needs Shift (French: ⇧:, German: ⇧7) ⌘/ can't be typed: macOS gives ⌘⇧/ to
-              // the Help menu, and CodeMirror reads ⌘⇧ keys by their place on a US keyboard. A letter is
-              // found by its character, wherever it is; AltGr+C (ć, ©) still types on Windows
-              { key: 'Mod-Alt-c', run: toggleComment, preventDefault: true },
-            ])),
             EditorState.readOnly.of(!writable),
             EditorView.editable.of(writable),
           ],
@@ -345,6 +336,16 @@ export function createEditorPane(r: Replica, writable: boolean, index: ProjectIn
     const a = Math.max(0, Math.min(vf, n)), b = Math.max(a, Math.min(vt, n))
     view.dispatch({ selection: { anchor: a, head: b }, effects: EditorView.scrollIntoView(a, { y: 'center' }) })
     view.focus()
+  }
+
+  // What TeXLoom's editor commands do (their keys: keybindings.ts)
+  const commands: Record<string, (v: EditorView) => boolean> = {
+    comment: () => { hooks.menu.review('comment'); return true },
+    suggestMode: () => { if (writable) suggestMode.set(!suggestMode.on()); return writable },
+    symbols: () => { if (writable) hooks.menu.symbols(); return writable },
+    bold: wrapWith('textbf'),
+    italic: wrapWith('textit'),
+    commentLines: toggleComment,
   }
 
   // Vim or Emacs keys: undo as ⌘Z undoes here (the shared text's, or while suggesting, the view's own),

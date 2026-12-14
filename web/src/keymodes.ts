@@ -5,6 +5,7 @@
 import type { Extension } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import { getString, setString } from './store'
+import { modeKeys } from './keybindings'
 
 export type KeyMode = 'standard' | 'vim' | 'emacs'
 
@@ -59,4 +60,15 @@ async function loadEmacs(): Promise<Extension> {
   EmacsHandler.bindKey('S-C-/|S-C-x u|C--|S-C-z', (v: EditorView) => { hooks?.redo(v) })
   EmacsHandler.bindKey('C-x C-s', () => { hooks?.compile() })
   return emacs()
+}
+
+/** The keys the chosen Vim or Emacs mode takes in the editor (keybindings.ts's clashes), or null. */
+export async function modeKeyList(): Promise<{ name: string; keys: string[] } | null> {
+  const mode = keyMode.mode()
+  if (mode === 'vim') return { name: 'Vim', keys: modeKeys('vim') }
+  if (mode === 'emacs') {
+    const { emacsKeys } = await import('@replit/codemirror-emacs')
+    return { name: 'Emacs', keys: modeKeys('emacs', Object.keys(emacsKeys)) }
+  }
+  return null
 }

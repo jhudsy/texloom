@@ -287,10 +287,10 @@ const autoEnd = keymap.of([{
 }])
 
 // ---------------------------------------------------------------------------
-// Formatting shortcuts: Mod-B / Mod-I wrap the selection (or insert an empty
-// command), and unwrap if it's already wrapped.
+// Bold and italic (⌘B, ⌘I unless changed; keybindings.ts) wrap the selection (or insert an
+// empty command), and unwrap if it's already wrapped.
 // ---------------------------------------------------------------------------
-function wrapWith(cmd: string) {
+export function wrapWith(cmd: string) {
   return (view: EditorView) => {
     if (view.state.readOnly) return false
     const open = `\\${cmd}{`
@@ -403,15 +403,9 @@ function mistakeLinter(enabled: () => boolean) {
   }, { delay: 800, needsRefresh: rechecked })
 }
 
-export function latexSupport(index: ProjectIndex, opts: { onCompile: () => void; onSync: () => void; problems: () => Problem[]; addReference?: AddReference; checks: () => boolean }): Extension {
+export function latexSupport(index: ProjectIndex, opts: { problems: () => Problem[]; addReference?: AddReference; checks: () => boolean }): Extension {
   return [
     autocompletion({ override: [completionSource(index, opts.addReference)], activateOnTyping: true, icons: false }),
-    Prec.highest(keymap.of([
-      { key: 'Mod-s', run: () => { opts.onCompile(); return true }, preventDefault: true },
-      { key: 'Mod-Alt-ArrowRight', run: () => { opts.onSync(); return true }, preventDefault: true },
-      { key: 'Mod-b', run: wrapWith('textbf'), preventDefault: true },
-      { key: 'Mod-i', run: wrapWith('textit'), preventDefault: true },
-    ])),
     Prec.high(autoEnd),
     referenceLinter(index, opts.problems),
     mistakeLinter(opts.checks),
