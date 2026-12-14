@@ -2,7 +2,7 @@
   "name": "texloom",
   "displayName": "TeXLoom comments",
   "description": "The comments and suggestions of a TeXLoom project, in your own editor: as threads beside the text, with reply and resolve.",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "publisher": "texloom",
   "license": "AGPL-3.0-or-later",
   "repository": {
@@ -27,7 +27,8 @@
     "onLanguage:latex",
     "onLanguage:bibtex",
     "onLanguage:tex",
-    "workspaceContains:**/*.tex"
+    "workspaceContains:**/*.tex",
+    "workspaceContains:.texloom/folder-id"
   ],
   "main": "./extension.js",
   "contributes": {

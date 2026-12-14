@@ -8,7 +8,9 @@ const cp = require('child_process')
 const fs = require('fs')
 const { LanguageClient } = require('vscode-languageclient/node')
 
-const SELECTOR = [{ scheme: 'file', language: 'latex' }, { scheme: 'file', language: 'bibtex' }, { scheme: 'file', language: 'tex' }]
+// Every file on disk: a comment can be on any of a project's text files (Markdown, notes, a .bib…), and
+// `texloom lsp` decides which files are the project's (a file outside the folder has no comments)
+const SELECTOR = [{ scheme: 'file' }]
 const MAC_APP = '/Applications/TeXLoom.app/Contents/MacOS/TeXLoom'
 
 /** How to run TeXLoom: the setting, else `texloom` on the PATH, else the Mac app. */
@@ -56,7 +58,7 @@ function comments(c) {
 
 async function show(editor) {
   const doc = editor.document
-  if (!client || !SELECTOR.some((s) => s.language === doc.languageId) || doc.uri.scheme !== 'file') return
+  if (!client || doc.uri.scheme !== 'file') return
   let res
   try {
     res = await client.sendRequest('texloom/comments', { textDocument: { uri: doc.uri.toString() } })
@@ -107,7 +109,7 @@ async function run(cmd, args) {
 
 /** Where comments can be started: anywhere in a file of a project this folder can comment on. */
 async function commentable(doc) {
-  if (!client || !SELECTOR.some((s) => s.language === doc.languageId) || doc.uri.scheme !== 'file') return []
+  if (!client || doc.uri.scheme !== 'file') return []
   try {
     const res = await client.sendRequest('texloom/comments', { textDocument: { uri: doc.uri.toString() } })
     return res.canComment ? [new vscode.Range(0, 0, Math.max(0, doc.lineCount - 1), 0)] : []
