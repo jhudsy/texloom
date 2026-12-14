@@ -23,6 +23,7 @@ SHORT_RE = re.compile(r"[0-9a-f]{32}")  # an entry's id: 16 bytes of the code's 
 MAX_SHORT = 1024  # bytes per entry: a sealed personal link is about 300
 MAX_PER_PROJECT = 200
 MAX_TOTAL = 500_000
+SHORTDEL_SKEW = 600  # seconds a "delete all" may be early or late (its signature covers the time)
 
 
 def short_id(s: object) -> bool:
@@ -42,7 +43,7 @@ class ShortLinks:
         return (row["project"], row["data"]) if row else None
 
     async def put(self, sid: str, project: str, data: bytes, by: str) -> str:
-        """Store an entry made by `by` ("owner" or a personal key): "ok" (also if it's stored
+        """Store an entry made by `by` (always "owner" now; the column is kept): "ok" (also if it's stored
         already, as it is), "taken" (another entry has that id) or "full"."""
         async with self.db.tx() as c:
             old = await c.fetchrow("SELECT project, data FROM short WHERE id=$1", sid)
@@ -55,10 +56,8 @@ class ShortLinks:
                             sid, project, data, by, time.time())
             return "ok"
 
-    async def made_by(self, sid: str) -> tuple[str, str] | None:
-        """(project, who made it) of an entry."""
-        row = await self.db.fetchrow("SELECT project, maker FROM short WHERE id=$1", sid)
-        return (row["project"], row["maker"]) if row else None
-
     async def delete(self, sid: str) -> None:
         await self.db.execute("DELETE FROM short WHERE id=$1", sid)
+
+    async def delete_all(self, project: str) -> None:
+        await self.db.execute("DELETE FROM short WHERE project=$1", project)

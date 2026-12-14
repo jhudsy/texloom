@@ -20,6 +20,7 @@ import asyncio
 import json
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -36,7 +37,7 @@ from server.files import FolderFiles  # noqa: E402
 from server.policy import CodeBook  # noqa: E402
 from server.store import Store  # noqa: E402
 from texloom import shortlink  # noqa: E402
-from texloom.crypto import Keys, b64d, b64e, revoke_msg, seal, unseal  # noqa: E402
+from texloom.crypto import Keys, b64d, b64e, seal, unseal  # noqa: E402
 
 CODES = ["k7Qm2xPw9aRt", "111111111111", "zzzzzzzzzzzz"]
 
@@ -133,31 +134,44 @@ async def server_side(tmp: Path) -> None:
             check("a short link that was never made says so", "doesn't work" in str(e), e)
         check("a full link is left as it is", await shortlink.expand(owner.link(base)) == owner.link(base))
 
-        # personal links: theirs, deleted by them or the owner; a revoked one makes none
-        pub, _grant, alice, _name = owner.personal("Alice")
+        # only owners make and delete them; a personal link's holder neither
+        _pub, _grant, alice, _name = owner.personal("Alice")
         sid3, sealed3, h3 = made(alice, alice, base, CODES[2])
         r = await c.put(f"/api/short/{sid3}", data=sealed3, headers=h3)
-        check("someone with a personal link makes a short link", r.status == 201, r.status)
-        r = await c.delete(f"/api/short/{sid}", headers={"X-Sig": b64e(alice.sign(f"shortdel:{sid}".encode()))})
-        check("they can't delete the owner's", r.status == 403, r.status)
+        check("someone with a personal link can't make a short link", r.status == 403, r.status)
+        sid3, sealed3, h3 = made(alice, owner, base, CODES[2])
+        r = await c.put(f"/api/short/{sid3}", data=sealed3, headers=h3)
+        check("the owner makes one for a personal link", r.status == 201, r.status)
         r = await c.delete(f"/api/short/{sid3}", headers={"X-Sig": b64e(alice.sign(f"shortdel:{sid3}".encode()))})
-        check("they can delete their own, which then no longer opens", r.status == 204 and (await c.get(f"/api/short/{sid3}")).status == 404)
-        r = await c.put(f"/api/short/{sid3}", data=sealed3, headers=h3)
+        check("its holder can't delete it", r.status == 403, r.status)
         r = await c.delete(f"/api/short/{sid3}", headers={"X-Sig": b64e(stranger.sign(f"shortdel:{sid3}".encode()))})
-        check("someone else can't delete it", r.status == 403, r.status)
+        check("nor can someone else", r.status == 403, r.status)
         r = await c.delete(f"/api/short/{sid3}", headers={"X-Sig": b64e(owner.sign(f"shortdel:{sid3}".encode()))})
-        check("the owner can delete anyone's", r.status == 204 and (await c.get(f"/api/short/{sid3}")).status == 404)
+        check("the owner deletes one (revoking that personal link), which then no longer opens",
+              r.status == 204 and (await c.get(f"/api/short/{sid3}")).status == 404 and (await c.get(f"/api/short/{sid}")).status == 200)
 
-        ws = await c.ws_connect(f"/ws/{owner.project}")
-        await ws.send_json({"t": "hello", "since": 0, "app": "web", "pages": 1})
-        await ws.receive_json(timeout=10)
-        await ws.send_json({"t": "revoke", "p": pub, "s": b64e(owner.sign(revoke_msg(pub)))})
-        for _ in range(20):
-            if (await ws.receive_json(timeout=10)).get("t") == "rv":
-                break
-        await ws.close()
-        r = await c.put(f"/api/short/{sid3}", data=sealed3, headers=h3)
-        check("a revoked personal link makes none", r.status == 403, r.status)
+        # the owner's Delete: all of the project's short links at once, not another project's
+        sid4, sealed4, h4 = made(alice, owner, base, CODES[2])
+        await c.put(f"/api/short/{sid4}", data=sealed4, headers=h4)
+        theirs_owner = Keys.generate()
+        await register(c, theirs_owner)
+        sid5, sealed5, h5 = made(theirs_owner, theirs_owner, base, "CCCCCCCCCCCC")
+        await c.put(f"/api/short/{sid5}", data=sealed5, headers=h5)
+
+        def all_gone(keys: Keys, signed_by: Keys, at: int) -> dict:
+            return {"X-Project": keys.project, "X-At": str(at), "X-Sig": b64e(signed_by.sign(f"shortdel:all:{at}".encode()))}
+        now = int(time.time())
+        r = await c.delete("/api/short", headers=all_gone(owner, alice, now))
+        check("a personal link's holder can't delete them all", r.status == 403, r.status)
+        r = await c.delete("/api/short", headers=all_gone(owner, owner, now - 3600))
+        check("an old request to delete them all isn't taken again", r.status == 403, r.status)
+        r = await c.delete("/api/short", headers={**all_gone(owner, owner, now), "X-At": "soon"})
+        check("a time that isn't one is refused", r.status == 400, r.status)
+        r = await c.delete("/api/short", headers=all_gone(owner, owner, now))
+        check("the owner deletes all of the project's short links, and only its own",
+              r.status == 204 and (await c.get(f"/api/short/{sid}")).status == 404 and (await c.get(f"/api/short/{sid4}")).status == 404
+              and (await c.get(f"/api/short/{sid5}")).status == 200, r.status)
+        await c.put(f"/api/short/{sid}", data=sealed, headers=headers)
 
         r = await c.delete(f"/api/short/{sid}", headers={"X-Sig": b64e(owner.sign(f"shortdel:{sid}".encode()))})
         try:
@@ -186,12 +200,14 @@ async def in_database(tmp: Path, url: str, kind: str) -> None:
         await store.register(owner.project, "default", "check")
         shorts = shortlinks_mod.ShortLinks(store.db)
         stored = [await shorts.put("a" * 32, owner.project, b"sealed", "owner"), await shorts.put("a" * 32, owner.project, b"sealed", "owner"),
-                  await shorts.put("a" * 32, owner.project, b"other", "owner"), await shorts.put("b" * 32, owner.project, b"sealed", "pub")]
+                  await shorts.put("a" * 32, owner.project, b"other", "owner"), await shorts.put("b" * 32, owner.project, b"sealed", "owner")]
         check(f"{kind}: stored, again, taken, another", stored == ["ok", "ok", "taken", "ok"], stored)
-        check(f"{kind}: read back with who made it", await shorts.get("a" * 32) == (owner.project, b"sealed")
-              and await shorts.made_by("b" * 32) == (owner.project, "pub"))
+        check(f"{kind}: read back", await shorts.get("a" * 32) == (owner.project, b"sealed"))
+        await shorts.delete_all(owner.project)
+        check(f"{kind}: all of a project's deleted at once", await shorts.get("a" * 32) is None and await shorts.get("b" * 32) is None)
+        await shorts.put("a" * 32, owner.project, b"sealed", "owner")
         await store.delete_project(owner.project, b"s" * 64, 1)
-        check(f"{kind}: deleting the project deletes its short links", await shorts.get("a" * 32) is None and await shorts.get("b" * 32) is None)
+        check(f"{kind}: deleting the project deletes its short links", await shorts.get("a" * 32) is None)
     finally:
         await store.close()
 

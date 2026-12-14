@@ -10,13 +10,13 @@ import { privateServerAllows } from './storagenotice'
 import { awayServer, serverName } from './servers'
 import { quiet } from './quiet'
 import { getString, readJson, setString, writeJson } from './store'
-import { deleteShortLink, makeShortLink, shortLinkFor } from './shortlinks'
+import { deleteAllShortLinks, deleteShortLink, makeShortLink, shortLinkFor } from './shortlinks'
 
-/** A link to copy or email. With `signer` (keys that can sign for the project), a Short link
- *  button too, and the short link once made (shortlinks.ts). */
+/** A link to copy or email. With `signer` (the owner's keys: only owners make short links), a
+ *  Short link button too, and the short link once made (shortlinks.ts). */
 function copyRow(text: string, mail?: { subject: string; body: string }, signer?: Keys) {
   const inp = h('input', { value: text, readonly: true, onfocus: (e: any) => e.target.select() })
-  const short = signer?.writable ? shortLinkPart(signer, text) : null
+  const short = signer?.owner ? shortLinkPart(signer, text) : null
   const row = h('div', { class: 'row' }, inp,
     copyButton(text, t('Copy')),
     mail ? h('a', { class: 'button mail', href: mailto(mail), title: t('Opens your own email app with the link filled in') }, t('Email…')) : null,
@@ -25,6 +25,8 @@ function copyRow(text: string, mail?: { subject: string; body: string }, signer?
 }
 
 const message = (e: unknown) => e instanceof Error ? e.message : String(e)
+const SHORT_LINKS_GONE = 'texloom-short-links-gone' // the owner deleted them all: every Short link part shows its button again
+const serverOf = (link: string) => link.slice(0, link.indexOf('/#'))
 
 /** The Short link button for `link`, and where its short link shows, with Copy and Delete. */
 function shortLinkPart(keys: Keys, link: string): { button: HTMLButtonElement; area: HTMLElement } {
@@ -38,8 +40,10 @@ function shortLinkPart(keys: Keys, link: string): { button: HTMLButtonElement; a
     area.replaceChildren(short ? h('div', { class: 'row' },
       h('input', { value: short, readonly: true, 'aria-label': t('Short link'), onfocus: (e: any) => e.target.select() }),
       copyButton(short, t('Copy')),
-      h('button', { title: t('The short link stops working. Whoever opened it already keeps their access.'), onclick: () => void remove() }, t('Delete'))) : '')
+      h('button', { title: t('Every short link to this project stops working. People already in it aren’t affected.'), onclick: () => void remove() }, t('Delete'))) : '')
   }
+  const refresh = () => area.isConnected ? show() : removeEventListener(SHORT_LINKS_GONE, refresh)
+  addEventListener(SHORT_LINKS_GONE, refresh) // the others in the dialog go with this one
   async function make() {
     button.disabled = true
     say(t('Making a short link…'))
@@ -47,9 +51,9 @@ function shortLinkPart(keys: Keys, link: string): { button: HTMLButtonElement; a
     button.disabled = false
   }
   async function remove() {
-    if (!confirm(t('Delete this short link?\n\nIt stops working. Whoever opened it already keeps their access: to take that away, revoke their link or move the project to new keys.'))) return
-    say(t('Deleting the short link…'))
-    try { await deleteShortLink(keys, link); show() } catch (e) { say(t('Couldn’t delete the short link: {{why}}', { why: message(e) }), 'err small') }
+    if (!confirm(t('Delete every short link to this project?\n\nThis one and all the others stop working, including any another owner made. People already in the project aren’t affected: they use the full link. To shut someone out, revoke their link or move the project to new keys.'))) return
+    say(t('Deleting the short links…'))
+    try { await deleteAllShortLinks(keys, serverOf(link)); dispatchEvent(new Event(SHORT_LINKS_GONE)) } catch (e) { say(t('Couldn’t delete the short links: {{why}}', { why: message(e) }), 'err small') }
   }
   show()
   return { button, area }

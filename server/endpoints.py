@@ -21,7 +21,7 @@ from texloom.crypto import signer
 from .files import FilesError
 from .lists import MAX_LIST, RETIRED, Lists
 from .policy import UNLIMITED, KiB, MiB, Policy
-from .shortlinks import MAX_SHORT, ShortLinks, short_id
+from .shortlinks import MAX_SHORT, SHORTDEL_SKEW, ShortLinks, short_id
 from .store import CHANGED_EVERY
 from .wire import b64d, blob_id, canonical_id, verify
 
@@ -302,7 +302,8 @@ class Endpoints:
         return web.Response(body=row[1], content_type="application/octet-stream", headers={"Cache-Control": "no-store"})
 
     async def put_short(self, request: web.Request) -> web.Response:
-        """A new short link for the project X-Project, signed by its owner or a personal link (X-Sig)."""
+        """A new short link for the project X-Project, signed by its owner (X-Sig): only owners make them,
+        for any of the project's links (a personal link's holder sends their own link, if anything)."""
         sid, shorts = self._short_request(request)
         project = request.headers.get("X-Project", "")
         if not canonical_id(project):
@@ -311,30 +312,38 @@ class Endpoints:
             raise web.HTTPRequestEntityTooLarge(max_size=MAX_SHORT, actual_size=request.content_length or 0)
         data = await request.read()
         sig = x_sig(request)
-        who = signer(project, f"short:{sid}:".encode() + data, sig)
-        if len(data) > MAX_SHORT or who is None or who in await self.store.revoked(project):
+        if len(data) > MAX_SHORT or signer(project, f"short:{sid}:".encode() + data, sig) != "owner":
             raise web.HTTPForbidden(text="bad signature")
         if await self.store.deleted(project):
             return web.json_response({"code": "deleted"}, status=410)
         if await self.store.owner_of(project) is None:  # not kept here: nothing to link to
             # where only projects made with a creation code are kept, waiting won't help: say so
             return web.json_response({"code": "unknown-project" if self.policy.anyone_creates() else "needs-code"}, status=404)
-        stored = await shorts.put(sid, project, data, who)
+        stored = await shorts.put(sid, project, data, "owner")
         if stored == "full":
             return web.json_response({"code": "short-full"}, status=507)
         return web.Response(status=201) if stored == "ok" else web.Response(status=409)
 
     async def delete_short(self, request: web.Request) -> web.Response:
-        """Delete a short link: signed by the project's owner, or by whoever made it."""
+        """Delete a short link (a revoked personal link's): signed by the project's owner."""
         sid, shorts = self._short_request(request)
-        row = await shorts.made_by(sid)
+        row = await shorts.get(sid)
         if row is None:
             return web.Response(status=204)
-        project, maker = row
-        who = signer(project, f"shortdel:{sid}".encode(), x_sig(request))
-        if who is None or (who != "owner" and who != maker):
+        if signer(row[0], f"shortdel:{sid}".encode(), x_sig(request)) != "owner":
             raise web.HTTPForbidden(text="bad signature")
         await shorts.delete(sid)
+        return web.Response(status=204)
+
+    async def delete_shorts(self, request: web.Request) -> web.Response:
+        """Delete all of the project X-Project's short links, signed by its owner: a signature of
+        "shortdel:all:" ‖ X-At (the time, in seconds), so a request seen once can't be sent again later."""
+        project, at = request.headers.get("X-Project", ""), request.headers.get("X-At", "")
+        if not canonical_id(project) or not at.isdigit():
+            raise web.HTTPBadRequest()
+        if abs(time.time() - int(at)) > SHORTDEL_SKEW or signer(project, f"shortdel:all:{at}".encode(), x_sig(request)) != "owner":
+            raise web.HTTPForbidden(text="bad signature")
+        await ShortLinks(self.store.db).delete_all(project)
         return web.Response(status=204)
 
     async def changes(self, request: web.Request) -> web.Response:
@@ -397,7 +406,7 @@ async def headers(request: web.Request, handler):
             # upload of 50 MB, say), alive until the garbage collector finds the cycle.
             resp = e.with_traceback(None)
     resp.headers["Access-Control-Allow-Origin"] = "*"  # sync data is ciphertext; keys never leave the page
-    resp.headers["Access-Control-Allow-Headers"] = "X-Sig, X-Seq, X-Create-Code, X-Kind, X-Only-Output, X-TeXLoom, X-Project, Content-Type"
+    resp.headers["Access-Control-Allow-Headers"] = "X-Sig, X-Seq, X-Create-Code, X-Kind, X-Only-Output, X-TeXLoom, X-Project, X-At, Content-Type"
     resp.headers["Access-Control-Expose-Headers"] = "X-Seq"  # project lists kept on several servers are read and written from any page
     resp.headers["Access-Control-Allow-Methods"] = "GET, PUT, POST, DELETE, OPTIONS"
     resp.headers["X-Content-Type-Options"] = "nosniff"

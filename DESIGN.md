@@ -95,10 +95,14 @@ while it shows the PDF tab or a popped-out window, and only the newest, and read
   code: a copy of the database opens nothing without guessing codes at Argon2id's cost each. The salt
   is the same everywhere, so a server can change its address and keep its links; one guess still
   tests every entry at once, which 70 bits and Argon2id's cost leave far out of reach. Making one
-  (`PUT /api/short/<id>`, `X-Project`, `X-Sig` = a signature of `"short:<id>:" ‖ sealed` by the owner
-  or a personal key not revoked) needs a project the server keeps; whoever made it, or the owner,
-  deletes it (`DELETE`, a signature of `"shortdel:<id>"`); deleting the project deletes its short links.
-  Deleting one doesn't take back access from whoever opened it: revoking or new keys does.
+  (`PUT /api/short/<id>`, `X-Project`, `X-Sig` = a signature of `"short:<id>:" ‖ sealed` by the owner:
+  only owners make them, for any of the project's links) needs a project the server keeps (where only
+  projects made with a creation code are kept, one without is told `needs-code`). The owner deletes
+  one (`DELETE /api/short/<id>`, a signature of `"shortdel:<id>"`: a revoked personal link's) or, as
+  Share's Delete does, all of the project's at once, whichever owner made them (`DELETE /api/short`,
+  `X-Project`, `X-At` = the time, `X-Sig` = a signature of `"shortdel:all:<X-At>"`, refused more than
+  ten minutes off, so it can't be replayed later); deleting the project deletes its short links.
+  Deleting them doesn't take back access from whoever opened one: revoking or new keys does.
 - Every stored update is `sign(seed, "upd:" ‖ ciphertext)`. The server and peers
   reject unsigned writes. Without `w`, the editor is read-only.
 - **Personal edit links:** `#p=<id>&k=<aes key>&m=<personal seed>&g=<grant>&n=<name>`, where

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Short links in the web app (web/src/shortlinks.ts), in headless Chromium: Share makes one for a
 link when asked (the full link stays), it opens the project in another browser with the same
-access, from the address or pasted on the start page; Delete makes it stop opening; and revoking a
-personal link deletes its short link.
+access, from the address or pasted on the start page; Delete makes every short link to the project stop
+opening; revoking a personal link deletes its short link; and only owners get the Short link button.
 
     cd web && npm run build && cd ..
     uv run --extra server --with playwright python scripts/check_web_shortlinks.py
@@ -74,11 +74,19 @@ def main() -> None:
         s.check("pasted on the start page, it opens too", other.evaluate("() => __texloom.r.keys.project") == project)
         other.close()
 
-        # Delete: it stops opening
+        # Delete: every short link to the project stops opening, the template link's too
+        template = dlg.locator("details.template-link")
+        template.locator("summary").click()
+        template.locator("button", has_text="Short link").click()
+        template.locator(".short-link input").wait_for(timeout=30000)
+        template_short = template.locator(".short-link input").input_value()
+        read.locator("summary").click()
         answers.append(True)
         read.locator(".short-link button", has_text="Delete").click()
         read.locator("button", has_text="Short link").wait_for(timeout=30000)
         s.check("Delete takes the short link away, and offers to make one again", read.locator(".short-link input").count() == 0)
+        s.check("the template link's short link goes too", template.locator(".short-link input").count() == 0
+                and template.locator("button", has_text="Short link").count() == 1)
         other = s.page()
         said: list[str] = []
         other.on("dialog", lambda d: (said.append(d.message), d.accept()))
@@ -86,6 +94,14 @@ def main() -> None:
         other.wait_for_selector("#openlink", timeout=60000)
         other.wait_for_timeout(500)
         s.check("a deleted short link says it doesn't work, and the start page opens", any("doesn’t work" in m for m in said), str(said))
+        other.close()
+        other = s.page()
+        said = []
+        other.on("dialog", lambda d: (said.append(d.message), d.accept()))
+        other.goto(template_short)
+        other.wait_for_selector("#openlink", timeout=60000)
+        other.wait_for_timeout(500)
+        s.check("nor does the template link's", any("doesn’t work" in m for m in said), str(said))
         other.close()
 
         # a personal link's short link goes when the link is revoked
@@ -110,6 +126,22 @@ def main() -> None:
         other.wait_for_selector("#openlink", timeout=60000)
         other.wait_for_timeout(500)
         s.check("revoking the personal link deleted its short link", any("doesn’t work" in m for m in said), str(said))
+        other.close()
+
+        # only owners make short links: someone with a personal link gets no Short link button
+        owner.locator("input[aria-label='Name for the personal link']").fill("Bob")
+        owner.locator("button", has_text="Create link").click()
+        bob = next(v for v in (i.input_value() for i in owner.locator("input").all()) if "&m=" in v)
+        other = s.page()
+        other.goto(bob)
+        started(other)
+        other.locator("header button:visible", has_text="Share").first.click()
+        theirs = other.locator("dialog[open]")
+        theirs.wait_for(timeout=5000)
+        theirs.locator("details.own-link summary").click()
+        s.check("someone with a personal link gets no Short link button", other.evaluate("() => __texloom.r.keys.writable")
+                and theirs.locator("button", has_text="Short link").count() == 0)
+        other.close()
         s.check("no alerts in the owner's page", not alerts, str(alerts))
         s.done()
 

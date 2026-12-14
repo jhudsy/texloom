@@ -52,7 +52,7 @@ const why = (status: number, code?: string) =>
 /** The short link made on this device for `link`, if any. */
 export const shortLinkFor = (link: string): string | null => made()[link] ?? null
 
-/** A short link for `link` (a link to `keys`' project), signed with `keys`, which must be able to sign. */
+/** A short link for `link` (a link to `keys`' project), signed with `keys`, which must be the owner's. */
 export async function makeShortLink(keys: Keys, link: string): Promise<string> {
   const { server, fragment } = split(link)
   const code = newCode()
@@ -66,7 +66,7 @@ export async function makeShortLink(keys: Keys, link: string): Promise<string> {
   return short
 }
 
-/** Delete the short link made here for `link`: it no longer opens (whoever opened it keeps their access). */
+/** Delete the short link made here for `link` (a personal link being revoked): it no longer opens. Owner only. */
 export async function deleteShortLink(keys: Keys, link: string): Promise<void> {
   const short = shortLinkFor(link)
   if (!short) return
@@ -74,9 +74,22 @@ export async function deleteShortLink(keys: Keys, link: string): Promise<void> {
   const { id } = await derive(code)
   const res = await fetch(`${server}/api/short/${id}`, { method: 'DELETE', headers: { 'X-Sig': b64e(keys.sign(`shortdel:${id}`, new Uint8Array())) } })
   if (!res.ok) throw new Error(why(res.status))
-  const rest = made()
-  delete rest[link]
-  writeJson(MADE, rest)
+  forget((l) => l === link)
+}
+
+/** Delete every short link to `keys`' project on `server`, whoever of its owners made them: none of them opens any more
+ *  (whoever opened one keeps their access: they use the full link). Owner only. */
+export async function deleteAllShortLinks(keys: Keys, server: string): Promise<void> {
+  const at = String(Math.floor(Date.now() / 1000)) // signed: a request seen once can't be sent again later
+  const res = await fetch(`${server}/api/short`, { method: 'DELETE',
+    headers: { 'X-Project': keys.project, 'X-At': at, 'X-Sig': b64e(keys.sign(`shortdel:all:${at}`, new Uint8Array())) } })
+  if (!res.ok) throw new Error(why(res.status))
+  forget((l) => { const { server: s, fragment } = split(l); return s === server && new URLSearchParams(fragment).get('p') === keys.project })
+}
+
+/** Drop the short links this device made for the full links `gone` picks. */
+function forget(gone: (link: string) => boolean) {
+  writeJson(MADE, Object.fromEntries(Object.entries(made()).filter(([link]) => !gone(link))))
 }
 
 /** The full link's fragment (its keys) that a short link's code on `server` stands for. */
