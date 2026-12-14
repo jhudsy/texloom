@@ -28,6 +28,8 @@ MAIN = "\\documentclass{article}\n\\begin{document}\n\\input{intro}\nHello.\n\\e
 
 
 def main() -> int:
+    if base := os.environ.get("CHECK_DIR"):
+        Path(base).mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix="takeover-", dir=os.environ.get("CHECK_DIR")))
     with server("takeover") as srv:
         a = Computer("a", "unix", tmp)
