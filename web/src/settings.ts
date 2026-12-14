@@ -251,6 +251,7 @@ export async function settingsDialog(r: Replica, link: (write: boolean) => strin
           ...([['standard', t('Standard')], ['vim', 'Vim'], ['emacs', 'Emacs']] as [KeyMode, string][])
             .map(([v, label]) => h('option', { value: v, selected: keyMode.mode() === v }, label)))),
       keysNote(keysNoteEl),
+      h('p', {}, h('button', { onclick: () => { dlg.close(); showShortcuts() } }, t('Keyboard shortcuts'))),
     ] },
     storage: { label: t('Sync & storage'), body: () => [
       h('h4', {}, t('Syncing'), h('small', { class: 'muted' }, ' — ' + t('only on this device'))),
@@ -330,7 +331,6 @@ export async function settingsDialog(r: Replica, link: (write: boolean) => strin
     h('h3', {}, t('Settings')),
     h('div', { class: 'tabbox' }, h('div', { class: 'tablist', role: 'tablist', 'aria-orientation': 'vertical' }, ...buttons), panel),
     h('div', { class: 'row end foot' }, sourceNote(), h('span', { class: 'spacer' }),
-      h('button', { onclick: () => { dlg.close(); showShortcuts() } }, t('Keyboard shortcuts')),
       h('button', { class: 'primary', onclick: () => dlg.close() }, t('Done'))),
   )
   show(current)

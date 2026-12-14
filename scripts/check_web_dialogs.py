@@ -175,12 +175,13 @@ def main() -> None:
         page.wait_for_timeout(300)
         s.check("Done closes it", page.locator("dialog.shortcuts[open]").count() == 0)
         page.locator("button.gearbtn").click()
+        page.locator("dialog[open] [role=tab]", has_text="Editor").click()  # (beside the Keys choice)
         page.locator("dialog[open] button", has_text="Keyboard shortcuts").click()
         try:
             short.wait_for(timeout=3000)
         except Exception:  # noqa: BLE001
             pass
-        s.check("and Settings → Keyboard shortcuts opens it too", short.count() == 1)
+        s.check("and Settings ▸ Editor ▸ Keyboard shortcuts opens it too", short.count() == 1)
 
         # a project's first-time setup: only Start closes it (Escape looked like skipping its choices, which it kept)
         from texloom.crypto import Keys
