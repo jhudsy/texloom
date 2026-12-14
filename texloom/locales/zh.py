@@ -534,4 +534,11 @@ CATALOG: dict[str, str | tuple[str, str] | dict[str, str]] = {
     'full control: keep it to yourself': '完全控制权：请自己保管',
     'Personal edit links': '个人编辑链接',
     'To shut someone out completely, revoke their link and move the project to new keys.': '要完全阻止某人访问，请撤销其链接并将项目迁移到新密钥。',
+    'Comparing the folder with the project…': '正在将文件夹与项目比较…',
+    '{d} holds another project’s files: few of this project’s are in it. Choose a new or empty folder.': '{d} 中是另一个项目的文件：本项目的文件很少在其中。请选择一个新的或空的文件夹。',
+    'A browser keeps {d} in sync with this project. TeXLoom will keep it in sync instead, and the browser stops syncing it.': '一个浏览器正在将 {d} 与此项目同步。今后将由 TeXLoom 同步它，浏览器会停止同步。',
+    '{n} files in the folder aren’t as in the project. The folder’s versions are kept, as when the browser syncs it; the project’s stay in History:': {'other': '文件夹中有 {n} 个文件与项目不同。将保留文件夹中的版本（与浏览器同步时相同）；项目中的版本保留在“历史”中：'},
+    '{n} of the project’s files aren’t in the folder: they’re written there.': {'other': '项目中有 {n} 个文件不在文件夹中：将写入文件夹。'},
+    '{n} files in the folder aren’t in the project yet: they’re added.': {'other': '文件夹中有 {n} 个文件尚不在项目中：将添加到项目。'},
+    'Sync it here': '在此同步',
 }

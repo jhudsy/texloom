@@ -15,14 +15,14 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtCore import Qt
 
 from . import listsync
-from .cli import clone_project, new_project, peek, server_info
+from .cli import browser_folder, clone_project, compare_folder, new_project, peek, server_info
 from .config import load, load_config, update_config
 from .crypto import Keys
 from .daemon import FolderProblem
 from .i18n import _, ngettext
 from .paths import state_dir, write_json
 from .gitsync import clone, repo_name
-from .ui import AMBER, Dialog, Disclosure, Engine, default_parent, folder_of, in_background, note, open_path, red, server_choices, slug, warn
+from .ui import AMBER, Dialog, Disclosure, Engine, attach, default_parent, folder_of, in_background, note, open_path, over, red, server_choices, slug, warn
 
 
 def issued_file(d: Path) -> Path:
@@ -232,7 +232,9 @@ class JoinDialog(Dialog):
     def choose(self) -> None:
         start = str(Path(self.folder.text()).parent if self.folder.text() else default_parent())
         d = QtWidgets.QFileDialog.getExistingDirectory(self, _("Put the project in…"), start)
-        if d:
+        if d and browser_folder(Path(d)):  # a folder a browser syncs: that one, taken over (do_join)
+            self.folder.setText(d)
+        elif d:
             name = Path(self.folder.text()).name if self.folder.text() else slug(self.info["name"] if self.info else "project")
             self.folder.setText(str(Path(d) / name))
 
@@ -284,14 +286,55 @@ class JoinDialog(Dialog):
         if not d.is_absolute():
             d = default_parent() / d
         if d.exists() and (not d.is_dir() or any(d.iterdir())):
-            warn(self, _("Join"), _("{d} isn't empty. Choose a new or empty folder.", d=d))
+            if not browser_folder(d):
+                warn(self, _("Join"), _("{d} isn't empty. Choose a new or empty folder.", d=d))
+                return
+            # a folder a browser syncs with the project (Sync to a folder… in the web app): this
+            # computer can sync it instead, once it's clear what that does to its files
+            self.join.setEnabled(False)
+            self.what.setText(_("Comparing the folder with the project…"))
+            self.engine.submit(compare_folder(self.link.text().strip(), d), lambda found, err: self.compared(d, found, err))
             return
+        self.start_join(d)
+
+    def compared(self, d: Path, found: dict | None, err) -> None:
+        self.join.setEnabled(True)
+        if err or found is None:
+            self.what.setText(red(_("Couldn’t join: {err}", err=err)))
+            return
+        self.what.setText("")
+        if found["files"] and found["found"] * 2 < found["files"]:  # (the browser's own test of its folder)
+            warn(self, _("Join"), _("{d} holds another project’s files: few of this project’s are in it. Choose a new or empty folder.", d=d))
+            return
+        text = _("A browser keeps {d} in sync with this project. TeXLoom will keep it in sync instead, and the browser stops syncing it.", d=d)
+        # file names come from collaborators: the message is plain text, never markup
+        if differ := found["differ"]:
+            text += "\n\n" + ngettext(len(differ), "{n} file in the folder isn’t as in the project. The folder’s version is kept, as when the browser syncs it; the project’s stays in History:",
+                                        "{n} files in the folder aren’t as in the project. The folder’s versions are kept, as when the browser syncs it; the project’s stay in History:", n=len(differ))
+            text += "\n" + "\n".join(differ[:10]) + ("\n…" if len(differ) > 10 else "")
+        if missing := found["files"] - found["found"]:
+            text += "\n\n" + ngettext(missing, "{n} of the project’s files isn’t in the folder: it’s written there.",
+                                        "{n} of the project’s files aren’t in the folder: they’re written there.", n=missing)
+        if extra := found["extra"]:
+            text += "\n\n" + ngettext(len(extra), "{n} file in the folder isn’t in the project yet: it’s added.",
+                                        "{n} files in the folder aren’t in the project yet: they’re added.", n=len(extra))
+        box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Question, _("Join"), text, QtWidgets.QMessageBox.NoButton, over(self))
+        box.setTextFormat(Qt.PlainText)
+        yes = box.addButton(_("Sync it here"), QtWidgets.QMessageBox.AcceptRole)
+        no = box.addButton(QtWidgets.QMessageBox.Cancel)
+        box.setDefaultButton(yes)
+        box.setEscapeButton(no)
+        attach(box).exec()
+        if box.clickedButton() is yes:
+            self.start_join(d, takeover=True)
+
+    def start_join(self, d: Path, takeover: bool = False) -> None:
         self.join.setEnabled(False)
         self.what.setText(_("Downloading the project…"))
         link, compile_ = self.link.text().strip(), self.compile.isChecked()
 
         async def go():
-            await clone_project(link, d)
+            await clone_project(link, d, takeover)
             if compile_:
                 update_config(d, compile=True)
 

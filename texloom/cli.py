@@ -214,15 +214,92 @@ def comments_command(a: argparse.Namespace) -> None:
     print("Replied." if act == "reply" else "Resolved.")
 
 
-async def clone_project(link: str, d: Path) -> None:
-    """Check a project out into a new or empty folder, and add it to the folder list."""
+BROWSER_LINKS = ".texloom-browser"  # where a browser marks a folder it syncs (LINK_DIR in web/src/foldersync.ts)
+
+
+def browser_folder(d: Path) -> bool:
+    """A folder a browser keeps in sync with a project (the web app's Sync to a folder…) and no
+    texloom helper does: one the app can take over (clone_project with takeover)."""
+    return d.is_dir() and (d / BROWSER_LINKS).is_dir() and not config_path(d).exists()
+
+
+async def compare_folder(link: str, d: Path, timeout: float = 15) -> dict:
+    """How a browser's folder compares with the project, before taking it over (nothing is kept):
+    "found" of the project's "files" are in it; "differ", those whose content isn't the project's
+    (from then on the folder's version is the project's, as when the browser syncs it); "extra",
+    the folder's files the project hasn't (they're added)."""
+    import tempfile
+
+    from .folder import project_files
+    from .folderrules import as_text, lf
+    keys, server = Keys.from_link(link)
+    with tempfile.TemporaryDirectory(prefix="texloom-compare-") as tmp:
+        r = Replica(Path(tmp), keys, server)
+        task = asyncio.create_task(r.run())
+        try:
+            await asyncio.wait_for(r.synced.wait(), timeout)
+        except TimeoutError:
+            raise FolderProblem(f"couldn't reach {server}") from None
+        finally:
+            task.cancel()
+        texts = {rel: str(yt).replace("\r", "") for rel, yt in r.files.items()}
+        blobs = {rel: info.get("h") for rel, info in r.bin.items() if isinstance(info, dict)}
+        main = str(r.meta.get("main") or "main.tex")
+    disk = set(project_files(d, main))
+    found, differ = 0, []
+    for rel in sorted({*texts, *blobs}):
+        if rel not in disk:
+            continue
+        found += 1
+        try:
+            data = (d / rel).read_bytes()
+        except OSError:
+            differ.append(rel)
+            continue
+        if rel in texts:
+            text = as_text(rel, data)
+            same = text is not None and lf(text) == texts[rel]
+        else:
+            same = keys.blob_id(data) == blobs[rel]
+        if not same:
+            differ.append(rel)
+    return {"files": len(texts) + len(blobs), "found": found, "differ": differ,
+            "extra": sorted(disk - set(texts) - set(blobs))}
+
+
+async def clone_project(link: str, d: Path, takeover: bool = False) -> None:
+    """Check a project out into a new or empty folder, and add it to the folder list. `takeover`:
+    or into a folder a browser syncs with it (browser_folder), which this computer then syncs
+    instead: its files, where they differ, are taken as edits (the browser's rule too), and the
+    browser stops syncing it once it sees the folder's .texloom."""
     Keys.from_link(link)  # a usable link?
-    if d.exists() and (not d.is_dir() or any(d.iterdir())):
+    if d.exists() and (not d.is_dir() or any(d.iterdir())) and not (takeover and browser_folder(d)):
         raise FolderProblem(f"{d} is not empty: choose a new or empty folder")
     d.mkdir(parents=True, exist_ok=True)
     save(d, link)
+    if takeover:
+        await download(d)
     await run(d, False, once=True)
     registry.add(d)
+
+
+async def download(d: Path, timeout: float = 30) -> None:
+    """Fetch the project into the folder's local copy, without touching the folder. Its first sync
+    then reads files that differ from the project as edits to them: from a copy still empty, each
+    would be a second copy of the file, and either could be dropped for the other."""
+    keys, server = load(d)
+    r = Replica(state_dir(d), keys, server)
+    task = asyncio.create_task(r.run())
+    try:
+        await asyncio.wait_for(r.synced.wait(), timeout)
+    except TimeoutError:
+        raise FolderProblem(f"couldn't reach {server}") from None
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    if r.deleted_at is not None:
+        raise FolderProblem("the owner deleted this project for everyone")
+    r.save()
 
 
 async def refuse_if_private(server: str, code: str) -> dict:

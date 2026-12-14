@@ -534,4 +534,11 @@ CATALOG: dict[str, str | tuple[str, str] | dict[str, str]] = {
     'full control: keep it to yourself': 'controle total: guarde-o para você',
     'Personal edit links': 'Links pessoais de edição',
     'To shut someone out completely, revoke their link and move the project to new keys.': 'Para excluir alguém completamente, revogue o link dessa pessoa e mova o projeto para novas chaves.',
+    'Comparing the folder with the project…': 'Comparando a pasta com o projeto…',
+    '{d} holds another project’s files: few of this project’s are in it. Choose a new or empty folder.': '{d} contém arquivos de outro projeto: poucos deste projeto estão nela. Escolha uma pasta nova ou vazia.',
+    'A browser keeps {d} in sync with this project. TeXLoom will keep it in sync instead, and the browser stops syncing it.': 'Um navegador mantém {d} sincronizada com este projeto. O TeXLoom passará a sincronizá-la, e o navegador deixa de fazê-lo.',
+    '{n} files in the folder aren’t as in the project. The folder’s versions are kept, as when the browser syncs it; the project’s stay in History:': ('{n} arquivo da pasta difere do projeto. A versão da pasta é mantida, como quando o navegador a sincroniza; a do projeto fica no histórico:', '{n} arquivos da pasta diferem do projeto. As versões da pasta são mantidas, como quando o navegador a sincroniza; as do projeto ficam no histórico:'),
+    '{n} of the project’s files aren’t in the folder: they’re written there.': ('{n} arquivo do projeto não está na pasta: ele é gravado lá.', '{n} arquivos do projeto não estão na pasta: eles são gravados lá.'),
+    '{n} files in the folder aren’t in the project yet: they’re added.': ('{n} arquivo da pasta ainda não está no projeto: ele é adicionado.', '{n} arquivos da pasta ainda não estão no projeto: eles são adicionados.'),
+    'Sync it here': 'Sincronizar aqui',
 }

@@ -617,4 +617,11 @@ CATALOG: dict[str, str | tuple[str, str] | dict[str, str]] = {
     'full control: keep it to yourself': 'contrôle total\xa0: gardez-le pour vous',
     'Personal edit links': 'Liens de modification personnels',
     'To shut someone out completely, revoke their link and move the project to new keys.': 'Pour exclure complètement quelqu’un, révoquez son lien et déplacez le projet vers de nouvelles clés.',
+    'Comparing the folder with the project…': 'Comparaison du dossier avec le projet…',
+    '{d} holds another project’s files: few of this project’s are in it. Choose a new or empty folder.': '{d} contient les fichiers d’un autre projet\xa0: peu de ceux de ce projet s’y trouvent. Choisissez un dossier nouveau ou vide.',
+    'A browser keeps {d} in sync with this project. TeXLoom will keep it in sync instead, and the browser stops syncing it.': 'Un navigateur synchronise {d} avec ce projet. TeXLoom le synchronisera à sa place, et le navigateur cesse de le faire.',
+    '{n} files in the folder aren’t as in the project. The folder’s versions are kept, as when the browser syncs it; the project’s stay in History:': ('{n} fichier du dossier diffère du projet. La version du dossier est conservée, comme lors de la synchronisation par le navigateur\xa0; celle du projet reste dans l’historique\xa0:', '{n} fichiers du dossier diffèrent du projet. Les versions du dossier sont conservées, comme lors de la synchronisation par le navigateur\xa0; celles du projet restent dans l’historique\xa0:'),
+    '{n} of the project’s files aren’t in the folder: they’re written there.': ('{n} fichier du projet n’est pas dans le dossier\xa0: il y est écrit.', '{n} fichiers du projet ne sont pas dans le dossier\xa0: ils y sont écrits.'),
+    '{n} files in the folder aren’t in the project yet: they’re added.': ('{n} fichier du dossier n’est pas encore dans le projet\xa0: il est ajouté.', '{n} fichiers du dossier ne sont pas encore dans le projet\xa0: ils sont ajoutés.'),
+    'Sync it here': 'Le synchroniser ici',
 }

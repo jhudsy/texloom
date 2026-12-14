@@ -534,4 +534,11 @@ CATALOG: dict[str, str | tuple[str, str] | dict[str, str]] = {
     'full control: keep it to yourself': 'control total: guárdelo para usted',
     'Personal edit links': 'Enlaces personales de edición',
     'To shut someone out completely, revoke their link and move the project to new keys.': 'Para excluir por completo a alguien, revoca su enlace y mueve el proyecto a claves nuevas.',
+    'Comparing the folder with the project…': 'Comparando la carpeta con el proyecto…',
+    '{d} holds another project’s files: few of this project’s are in it. Choose a new or empty folder.': '{d} contiene archivos de otro proyecto: hay pocos de este. Elige una carpeta nueva o vacía.',
+    'A browser keeps {d} in sync with this project. TeXLoom will keep it in sync instead, and the browser stops syncing it.': 'Un navegador mantiene {d} sincronizada con este proyecto. TeXLoom la sincronizará en su lugar, y el navegador deja de hacerlo.',
+    '{n} files in the folder aren’t as in the project. The folder’s versions are kept, as when the browser syncs it; the project’s stay in History:': ('{n} archivo de la carpeta no coincide con el proyecto. Se conserva la versión de la carpeta, como cuando la sincroniza el navegador; la del proyecto queda en el historial:', '{n} archivos de la carpeta no coinciden con el proyecto. Se conservan las versiones de la carpeta, como cuando la sincroniza el navegador; las del proyecto quedan en el historial:'),
+    '{n} of the project’s files aren’t in the folder: they’re written there.': ('{n} archivo del proyecto no está en la carpeta: se escribe allí.', '{n} archivos del proyecto no están en la carpeta: se escriben allí.'),
+    '{n} files in the folder aren’t in the project yet: they’re added.': ('{n} archivo de la carpeta aún no está en el proyecto: se añade.', '{n} archivos de la carpeta aún no están en el proyecto: se añaden.'),
+    'Sync it here': 'Sincronizar aquí',
 }
