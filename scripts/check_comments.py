@@ -102,6 +102,7 @@ class Client:
     """The editor's side of a language server's stdio."""
     def __init__(self, proc: subprocess.Popen):
         self.proc, self.n, self.notes, self.waiting = proc, 0, [], {}
+        self.choose: str | None = None  # the button the person picks when asked (window/showMessageRequest)
         self.reader = asyncio.get_running_loop().run_in_executor(None, self._read)
         self.loop = asyncio.get_running_loop()
 
@@ -120,9 +121,12 @@ class Client:
             self.loop.call_soon_threadsafe(self._got, msg)
 
     def _got(self, m: dict) -> None:
-        if "method" in m and "id" in m:  # a request to us (showDocument)
+        if "method" in m and "id" in m:  # a request to us (showDocument, or a question with buttons)
             self.notes.append(m)
-            self.write({"id": m["id"], "result": {"success": True}})
+            if m["method"] == "window/showMessageRequest":
+                self.write({"id": m["id"], "result": {"title": self.choose} if self.choose else None})
+            else:
+                self.write({"id": m["id"], "result": {"success": True}})
         elif "method" in m:
             self.notes.append(m)
         elif m.get("id") in self.waiting:
@@ -178,7 +182,8 @@ async def language_server(url: str, tmp: Path, tasks: list) -> None:
         check("and nothing where there is no comment", res.get("result") is None, res)
         res = await c.call("textDocument/codeAction", {"textDocument": {"uri": uri}, "range": mine["range"], "context": {"diagnostics": []}})
         titles = [a["title"] for a in res["result"]]
-        check("code actions: resolve, and open the Review tab", any("resolve" in t for t in titles) and any("Review tab" in t for t in titles), titles)
+        check("code actions: resolve, delete, and open the Review tab", any("resolve" in t for t in titles) and any("delete" in t and "for everyone" in t for t in titles)
+              and any("Review tab" in t for t in titles), titles)
 
         res = await c.call("workspace/executeCommand", {"command": "texloom.reply", "arguments": [typo, "Fixed, thanks"]})
         ok_reply = await until(lambda: any(rp.text == "Fixed, thanks" and rp.by == "Dana" for x in read(web, True) if x.id == typo for rp in x.replies), 20)
@@ -258,6 +263,29 @@ async def language_server(url: str, tmp: Path, tasks: list) -> None:
         res = await c.call("workspace/executeCommand", {"command": "texloom.openReview", "arguments": []})
         shown = [n for n in c.notes if n.get("method") == "window/showDocument"]
         check("open in the browser asks the editor to show the Review tab's link", shown and "tab=review" in shown[-1]["params"]["uri"] and "#" in shown[-1]["params"]["uri"], c.notes[-3:])
+
+        # deleting: the editor is asked first, unless it has asked already (VS Code's extension)
+        first, third = (next(x.id for x in read(web) if x.text == f"About {w}?") for w in ("First", "Third"))
+        asked = lambda: [n for n in c.notes if n.get("method") == "window/showMessageRequest"]  # noqa: E731
+        c.choose = "Cancel"
+        res = await c.call("workspace/executeCommand", {"command": "texloom.delete", "arguments": [first]})
+        check("delete asks first, naming whose comment it is", asked() and "Alice’s comment" in asked()[-1]["params"]["message"], asked())
+        check("and nothing is deleted when the answer is Cancel", res.get("result") == {"deleted": False} and any(x.id == first for x in read(web)), res)
+        c.choose = None
+        res = await c.call("workspace/executeCommand", {"command": "texloom.delete", "arguments": [first]})
+        check("nor when the question is dismissed", res.get("result") == {"deleted": False} and any(x.id == first for x in read(web)), res)
+        c.choose = "Delete for everyone"
+        res = await c.call("workspace/executeCommand", {"command": "texloom.delete", "arguments": [first]})
+        gone = await until(lambda: not any(x.id == first for x in read(web, True)), 20)
+        check("Delete for everyone deletes it, for the collaborator too", res.get("result") == {"deleted": True} and gone, res)
+        n = len(asked())
+        res = await c.call("workspace/executeCommand", {"command": "texloom.delete", "arguments": [third, True]})
+        gone = await until(lambda: not any(x.id == third for x in read(web, True)), 20)
+        check("an editor that asked already isn't asked again", res.get("result") == {"deleted": True} and gone and len(asked()) == n, res)
+        left = await until(lambda: not any(d["code"] in (first, third) for d in c.diagnostics(uri) or []), 10)
+        check("deleted comments leave the editor", left, c.diagnostics(uri))
+        res = await c.call("workspace/executeCommand", {"command": "texloom.delete", "arguments": [first, True]})
+        check("deleting one that's gone is an error", "error" in res and "no comment with id" in json.dumps(res), res)
 
         res = await c.call("workspace/executeCommand", {"command": "texloom.resolve", "arguments": ["no-such-id"]})
         check("an unknown id is an error, said to the person", "error" in res and any(n.get("method") == "window/showMessage" for n in c.notes), res)

@@ -10,7 +10,9 @@ comments arrive while it runs and it works beside the app. What it offers:
   a comment; Hint: a suggested change), with the author (✓: a personal link vouches for the name);
 - hover: the whole thread;
 - code actions: Resolve, and Open in the browser's Review tab;
-- commands: texloom.resolve [id], texloom.reply [id, text] and texloom.addComment [uri, range, text]
+- commands: texloom.resolve [id], texloom.reply [id, text], texloom.addComment [uri, range, text] and
+  texloom.delete [id, confirmed]: deleting asks the editor first (window/showMessageRequest) unless the
+  editor has asked already (VS Code's extension, in a dialog of its own)
   (an editor that can ask for text, such as the VS Code extension), texloom.openReview [];
 - in a folder with a read-only link, a warning the first time a file is edited (the edit isn't shared);
 - for the VS Code extension: the request texloom/comments {uri} (a file's comments with their
@@ -32,7 +34,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
-from .comments import Comment, add, author, md, names_of_me, plain_name, read, reply, resolve
+from .comments import Comment, add, author, delete, md, names_of_me, plain_name, read, reply, resolve
 from .config import browser_link, config_path, load, load_config, side_replica
 from .listsync import name_in, names_in
 from .replica import Replica
@@ -43,7 +45,7 @@ log = logging.getLogger("texloom")
 QUIET = 0.1  # seconds after a change before looking, for the rest of a burst of them to arrive
 POLL = 30  # seconds between looks when nothing says a change came (a safety net)
 SOURCE = "texloom"
-COMMANDS = ["texloom.resolve", "texloom.reply", "texloom.addComment", "texloom.openReview"]
+COMMANDS = ["texloom.resolve", "texloom.reply", "texloom.addComment", "texloom.delete", "texloom.openReview"]
 ERROR, WARNING, INFORMATION, HINT = 1, 2, 3, 4
 
 
@@ -115,13 +117,16 @@ class Lsp:
     def notify(self, method: str, params: dict) -> None:
         self.send({"method": method, "params": params})
 
-    async def ask(self, method: str, params: dict) -> object:
+    async def ask(self, method: str, params: dict, timeout: float = 30) -> object:
         """A request to the editor, and its answer."""
         n, self.next_id = self.next_id, self.next_id + 1
         fut: asyncio.Future = asyncio.get_running_loop().create_future()
         self.waiting[n] = fut
         self.send({"id": n, "method": method, "params": params})
-        return await asyncio.wait_for(fut, 30)
+        try:
+            return await asyncio.wait_for(fut, timeout)
+        finally:
+            self.waiting.pop(n, None)
 
     def message(self, text: str, kind: int = 3) -> None:
         self.notify("window/showMessage", {"type": kind, "message": text})
@@ -273,7 +278,7 @@ class Lsp:
             raise ValueError("this folder isn't a TeXLoom folder")
         await asyncio.wait_for(r.synced.wait(), 30)
         if not r.can_write:
-            raise ValueError("this folder has a read-only link: it can't comment, reply or resolve")
+            raise ValueError("this folder has a read-only link: it can't comment, reply, resolve or delete")
         result = None
         try:
             if name == "texloom.resolve":
@@ -282,6 +287,12 @@ class Lsp:
                 reply(r, str(args[0]), str(args[1]), self.name)
             elif name == "texloom.addComment":
                 result = {"id": self.new_comment(str(args[0]), args[1], str(args[2]))}
+            elif name == "texloom.delete":
+                iid = str(args[0])
+                if not (len(args) > 1 and args[1] is True) and not await self.confirm_delete(iid):
+                    return {"deleted": False}
+                delete(r, iid)
+                result = {"deleted": True}
             else:
                 raise ValueError(f"unknown command {name}")
         except KeyError as e:
@@ -290,6 +301,22 @@ class Lsp:
         self.changed.set()
         await self.settle()
         return result
+
+    async def confirm_delete(self, iid: str) -> bool:
+        """Whether the person at the editor agrees to delete a comment for everyone."""
+        assert self.replica
+        c = next((c for c in read(self.replica, include_resolved=True) if c.id == iid), None)
+        if c is None:
+            raise KeyError(iid)
+        what = "suggested change" if c.kind == "suggestion" else "comment"
+        try:
+            answer = await self.ask("window/showMessageRequest", {
+                "type": WARNING, "message": f"TeXLoom: delete {plain_name(c.by)}’s {what}, with its replies, for everyone? "
+                                            "Resolving it instead keeps the discussion in the Review tab.",
+                "actions": [{"title": "Delete for everyone"}, {"title": "Cancel"}]}, timeout=600)
+        except TimeoutError:
+            return False
+        return isinstance(answer, dict) and answer.get("title") == "Delete for everyone"
 
     def new_comment(self, uri: str, rng: dict, text: str) -> str:
         """A new comment on what `rng` covers in the editor's buffer (on its line, if it covers no text).
@@ -341,6 +368,10 @@ class Lsp:
             if c.kind == "comment" and self.replica.can_write:
                 out.append({"title": f"TeXLoom: resolve {plain_name(c.by)}’s comment", "kind": "quickfix", "diagnostics": [diag],
                             "command": {"title": "Resolve", "command": "texloom.resolve", "arguments": [c.id]}})
+            if self.replica.can_write:
+                what = "suggested change" if c.kind == "suggestion" else "comment"
+                out.append({"title": f"TeXLoom: delete {plain_name(c.by)}’s {what} for everyone…", "kind": "quickfix", "diagnostics": [diag],
+                            "command": {"title": "Delete", "command": "texloom.delete", "arguments": [c.id]}})
             out.append({"title": "TeXLoom: open the Review tab in the browser", "kind": "quickfix", "diagnostics": [diag],
                         "command": {"title": "Open", "command": "texloom.openReview", "arguments": []}})
         return out

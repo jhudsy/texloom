@@ -264,6 +264,14 @@ def resolve(r: Replica, iid: str) -> None:
     r.local_change(lambda: m.__setitem__("resolved", True))
 
 
+def delete(r: Replica, iid: str) -> None:
+    """Delete a comment or suggestion, with its replies, for everyone (the web app's ✕ in the Review tab)."""
+    review = r.doc.get("review", type=Map)
+    if not isinstance(review.get(iid), Map):
+        raise KeyError(iid)
+    r.local_change(lambda: review.pop(iid))
+
+
 async def counts(r: Replica, me: str | list[str]) -> tuple[int, list[str]]:
     """How many comments are open, and keys for the ones that mention `me` (a name, or your names: names_of_me is
     applied) (an id, with how many of its parts mention them: a new reply that does counts as new). On the sync
