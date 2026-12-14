@@ -7,7 +7,8 @@ It keeps a copy of the project of its own, as `texloom mcp` and `texloom comment
 comments arrive while it runs and it works beside the app. What it offers:
 
 - each open comment or suggestion as a diagnostic on its text (Warning: mentions you; Information:
-  a comment; Hint: a suggested change), with the author (✓: a personal link vouches for the name);
+  a comment; Hint: a suggested change), with the author (✓: a personal link vouches for the name),
+  in every file of the project that has some, open in the editor or not (its problems list shows them all);
 - hover: the whole thread;
 - code actions: Resolve, and Open in the browser's Review tab;
 - commands: texloom.resolve [id], texloom.reply [id, text], texloom.addComment [uri, range, text] and
@@ -15,8 +16,9 @@ comments arrive while it runs and it works beside the app. What it offers:
   editor has asked already (VS Code's extension, in a dialog of its own)
   (an editor that can ask for text, such as the VS Code extension), texloom.openReview [];
 - in a folder with a read-only link, a warning the first time a file is edited (the edit isn't shared);
-- for the VS Code extension: the request texloom/comments {uri} (a file's comments with their
-  ranges and threads, and whether it can take new ones) and the notification texloom/changed.
+- for the VS Code extension: the requests texloom/comments {uri} (a file's comments with their
+  ranges and threads, and whether it can take new ones) and texloom/commentedFiles (since 0.5.12: the
+  files with open comments, {uris}), and the notification texloom/changed.
 
 Where a buffer has edits that aren't saved, a comment follows its quoted text in the buffer.
 Positions are UTF-16, as LSP says by default.
@@ -94,10 +96,12 @@ who = author
 class Lsp:
     def __init__(self, folder: Path | None = None):
         self.folder = folder
+        self.named = folder  # the folder as the editor names it (not resolved: /var, not /private/var), for files it hasn't open
         self.replica: Replica | None = None
         self.name = ""
         self.my_names: list[str] = []
         self.docs: dict[str, str] = {}  # open buffers by uri
+        self.published: set[str] = set()  # the files given diagnostics, to take them away when their comments go
         self.seen: object = None
         self.changed = asyncio.Event()  # the project changed: look again at its comments
         self.tasks: list[asyncio.Task] = []
@@ -239,9 +243,31 @@ class Lsp:
         text = self.buffer(uri, rel)
         self.notify("textDocument/publishDiagnostics", {"uri": uri, "diagnostics": [self.diagnostic(c, text) for c in self.comments_in(rel)]})
 
+    def commented(self) -> list[str]:
+        """The project's files with open comments (that are in the project still)."""
+        if not self.replica:
+            return []
+        files = self.replica.files
+        return sorted({c.file for c in read(self.replica) if c.file in files})
+
+    def uri_of(self, rel: str) -> str:
+        """A project file's URI: as the editor wrote it if the file is open there."""
+        for uri in self.docs:
+            if self.rel(uri) == rel:
+                return uri
+        assert self.named
+        return (self.named / rel).as_uri()
+
     def publish_all(self) -> None:
-        for uri in list(self.docs):
+        """Diagnostics for the open files and every file with comments; none, now, for those whose comments went."""
+        uris = list(self.docs)
+        if self.folder:
+            uris += [u for u in map(self.uri_of, self.commented()) if u not in uris]
+        for uri in self.published - set(uris):
+            self.notify("textDocument/publishDiagnostics", {"uri": uri, "diagnostics": []})
+        for uri in uris:
             self.publish(uri)
+        self.published = set(uris)
 
     def thread(self, c: Comment) -> str:
         # (the comments are written by collaborators: shown as plain text, never as Markdown)
@@ -393,6 +419,7 @@ class Lsp:
                 root = (p.get("workspaceFolders") or [{}])[0].get("uri") or p.get("rootUri")
                 if root and (rp := path_of(root)):
                     self.folder = folder_of(rp)
+                    self.named = next((q for q in (rp, *rp.parents) if q.resolve() == self.folder), self.folder)
             self.start()
             return {"capabilities": {"textDocumentSync": {"openClose": True, "change": 1},
                                      "hoverProvider": True, "codeActionProvider": {"codeActionKinds": ["quickfix"]},
@@ -415,6 +442,8 @@ class Lsp:
             writable = bool(self.replica and self.replica.can_write and self.replica.deleted_at is None)
             return {"comments": [self.describe(c, text) for c in self.comments_in(rel)], "name": self.name,
                     "canWrite": writable, "canComment": writable and rel in self.replica.files}
+        if method == "texloom/commentedFiles":  # (the VS Code extension: every file's comments in its Comments panel)
+            return {"uris": [self.uri_of(rel) for rel in self.commented()] if self.folder else []}
         raise LookupError(method)
 
     def read_only_edit(self, uri: str) -> None:
@@ -438,8 +467,11 @@ class Lsp:
                 self.publish(uri)
                 self.read_only_edit(uri)
         elif method == "textDocument/didClose":
-            self.docs.pop(p["textDocument"]["uri"], None)
-            self.notify("textDocument/publishDiagnostics", {"uri": p["textDocument"]["uri"], "diagnostics": []})
+            uri = p["textDocument"]["uri"]
+            self.docs.pop(uri, None)
+            self.published.discard(uri)
+            self.notify("textDocument/publishDiagnostics", {"uri": uri, "diagnostics": []})
+            self.publish_all()  # (its comments again, from the project's text, if it has some)
         elif method == "exit":
             self.stop.set()
 

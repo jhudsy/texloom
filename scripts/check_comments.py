@@ -27,7 +27,7 @@ from checklib import PY, ROOT, background, check, home_env, server, summary, tex
 
 from pycrdt import Text  # noqa: E402
 
-from texloom.comments import add, read  # noqa: E402
+from texloom.comments import add, delete, read  # noqa: E402
 from texloom.crypto import Keys  # noqa: E402
 from texloom.mcp import Project  # noqa: E402
 from texloom.replica import Replica  # noqa: E402
@@ -249,6 +249,25 @@ async def language_server(url: str, tmp: Path, tasks: list) -> None:
         res = await c.call("texloom/comments", {"textDocument": {"uri": nuri}})
         r0 = next((y["range"] for y in res["result"]["comments"] if y["id"] == nid), None)
         check("and its range in the editor is in UTF-16", r0 == {"start": {"line": 0, "character": start16}, "end": {"line": 0, "character": start16 + 6}}, res)
+
+        # every file's comments, open in the editor or not (the problems list, and VS Code's Comments panel)
+        def since(n: int, u: str) -> list | None:  # the diagnostics for u sent after the n-th notification
+            last = [m for m in c.notes[n:] if m.get("method") == "textDocument/publishDiagnostics" and m["params"]["uri"] == u]
+            return last[-1]["params"]["diagnostics"] if last else None
+        async def commented_files() -> list:
+            return sorted((await c.call("texloom/commentedFiles", {}))["result"]["uris"])
+        n = len(c.notes)
+        c.tell("textDocument/didClose", {"textDocument": {"uri": nuri}})
+        back = await until(lambda: nid in [x["code"] for x in since(n, nuri) or []], 10)
+        check("a file closed in the editor keeps its comments as diagnostics, at the editor's path", back, c.notes[n:])
+        files = await commented_files()
+        check("texloom/commentedFiles lists the files with comments, open or not", files == sorted([uri, nuri]), files)
+        n = len(c.notes)
+        delete(web, nid)
+        cleared = await until(lambda: since(n, nuri) == [], 15)
+        check("when its last comment goes elsewhere, the closed file's diagnostics go", cleared, c.notes[n:])
+        files = await commented_files()
+        check("and it leaves texloom/commentedFiles", files == [uri], files)
 
         # a collaborator's comment shows in the editor as soon as it arrives (not at the next look on a timer)
         waits = []
