@@ -92,15 +92,20 @@ async function show(uri) {
   }
 }
 
-/** Shows the files on screen again, and every file with threads: a comment deleted or resolved
- *  while its file wasn't on screen used to stay in the Comments panel and in a tab behind. */
+/** Shows the comments of every file that has some (so the Comments panel lists them all, not just
+ *  those of the files on screen), and of the files on screen and with threads, whose comments may
+ *  have gone. An app before 0.5.12 can't list the files: then it's just those. */
 function refresh(delay = 300) {
   clearTimeout(timer)
-  timer = setTimeout(() => {
-    const uris = new Map(vscode.window.visibleTextEditors.map((e) => [e.document.uri.toString(), e.document.uri]))
-    for (const key of threads.keys()) {
-      const u = key.slice(0, key.lastIndexOf('#')) // (a # in a file's name is %23 in its URI)
-      if (!uris.has(u)) uris.set(u, vscode.Uri.parse(u))
+  timer = setTimeout(async () => {
+    const uris = new Map()
+    const add = (uri) => { const u = typeof uri === 'string' ? vscode.Uri.parse(uri) : uri; uris.set(u.toString(), u) }
+    vscode.window.visibleTextEditors.forEach((e) => add(e.document.uri))
+    for (const key of threads.keys()) add(key.slice(0, key.lastIndexOf('#'))) // (a # in a file's name is %23 in its URI)
+    if (client && style() !== 'problems') {
+      try {
+        (await client.sendRequest('texloom/commentedFiles', {})).uris.forEach(add)
+      } catch { /* an older app */ }
     }
     uris.forEach(show)
   }, delay)
