@@ -162,6 +162,9 @@ def make_app(s: Settings) -> web.Application:
     app.router.add_get("/api/list/{id}", http.get_list)
     app.router.add_put("/api/list/{id}", http.put_list)
     app.router.add_delete("/api/list/{id}", http.delete_list)
+    app.router.add_get("/api/short/{id}", http.get_short)
+    app.router.add_put("/api/short/{id}", http.put_short)
+    app.router.add_delete("/api/short/{id}", http.delete_short)
     if texlive:
         texlive.routes(app)
     app.router.add_post("/api/code", http.check_code)

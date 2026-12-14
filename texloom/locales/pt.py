@@ -79,6 +79,7 @@ CATALOG: dict[str, str | tuple[str, str] | dict[str, str]] = {
     'Put the project in…': 'Colocar o projeto em…',
     'That isn\'t a TeXLoom project link ({e}).': 'Isso não é um link de projeto do TeXLoom ({e}).',
     'Looking it up…': 'Procurando…',
+    'Opening the short link…': 'Abrindo o link curto…',
     'edit access as {member}': 'acesso de edição como {member}',
     'edit access': 'acesso de edição',
     'read-only': 'somente leitura',

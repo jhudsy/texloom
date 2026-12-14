@@ -1,4 +1,4 @@
-"""The relay's HTTP endpoints: stored files, the server's info, encrypted project lists and
+"""The relay's HTTP endpoints: stored files, the server's info, encrypted project lists, short links and
 checking a creation code; and the headers every response gets. The storage rules they follow are
 in policy.py (Policy)."""
 
@@ -21,6 +21,7 @@ from texloom.crypto import signer
 from .files import FilesError
 from .lists import MAX_LIST, RETIRED, Lists
 from .policy import UNLIMITED, KiB, MiB, Policy
+from .shortlinks import MAX_SHORT, ShortLinks, short_id
 from .store import CHANGED_EVERY
 from .wire import b64d, blob_id, canonical_id, verify
 
@@ -207,6 +208,7 @@ class Endpoints:
             "defaultAllowance": None if d == UNLIMITED else d,
             "projectMaxBytes": p.limits.project_max,
             "projectLists": p.lists is not None,
+            "shortLinks": True,
             "texlive": self.texlive.info() if self.texlive else None,
             **({"codesUrl": self.codes_url} if self.codes_url else {}),
             **({"dropboxAppKey": self.dropbox_app_key} if self.dropbox_app_key else {}),
@@ -285,6 +287,55 @@ class Endpoints:
         await lists.retire(lid)
         return web.Response(status=204)
 
+    # --- short links (see shortlinks.py) -------------------------------------------------
+    def _short_request(self, request: web.Request) -> tuple[str, ShortLinks]:
+        sid = request.match_info["id"]
+        if not short_id(sid):
+            raise web.HTTPBadRequest()
+        return sid, ShortLinks(self.store.db)
+
+    async def get_short(self, request: web.Request) -> web.Response:
+        sid, shorts = self._short_request(request)
+        row = await shorts.get(sid)
+        if row is None:
+            raise web.HTTPNotFound()
+        return web.Response(body=row[1], content_type="application/octet-stream", headers={"Cache-Control": "no-store"})
+
+    async def put_short(self, request: web.Request) -> web.Response:
+        """A new short link for the project X-Project, signed by its owner or a personal link (X-Sig)."""
+        sid, shorts = self._short_request(request)
+        project = request.headers.get("X-Project", "")
+        if not canonical_id(project):
+            raise web.HTTPBadRequest()
+        if (request.content_length or 0) > MAX_SHORT:
+            raise web.HTTPRequestEntityTooLarge(max_size=MAX_SHORT, actual_size=request.content_length or 0)
+        data = await request.read()
+        sig = x_sig(request)
+        who = signer(project, f"short:{sid}:".encode() + data, sig)
+        if len(data) > MAX_SHORT or who is None or who in await self.store.revoked(project):
+            raise web.HTTPForbidden(text="bad signature")
+        if await self.store.deleted(project):
+            return web.json_response({"code": "deleted"}, status=410)
+        if await self.store.owner_of(project) is None:  # not kept here (yet): nothing to link to
+            return web.json_response({"code": "unknown-project"}, status=404)
+        stored = await shorts.put(sid, project, data, who)
+        if stored == "full":
+            return web.json_response({"code": "short-full"}, status=507)
+        return web.Response(status=201) if stored == "ok" else web.Response(status=409)
+
+    async def delete_short(self, request: web.Request) -> web.Response:
+        """Delete a short link: signed by the project's owner, or by whoever made it."""
+        sid, shorts = self._short_request(request)
+        row = await shorts.made_by(sid)
+        if row is None:
+            return web.Response(status=204)
+        project, maker = row
+        who = signer(project, f"shortdel:{sid}".encode(), x_sig(request))
+        if who is None or (who != "owner" and who != maker):
+            raise web.HTTPForbidden(text="bad signature")
+        await shorts.delete(sid)
+        return web.Response(status=204)
+
     async def changes(self, request: web.Request) -> web.Response:
         """When each of the projects asked about last changed, and how big it is: {"now", "every", "changed": {id: [at, bytes]}}.
         For the start page, which looks in those that changed since it last looked (new @mentions; web/src/mentionscan.ts).
@@ -345,7 +396,7 @@ async def headers(request: web.Request, handler):
             # upload of 50 MB, say), alive until the garbage collector finds the cycle.
             resp = e.with_traceback(None)
     resp.headers["Access-Control-Allow-Origin"] = "*"  # sync data is ciphertext; keys never leave the page
-    resp.headers["Access-Control-Allow-Headers"] = "X-Sig, X-Seq, X-Create-Code, X-Kind, X-Only-Output, X-TeXLoom, Content-Type"
+    resp.headers["Access-Control-Allow-Headers"] = "X-Sig, X-Seq, X-Create-Code, X-Kind, X-Only-Output, X-TeXLoom, X-Project, Content-Type"
     resp.headers["Access-Control-Expose-Headers"] = "X-Seq"  # project lists kept on several servers are read and written from any page
     resp.headers["Access-Control-Allow-Methods"] = "GET, PUT, POST, DELETE, OPTIONS"
     resp.headers["X-Content-Type-Options"] = "nosniff"

@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""Short links (server/shortlinks.py, web/src/shortlinks.ts, texloom/shortlink.py), against a
+throwaway server (SQLite, nothing online):
+
+- the web app and the desktop app turn a code into the same id and key (Argon2id), so a short
+  link made in a browser opens in the desktop app and on the command line;
+- only someone who can sign for a project (its owner, a personal link not revoked) can make one,
+  and only for a project the server keeps;
+- what's stored is the sealed link: the desktop app opens it again to the full link;
+- whoever made one, or the owner, can delete it, and then it no longer opens;
+- deleting the project deletes its short links; a project has only so many.
+
+    uv run --extra server python scripts/check_shortlinks.py [--postgresql]
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
+
+from checklib import check, summary  # noqa: E402
+import pg  # noqa: E402
+import server.shortlinks as shortlinks_mod  # noqa: E402
+from server.app import Settings, make_app  # noqa: E402
+from server.files import FolderFiles  # noqa: E402
+from server.policy import CodeBook  # noqa: E402
+from server.store import Store  # noqa: E402
+from texloom import shortlink  # noqa: E402
+from texloom.crypto import Keys, b64e, revoke_msg, seal  # noqa: E402
+
+CODES = ["k7Qm2xPw9aRt", "111111111111", "zzzzzzzzzzzz"]
+
+
+def web_derive(codes: list[str]) -> list[str] | None:
+    """What the web app's Argon2id (@noble/hashes, as web/src/shortlinks.ts uses it) makes of each code, in hex."""
+    js = ("import { argon2id } from '@noble/hashes/argon2.js';"
+          f"const codes = {json.dumps(codes)};"
+          "console.log(JSON.stringify(codes.map((c) => Buffer.from(argon2id(c, 'texloom short link v1', { t: 2, m: 65536, p: 1, dkLen: 48 })).toString('hex'))))")
+    try:
+        out = subprocess.run(["node", "--input-type=module", "-e", js], cwd=ROOT / "web", capture_output=True, text=True, timeout=120, check=True)
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"  (node: {e})")
+        return None
+    return json.loads(out.stdout)
+
+
+def same_as_web() -> None:
+    web = web_derive(CODES)
+    ours = [sid + key.hex() for sid, key in map(shortlink.derive, CODES)]
+    check("the web app and the desktop app turn a code into the same id and key", web == ours, f"{web} != {ours}")
+    src = (ROOT / "web/src/shortlinks.ts").read_text()
+    check("the web app's settings are the desktop app's (salt, Argon2id's cost, the code's alphabet)",
+          "'texloom short link v1'" in src and "{ t: 2, m: 64 * 1024, p: 1, dkLen: 48 }" in src
+          and "/^[1-9A-HJ-NP-Za-km-z]{12}$/" in src and shortlink.CODE_RE.pattern == "[1-9A-HJ-NP-Za-km-z]{12}")
+    check("a pasted short link is recognised, and a full link isn't one",
+          shortlink.parts("https://app.texloom.org/#k7Qm2xPw9aRt") == ("https://app.texloom.org", "k7Qm2xPw9aRt")
+          and shortlink.parts("https://app.texloom.org/#p=abc&k=def") is None
+          and shortlink.parts("https://app.texloom.org/#k7Qm2xPw9aR0") is None)  # (0 isn't base58)
+
+
+def made(keys: Keys, signer: Keys, server: str, code: str, write: bool = True) -> tuple[str, bytes, dict]:
+    """What the web app sends to make a short link for `keys`' link: (id, sealed link, headers)."""
+    sid, key = shortlink.derive(code)
+    sealed = seal(key, keys.fragment(write).encode())
+    return sid, sealed, {"X-Project": signer.project, "X-Sig": b64e(signer.sign(f"short:{sid}:".encode() + sealed))}
+
+
+async def register(c: TestClient, owner: Keys) -> None:
+    """The project kept on the server: one signed change, as any app's first."""
+    ws = await c.ws_connect(f"/ws/{owner.project}")
+    await ws.send_json({"t": "hello", "since": 0, "app": "web", "pages": 1})
+    await ws.receive_json(timeout=10)
+    data = b"first change"
+    await ws.send_json({"t": "up", "id": "1", "d": b64e(data), "s": b64e(owner.sign(b"upd:" + data))})
+    for _ in range(20):
+        if (await ws.receive_json(timeout=10)).get("t") == "ack":
+            break
+    await ws.close()
+
+
+async def server_side(tmp: Path) -> None:
+    app = make_app(Settings(database=f"sqlite:///{tmp}/t.db", data=tmp, codes=CodeBook(None)))
+    async with TestClient(TestServer(app)) as c:
+        base = str(c.make_url("")).rstrip("/")
+        info = await (await c.get("/api/info")).json()
+        check("the server says it makes short links (/api/info)", info.get("shortLinks") is True)
+
+        owner = Keys.generate()
+        sid, sealed, headers = made(owner, owner, base, CODES[0])
+        r = await c.put(f"/api/short/{sid}", data=sealed, headers=headers)
+        check("a short link for a project the server doesn't keep is refused", r.status == 404 and (await r.json())["code"] == "unknown-project", r.status)
+
+        await register(c, owner)
+        r = await c.put(f"/api/short/{sid}", data=sealed, headers=headers)
+        check("the owner makes a short link", r.status == 201, r.status)
+        r = await c.put(f"/api/short/{sid}", data=sealed, headers=headers)
+        check("making the same one again is fine", r.status == 201, r.status)
+        other = seal(shortlink.derive(CODES[0])[1], b"p=x&k=y")
+        r = await c.put(f"/api/short/{sid}", data=other, headers={**headers, "X-Sig": b64e(owner.sign(f"short:{sid}:".encode() + other))})
+        check("another link under a code that's taken is refused", r.status == 409, r.status)
+
+        stranger = Keys.generate()
+        _, _, theirs = made(owner, stranger, base, CODES[1])
+        sid2, sealed2, _ = made(owner, owner, base, CODES[1])
+        r = await c.put(f"/api/short/{sid2}", data=sealed2, headers={**theirs, "X-Project": owner.project})
+        check("someone who can't sign for the project can't make one for it", r.status == 403, r.status)
+        r = await c.put(f"/api/short/{sid2}", data=sealed2, headers={"X-Project": owner.project, "X-Sig": b64e(owner.sign(b"short:other:" + sealed2))})
+        check("a signature of something else is refused", r.status == 403, r.status)
+        r = await c.put(f"/api/short/{'0' * 31}x", data=sealed2, headers=headers)
+        check("an id that isn't one is refused", r.status == 400, r.status)
+        r = await c.put(f"/api/short/{sid2}", data=b"x" * (shortlinks_mod.MAX_SHORT + 1), headers=headers)
+        check("a big entry is refused", r.status in (403, 413), r.status)
+
+        r = await c.get(f"/api/short/{sid}")
+        check("reading one gives the sealed link, not to be cached", r.status == 200 and await r.read() == sealed and r.headers.get("Cache-Control") == "no-store")
+        full = await shortlink.expand(f"{base}/#{CODES[0]}")
+        check("the desktop app opens a short link to the full link", full == owner.link(base), full)
+        try:
+            await shortlink.expand(f"{base}/#{CODES[2]}")
+            check("a short link that was never made says so", False)
+        except shortlink.ShortLinkError as e:
+            check("a short link that was never made says so", "doesn't work" in str(e), e)
+        check("a full link is left as it is", await shortlink.expand(owner.link(base)) == owner.link(base))
+
+        # personal links: theirs, deleted by them or the owner; a revoked one makes none
+        pub, _grant, alice, _name = owner.personal("Alice")
+        sid3, sealed3, h3 = made(alice, alice, base, CODES[2])
+        r = await c.put(f"/api/short/{sid3}", data=sealed3, headers=h3)
+        check("someone with a personal link makes a short link", r.status == 201, r.status)
+        r = await c.delete(f"/api/short/{sid}", headers={"X-Sig": b64e(alice.sign(f"shortdel:{sid}".encode()))})
+        check("they can't delete the owner's", r.status == 403, r.status)
+        r = await c.delete(f"/api/short/{sid3}", headers={"X-Sig": b64e(alice.sign(f"shortdel:{sid3}".encode()))})
+        check("they can delete their own, which then no longer opens", r.status == 204 and (await c.get(f"/api/short/{sid3}")).status == 404)
+        r = await c.put(f"/api/short/{sid3}", data=sealed3, headers=h3)
+        r = await c.delete(f"/api/short/{sid3}", headers={"X-Sig": b64e(stranger.sign(f"shortdel:{sid3}".encode()))})
+        check("someone else can't delete it", r.status == 403, r.status)
+        r = await c.delete(f"/api/short/{sid3}", headers={"X-Sig": b64e(owner.sign(f"shortdel:{sid3}".encode()))})
+        check("the owner can delete anyone's", r.status == 204 and (await c.get(f"/api/short/{sid3}")).status == 404)
+
+        ws = await c.ws_connect(f"/ws/{owner.project}")
+        await ws.send_json({"t": "hello", "since": 0, "app": "web", "pages": 1})
+        await ws.receive_json(timeout=10)
+        await ws.send_json({"t": "revoke", "p": pub, "s": b64e(owner.sign(revoke_msg(pub)))})
+        for _ in range(20):
+            if (await ws.receive_json(timeout=10)).get("t") == "rv":
+                break
+        await ws.close()
+        r = await c.put(f"/api/short/{sid3}", data=sealed3, headers=h3)
+        check("a revoked personal link makes none", r.status == 403, r.status)
+
+        r = await c.delete(f"/api/short/{sid}", headers={"X-Sig": b64e(owner.sign(f"shortdel:{sid}".encode()))})
+        try:
+            await shortlink.expand(f"{base}/#{CODES[0]}")
+            check("a deleted short link no longer opens in the desktop app", False)
+        except shortlink.ShortLinkError as e:
+            check("a deleted short link no longer opens in the desktop app", "deleted" in str(e), e)
+
+        old = shortlinks_mod.MAX_PER_PROJECT
+        shortlinks_mod.MAX_PER_PROJECT = 1
+        try:
+            a, sa, ha = made(owner, owner, base, "AAAAAAAAAAAA")
+            b, sb, hb = made(owner, owner, base, "BBBBBBBBBBBB")
+            first, second = (await c.put(f"/api/short/{a}", data=sa, headers=ha)).status, await c.put(f"/api/short/{b}", data=sb, headers=hb)
+            check("a project has only so many", first == 201 and second.status == 507 and (await second.json())["code"] == "short-full",
+                  (first, second.status))
+        finally:
+            shortlinks_mod.MAX_PER_PROJECT = old
+
+
+async def in_database(tmp: Path, url: str, kind: str) -> None:
+    """The table's own calls, on SQLite and PostgreSQL alike."""
+    store = await Store.open(url, FolderFiles(tmp / "files"), tmp, serving=True)
+    try:
+        owner = Keys.generate()
+        await store.register(owner.project, "default", "check")
+        shorts = shortlinks_mod.ShortLinks(store.db)
+        stored = [await shorts.put("a" * 32, owner.project, b"sealed", "owner"), await shorts.put("a" * 32, owner.project, b"sealed", "owner"),
+                  await shorts.put("a" * 32, owner.project, b"other", "owner"), await shorts.put("b" * 32, owner.project, b"sealed", "pub")]
+        check(f"{kind}: stored, again, taken, another", stored == ["ok", "ok", "taken", "ok"], stored)
+        check(f"{kind}: read back with who made it", await shorts.get("a" * 32) == (owner.project, b"sealed")
+              and await shorts.made_by("b" * 32) == (owner.project, "pub"))
+        await store.delete_project(owner.project, b"s" * 64, 1)
+        check(f"{kind}: deleting the project deletes its short links", await shorts.get("a" * 32) is None and await shorts.get("b" * 32) is None)
+    finally:
+        await store.close()
+
+
+async def main() -> None:
+    same_as_web()
+    with tempfile.TemporaryDirectory() as d:
+        await server_side(Path(d))
+    with tempfile.TemporaryDirectory() as d:
+        await in_database(Path(d), f"sqlite:{Path(d) / 's.db'}", "SQLite")
+    try:
+        pg.bindir()
+    except SystemExit:
+        if "--postgresql" in sys.argv:
+            raise
+        print("postgresql: its programs aren't installed (scripts/pg.py), skipped")
+        return
+    with tempfile.TemporaryDirectory() as d, pg.running() as url:
+        await in_database(Path(d), url, "PostgreSQL")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+    sys.exit(summary("short links"))

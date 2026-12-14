@@ -21,6 +21,7 @@ import { serviceName, kindOf } from './forges'
 import { githubAccountBox, gitAccountsStatus } from './githubui'
 import { dropboxAccountBox, dropboxAccountStatus } from './dropboxui'
 import { fragmentFor, fragmentOfLink, serverName, serverOr } from './servers'
+import { openShortLink, shortLinkParts } from './shortlinks'
 import { savedFolder } from './foldersync'
 import { chooseTemplate, type NewProject } from './templates'
 import { quiet } from './quiet'
@@ -65,6 +66,14 @@ export function landing() {
   const openBtn = h('button', { type: 'submit', disabled: true, title: t('Open the project this link belongs to') }, t('Open')) as HTMLButtonElement
   const open = (e: Event) => { // a link to another server's project opens here, synced with that server
     e.preventDefault()
+    const short = shortLinkParts(linkIn.value.trim())
+    if (short) { // the full link it stands for, from its server (shortlinks.ts)
+      openBtn.disabled = true
+      linkErr.textContent = t('Opening the link…')
+      openShortLink(short.server, short.code).then((f) => { location.hash = fragmentFor(f, short.server) },
+        (err) => { linkErr.textContent = err instanceof Error ? err.message : String(err); openBtn.disabled = false })
+      return
+    }
     const f = fragmentOfLink(linkIn.value.trim())
     if (f) location.hash = f
     else linkErr.textContent = t('That isn’t a project link. Ask whoever shared it to copy it again with Share.')

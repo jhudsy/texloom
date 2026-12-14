@@ -87,6 +87,8 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends texlive-binaries
       - name: What an outsider could do to the server (revocations off the budget, TeX Live paths, bitmap fonts; security review)
         run: uv run --extra server python scripts/check_server_abuse.py
+      - name: "Short links: the web and desktop apps agree, who may make and delete one, sealed on the server (SQLite and a throwaway PostgreSQL)"
+        run: uv run --extra server python scripts/check_shortlinks.py --postgresql
       - name: "The admin page: its token, each project's Last modified (written at most once a minute), sorting by any column"
         run: uv run --extra server python scripts/check_admin.py
       - name: Moving a project to another creation code (a real server)

@@ -57,6 +57,16 @@ const de: Catalog = {
   'full control: keep it to yourself': 'volle Kontrolle: behalten Sie ihn für sich',
   'Your personal edit link': 'Ihr persönlicher Bearbeitungslink',
   'don’t share it': 'nicht weitergeben',
+  'A short link that opens this link. It’s kept on the server, sealed: the server can’t read it.': 'Ein Kurzlink, der diesen Link öffnet. Er wird versiegelt auf dem Server gespeichert: Der Server kann ihn nicht lesen.',
+  'Short link': 'Kurzlink',
+  'The short link stops working. Whoever opened it already keeps their access.': 'Der Kurzlink funktioniert dann nicht mehr. Wer ihn bereits geöffnet hat, behält den Zugriff.',
+  'Making a short link…': 'Kurzlink wird erstellt …',
+  'Couldn’t make a short link: {{why}}': 'Der Kurzlink konnte nicht erstellt werden: {{why}}',
+  'Delete this short link?\n\nIt stops working. Whoever opened it already keeps their access: to take that away, revoke their link or move the project to new keys.': 'Diesen Kurzlink löschen?\n\nEr funktioniert dann nicht mehr. Wer ihn bereits geöffnet hat, behält den Zugriff: Um diesen zu entziehen, widerrufen Sie den Link der Person oder stellen Sie das Projekt auf neue Schlüssel um.',
+  'Deleting the short link…': 'Kurzlink wird gelöscht …',
+  'Couldn’t delete the short link: {{why}}': 'Der Kurzlink konnte nicht gelöscht werden: {{why}}',
+  'Copy short link': 'Kurzlink kopieren',
+  'Copy {{name}}’s short edit link': 'Kurzen Bearbeitungslink von {{name}} kopieren',
 }
 
 export default de

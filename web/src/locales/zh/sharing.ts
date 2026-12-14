@@ -57,6 +57,16 @@ const zh: Catalog = {
   'full control: keep it to yourself': '完全控制权：请自己保管',
   'Your personal edit link': '你的个人编辑链接',
   'don’t share it': '请勿分享',
+  'A short link that opens this link. It’s kept on the server, sealed: the server can’t read it.': '打开此链接的短链接。它以加密方式保存在服务器上：服务器无法读取。',
+  'Short link': '短链接',
+  'The short link stops working. Whoever opened it already keeps their access.': '短链接将失效。已经打开过它的人仍保留访问权限。',
+  'Making a short link…': '正在创建短链接…',
+  'Couldn’t make a short link: {{why}}': '无法创建短链接：{{why}}',
+  'Delete this short link?\n\nIt stops working. Whoever opened it already keeps their access: to take that away, revoke their link or move the project to new keys.': '删除此短链接？\n\n它将失效。已经打开过它的人仍保留访问权限：要取消该权限，请撤销其链接或将项目迁移到新密钥。',
+  'Deleting the short link…': '正在删除短链接…',
+  'Couldn’t delete the short link: {{why}}': '无法删除短链接：{{why}}',
+  'Copy short link': '复制短链接',
+  'Copy {{name}}’s short edit link': '复制 {{name}} 的短编辑链接',
 }
 
 export default zh

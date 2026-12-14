@@ -582,9 +582,10 @@ def main() -> None:
             sys.exit(str(e))
         print_links(keys, a.server)
     elif a.cmd == "clone":
+        from .shortlink import ShortLinkError, expand
         try:
-            asyncio.run(clone_project(a.link, a.dir))
-        except FolderProblem as e:
+            asyncio.run(clone_project(asyncio.run(expand(a.link)), a.dir))
+        except (FolderProblem, ShortLinkError) as e:
             sys.exit(str(e))
         print(f"Cloned into {a.dir}. A running `texloom start` picks it up; or run `texloom run {a.dir}`.")
         print("Collaborators' files are written there. texloom won't write files that LaTeX tools run as\n"
@@ -644,7 +645,11 @@ def main() -> None:
         refuse_if_off("allow_mcp", "AI tools connecting to your projects (MCP)")
         from .mcp import serve
         if "#" in a.target:
-            keys, server = Keys.from_link(a.target)
+            from .shortlink import ShortLinkError, expand
+            try:
+                keys, server = Keys.from_link(asyncio.run(expand(a.target)))
+            except ShortLinkError as e:
+                sys.exit(str(e))
             code = ""
         else:
             d = Path(a.target)

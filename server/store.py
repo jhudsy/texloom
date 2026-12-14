@@ -135,6 +135,11 @@ CREATE TABLE IF NOT EXISTS lists (
   id text PRIMARY KEY, seq bigint NOT NULL, data bytea NOT NULL, owner text NOT NULL, seen double precision NOT NULL);
 CREATE INDEX IF NOT EXISTS lists_owner ON lists (owner, seq);
 CREATE INDEX IF NOT EXISTS lists_seen ON lists (seen);
+-- short links (shortlinks.py): a project link sealed under a short code the server never sees; who made it
+-- ("owner" or a personal key), so they or the owner can delete it; deleted with the project
+CREATE TABLE IF NOT EXISTS short (
+  id text PRIMARY KEY, project text NOT NULL, data bytea NOT NULL, maker text NOT NULL, created double precision NOT NULL);
+CREATE INDEX IF NOT EXISTS short_project ON short (project);
 -- What each project's data counts for (USAGE below, added up), kept in step with every change to it, so
 -- that a server starting, or another server sharing this database, reads it rather than adding up the
 -- log. Only projects with something stored have a row. Store.reconcile checks it against a recount.
@@ -176,7 +181,7 @@ END $$;
 # Each table's primary key, for copying them in order (db.copy_tables), and the boolean columns
 TABLES = {"log": ("project", "seq"), "head": ("project",), "mode": ("project",), "stored": ("project", "id"),
           "trash": ("project", "id"), "revoked": ("project", "pub"), "projects": ("project",), "gone": ("project", "h"),
-          "kept": ("project", "h"), "floor": ("project",), "deleted": ("project",), "clients": ("app", "version"), "lists": ("id",),
+          "kept": ("project", "h"), "floor": ("project",), "deleted": ("project",), "clients": ("app", "version"), "lists": ("id",), "short": ("id",),
           "usage": ("project",), "changed": ("project",), "reserved": ("id",), "codes": ("code",), "backups": ("id",), "buckets": ("bucket",),
           "held": ("bucket",)}
 BOOLEANS = frozenset({"snap", "relay"})
@@ -1110,6 +1115,7 @@ class Store:
             for table in ("log", "gone", "kept", "head", "floor", "mode", "projects", "usage", "changed"):
                 await c.execute(f"DELETE FROM {table} WHERE project=$1", project)
             await self.db.calls().execute("DELETE FROM reserved WHERE project=$1", project)
+            await self.db.calls().execute("DELETE FROM short WHERE project=$1", project)  # (its short links: shortlinks.py)
             await self._trash_files(project)
             r = await c.fetchrow("SELECT at, ts, sig FROM deleted WHERE project=$1", project)  # the first deletion's, if there were two
 

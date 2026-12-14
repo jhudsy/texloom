@@ -10,12 +10,49 @@ import { privateServerAllows } from './storagenotice'
 import { awayServer, serverName } from './servers'
 import { quiet } from './quiet'
 import { getString, readJson, setString, writeJson } from './store'
+import { deleteShortLink, makeShortLink, shortLinkFor } from './shortlinks'
 
-function copyRow(text: string, mail?: { subject: string; body: string }) {
+/** A link to copy or email. With `signer` (keys that can sign for the project), a Short link
+ *  button too, and the short link once made (shortlinks.ts). */
+function copyRow(text: string, mail?: { subject: string; body: string }, signer?: Keys) {
   const inp = h('input', { value: text, readonly: true, onfocus: (e: any) => e.target.select() })
-  return h('div', { class: 'row' }, inp,
+  const short = signer?.writable ? shortLinkPart(signer, text) : null
+  const row = h('div', { class: 'row' }, inp,
     copyButton(text, t('Copy')),
-    mail ? h('a', { class: 'button mail', href: mailto(mail), title: t('Opens your own email app with the link filled in') }, t('Email…')) : null)
+    mail ? h('a', { class: 'button mail', href: mailto(mail), title: t('Opens your own email app with the link filled in') }, t('Email…')) : null,
+    short?.button ?? null)
+  return short ? h('div', {}, row, short.area) : row
+}
+
+const message = (e: unknown) => e instanceof Error ? e.message : String(e)
+
+/** The Short link button for `link`, and where its short link shows, with Copy and Delete. */
+function shortLinkPart(keys: Keys, link: string): { button: HTMLButtonElement; area: HTMLElement } {
+  const area = h('div', { class: 'short-link' })
+  const button = h('button', { title: t('A short link that opens this link. It’s kept on the server, sealed: the server can’t read it.'),
+    onclick: () => void make() }, t('Short link')) as HTMLButtonElement
+  const say = (text: string, cls = 'muted small') => area.replaceChildren(h('p', { class: cls }, text))
+  const show = () => {
+    const short = shortLinkFor(link)
+    button.hidden = !!short
+    area.replaceChildren(short ? h('div', { class: 'row' },
+      h('input', { value: short, readonly: true, 'aria-label': t('Short link'), onfocus: (e: any) => e.target.select() }),
+      copyButton(short, t('Copy')),
+      h('button', { title: t('The short link stops working. Whoever opened it already keeps their access.'), onclick: () => void remove() }, t('Delete'))) : '')
+  }
+  async function make() {
+    button.disabled = true
+    say(t('Making a short link…'))
+    try { await makeShortLink(keys, link); show() } catch (e) { say(t('Couldn’t make a short link: {{why}}', { why: message(e) }), 'err small') }
+    button.disabled = false
+  }
+  async function remove() {
+    if (!confirm(t('Delete this short link?\n\nIt stops working. Whoever opened it already keeps their access: to take that away, revoke their link or move the project to new keys.'))) return
+    say(t('Deleting the short link…'))
+    try { await deleteShortLink(keys, link); show() } catch (e) { say(t('Couldn’t delete the short link: {{why}}', { why: message(e) }), 'err small') }
+  }
+  show()
+  return { button, area }
 }
 
 /** A message for the user's own mail app. The link travels in that email, never through
@@ -97,6 +134,7 @@ export function shareDialog(r: Replica, server: string, me: string) {
       h('span', { class: 'muted small' }, p.revoked ? ' ' + t('revoked') : p.at ? ' ' + t('since {{date}}', { date: when(p.at) }) : ''),
       h('span', { class: 'spacer' }),
       keys.owner && !p.revoked && p.link ? copyButton(p.link!, t('Copy link'), { title: t('Copy {{name}}’s edit link', { name: p.name }) }) : null,
+      keys.owner && !p.revoked && p.link && shortLinkFor(p.link) ? copyButton(shortLinkFor(p.link)!, t('Copy short link'), { title: t('Copy {{name}}’s short edit link', { name: p.name }) }) : null,
       keys.owner && !p.revoked && p.link ? h('a', { class: 'button mail', href: mailto(invitation(r, p.link, 'edit', me, p.name)), title: t('Opens your own email app with the link filled in') }, t('Email…')) : null,
       keys.owner && !p.revoked ? h('button', { onclick: () => revoke(p.pub, p.name) }, t('Revoke')) : null))
       : [h('li', { class: 'muted small' }, t('No personal links yet.'))]))
@@ -110,7 +148,7 @@ export function shareDialog(r: Replica, server: string, me: string) {
     r.members.set(pub, { name: granted, at, by: me, g: grant }) // g: the owner's grant, so the entry can be checked
     const link = personal.link(server, true)
     saveIssued(keys.project, { ...loadIssued(keys.project), [pub]: { name: granted, at, link } })
-    newLink.replaceChildren(h('label', {}, t('Edit link for {{name}} — send it to them only (also kept in the list below, on this device)', { name })), copyRow(link, invitation(r, link, 'edit', me, granted)))
+    newLink.replaceChildren(h('label', {}, t('Edit link for {{name}} — send it to them only (also kept in the list below, on this device)', { name })), copyRow(link, invitation(r, link, 'edit', me, granted), keys))
     nameIn.value = ''
   }
 
@@ -118,6 +156,8 @@ export function shareDialog(r: Replica, server: string, me: string) {
     if (!confirm(t('Revoke {{name}}’s edit link?\n\nThe server will refuse their changes from now on, and so will everyone’s browsers. Edits they already made stay.', { name }))) return
     // Shown as revoked once the server relays the owner-signed revocation back (keys.revoked)
     if (!r.revoke(pub)) return alert(t('You’re offline: connect first so the server can be told.'))
+    const issued = loadIssued(keys.project)[pub]?.link
+    if (issued && shortLinkFor(issued)) deleteShortLink(keys, issued).catch((e) => quiet('the revoked link’s short link stays, leading to a revoked link', e))
     if (away) alert(t('{{name}} can no longer edit, but their link still lets them read new changes. To stop that, open the project on {{server}} and move it to new keys there.', { name, server: serverName(away) }))
     else if (confirm(t('{{name}} can no longer edit, but their link still lets them read new changes.\n\nMove the project to new keys so they can’t? Everyone else then needs a new link from you.', { name }))) {
       dlg.close()
@@ -141,11 +181,11 @@ export function shareDialog(r: Replica, server: string, me: string) {
   ] : keys.member ? [
     kind('own-link', t('Your personal edit link'), t('don’t share it'),
       h('label', {}, t('Your personal edit link (as {{name}}) — don’t share it; ask the owner for links for others', { name: keys.member.name })),
-      copyRow(keys.link(server, true))),
+      copyRow(keys.link(server, true), undefined, keys)),
   ] : []
   const ownerLink = keys.owner ? kind('owner-link', t('Owner link'), t('full control: keep it to yourself'),
     h('label', {}, t('Your owner link — full access, including creating and revoking personal links. Keep it to yourself.')),
-    copyRow(keys.link(server, true))) : null
+    copyRow(keys.link(server, true), undefined, keys)) : null
   nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') create() })
 
   // who owns it and who else is in it (as the project list says it)
@@ -158,10 +198,10 @@ export function shareDialog(r: Replica, server: string, me: string) {
     who.length ? h('p', { class: 'who' }, who.join(' · ')) : null,
     ...ownerPart,
     kind('read-only-link', t('Read-only link'), t('anyone with it can read the project'),
-      copyRow(keys.link(server, false), invitation(r, keys.link(server, false), 'read', me))),
+      copyRow(keys.link(server, false), invitation(r, keys.link(server, false), 'read', me), keys)),
     kind('template-link', t('Template link'), t('whoever opens it gets a new project of their own'),
       h('p', { class: 'muted small' }, t('Whoever opens it gets a new project of their own, starting from this project’s current files: for handing out a template or a starting point. Like the read-only link, it lets them read this project.')),
-      copyRow(`${keys.link(server, false)}&c=1`)),
+      copyRow(`${keys.link(server, false)}&c=1`, undefined, keys)),
     ownerLink,
     keys.owner && !away ? h('details', {}, h('summary', {}, t('Move to new keys…')),
       h('p', { class: 'muted small' }, t('Copies everything (with history) into a new project with new keys and deletes the server’s copy of this one. Every existing link stops receiving changes; you hand out new ones.')),

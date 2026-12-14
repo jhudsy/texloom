@@ -57,6 +57,16 @@ const pt: Catalog = {
   'full control: keep it to yourself': 'controle total: guarde-o para você',
   'Your personal edit link': 'Seu link de edição pessoal',
   'don’t share it': 'não o compartilhe',
+  'A short link that opens this link. It’s kept on the server, sealed: the server can’t read it.': 'Um link curto que abre este link. Ele fica guardado no servidor, lacrado: o servidor não consegue lê-lo.',
+  'Short link': 'Link curto',
+  'The short link stops working. Whoever opened it already keeps their access.': 'O link curto para de funcionar. Quem já o abriu mantém o acesso.',
+  'Making a short link…': 'Criando um link curto…',
+  'Couldn’t make a short link: {{why}}': 'Não foi possível criar um link curto: {{why}}',
+  'Delete this short link?\n\nIt stops working. Whoever opened it already keeps their access: to take that away, revoke their link or move the project to new keys.': 'Excluir este link curto?\n\nEle para de funcionar. Quem já o abriu mantém o acesso: para tirar esse acesso, revogue o link da pessoa ou mova o projeto para novas chaves.',
+  'Deleting the short link…': 'Excluindo o link curto…',
+  'Couldn’t delete the short link: {{why}}': 'Não foi possível excluir o link curto: {{why}}',
+  'Copy short link': 'Copiar link curto',
+  'Copy {{name}}’s short edit link': 'Copiar o link curto de edição de {{name}}',
 }
 
 export default pt

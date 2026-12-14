@@ -95,6 +95,9 @@ jobs:
       - name: "A template link: whoever opens it gets a project of their own from it, and nothing of the template stays"
         if: (success() || failure()) && steps.chromium.outcome == 'success'
         run: uv run --extra server --with playwright python scripts/check_web_template.py
+      - name: "Short links: made in Share when asked, opened in another browser (address or pasted), deleted, and gone with a revoked personal link"
+        if: (success() || failure()) && steps.chromium.outcome == 'success'
+        run: uv run --extra server --with playwright python scripts/check_web_shortlinks.py
       - name: A server that stops answering is noticed (keep-alive), by the web app and the desktop helper
         if: (success() || failure()) && steps.chromium.outcome == 'success'
         run: uv run --extra server --with playwright python scripts/check_keepalive.py

@@ -87,6 +87,18 @@ while it shows the PDF tab or a popped-out window, and only the newest, and read
   tab keeps its link in sessionStorage, so a reload keeps the same access; another tab uses the
   best link in this browser's project list. If the browser won't store it, the address is left as is.
 - Keys live after `#`, which browsers never send to the server.
+- **Short links** (`server/shortlinks.py`, `web/src/shortlinks.ts`, `texloom/shortlink.py`; the two
+  clients must match, `scripts/check_shortlinks.py`): `https://host/#<code>`, 12 base58 characters
+  (about 70 bits). Argon2id(code, salt `texloom short link v1`, 64 MiB, 2 passes, 48 bytes) gives the
+  entry's id (the first 16 bytes, hex) and an AES-GCM key (the rest) that seals the link's fragment.
+  The server keeps `id → sealed fragment` in the shared database's `short` table and never sees the
+  code: a copy of the database opens nothing without guessing codes at Argon2id's cost each. The salt
+  is the same everywhere, so a server can change its address and keep its links; one guess still
+  tests every entry at once, which 70 bits and Argon2id's cost leave far out of reach. Making one
+  (`PUT /api/short/<id>`, `X-Project`, `X-Sig` = a signature of `"short:<id>:" ‖ sealed` by the owner
+  or a personal key not revoked) needs a project the server keeps; whoever made it, or the owner,
+  deletes it (`DELETE`, a signature of `"shortdel:<id>"`); deleting the project deletes its short links.
+  Deleting one doesn't take back access from whoever opened it: revoking or new keys does.
 - Every stored update is `sign(seed, "upd:" ‖ ciphertext)`. The server and peers
   reject unsigned writes. Without `w`, the editor is read-only.
 - **Personal edit links:** `#p=<id>&k=<aes key>&m=<personal seed>&g=<grant>&n=<name>`, where

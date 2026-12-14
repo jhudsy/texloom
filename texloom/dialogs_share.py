@@ -14,7 +14,7 @@ from urllib.parse import quote
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtCore import Qt
 
-from . import listsync
+from . import listsync, shortlink
 from .cli import browser_folder, clone_project, compare_folder, new_project, peek, server_info
 from .config import load, load_config, update_config
 from .crypto import Keys
@@ -254,6 +254,11 @@ class JoinDialog(Dialog):
 
     def do_peek(self) -> None:
         link = self.link.text().strip()
+        if shortlink.parts(link):  # the full link it stands for first, from its server
+            self.what.setText(_("Opening the short link…"))
+            self.check.setEnabled(False)
+            self.engine.submit(shortlink.expand(link), self.expanded)
+            return
         try:
             Keys.from_link(link)
         except Exception as e:  # noqa: BLE001
@@ -262,6 +267,14 @@ class JoinDialog(Dialog):
         self.what.setText(_("Looking it up…"))
         self.check.setEnabled(False)
         self.engine.submit(peek(link), self.peeked)
+
+    def expanded(self, link, err) -> None:
+        self.check.setEnabled(True)
+        if err:
+            self.what.setText(red(str(err)))
+            return
+        self.link.setText(link)
+        self.do_peek()
 
     def peeked(self, info, err) -> None:
         self.check.setEnabled(True)

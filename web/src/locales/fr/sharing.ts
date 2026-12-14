@@ -82,6 +82,16 @@ const fr: Catalog = {
   'full control: keep it to yourself': 'contrôle total\xa0: gardez-le pour vous',
   'Your personal edit link': 'Votre lien de modification personnel',
   'don’t share it': 'ne le partagez pas',
+  'A short link that opens this link. It’s kept on the server, sealed: the server can’t read it.': 'Un lien court qui ouvre ce lien. Il est conservé sur le serveur, scellé : le serveur ne peut pas le lire.',
+  'Short link': 'Lien court',
+  'The short link stops working. Whoever opened it already keeps their access.': 'Le lien court cesse de fonctionner. Les personnes qui l’ont déjà ouvert gardent leur accès.',
+  'Making a short link…': 'Création d’un lien court…',
+  'Couldn’t make a short link: {{why}}': 'Impossible de créer un lien court : {{why}}',
+  'Delete this short link?\n\nIt stops working. Whoever opened it already keeps their access: to take that away, revoke their link or move the project to new keys.': 'Supprimer ce lien court ?\n\nIl cesse de fonctionner. Les personnes qui l’ont déjà ouvert gardent leur accès : pour le leur retirer, révoquez leur lien ou déplacez le projet vers de nouvelles clés.',
+  'Deleting the short link…': 'Suppression du lien court…',
+  'Couldn’t delete the short link: {{why}}': 'Impossible de supprimer le lien court : {{why}}',
+  'Copy short link': 'Copier le lien court',
+  'Copy {{name}}’s short edit link': 'Copier le lien court de modification de {{name}}',
 }
 
 export default fr
