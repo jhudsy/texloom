@@ -251,7 +251,7 @@ export async function settingsDialog(r: Replica, link: (write: boolean) => strin
           ...([['standard', t('Standard')], ['vim', 'Vim'], ['emacs', 'Emacs']] as [KeyMode, string][])
             .map(([v, label]) => h('option', { value: v, selected: keyMode.mode() === v }, label)))),
       keysNote(keysNoteEl),
-      h('p', {}, h('button', { onclick: () => { dlg.close(); showShortcuts() } }, t('Keyboard shortcuts'))),
+      h('p', {}, h('button', { onclick: () => showShortcuts() }, t('Keyboard shortcuts'))), // (over Settings: Done comes back here)
     ] },
     storage: { label: t('Sync & storage'), body: () => [
       h('h4', {}, t('Syncing'), h('small', { class: 'muted' }, ' — ' + t('only on this device'))),

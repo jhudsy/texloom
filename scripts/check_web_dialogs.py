@@ -182,6 +182,16 @@ def main() -> None:
         except Exception:  # noqa: BLE001
             pass
         s.check("and Settings ▸ Editor ▸ Keyboard shortcuts opens it too", short.count() == 1)
+        short.locator("button", has_text="Done").click()
+        page.wait_for_timeout(300)
+        s.check("and its Done comes back to Settings, on the Editor tab", short.count() == 0
+                and page.locator("dialog.settings[open] [role=tab][aria-selected=true]", has_text="Editor").count() == 1)
+        page.locator("dialog.settings[open] button", has_text="Keyboard shortcuts").click()
+        short.wait_for(timeout=3000)
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(300)
+        s.check("Escape there closes only the list too", short.count() == 0 and page.locator("dialog.settings[open]").count() == 1)
+        page.locator("dialog.settings[open] button", has_text="Done").click()
 
         # a project's first-time setup: only Start closes it (Escape looked like skipping its choices, which it kept)
         from texloom.crypto import Keys
