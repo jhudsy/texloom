@@ -88,6 +88,7 @@ const fr: Catalog = {
   'Making a short link…': 'Création d’un lien court…',
   'Couldn’t make a short link: {{why}}': 'Impossible de créer un lien court : {{why}}',
   'Delete every short link to this project?\n\nThis one and all the others stop working, including any another owner made. People already in the project aren’t affected: they use the full link. To shut someone out, revoke their link or move the project to new keys.': 'Supprimer tous les liens courts vers ce projet ?\n\nCelui-ci et tous les autres cessent de fonctionner, y compris ceux créés par un autre propriétaire. Les personnes déjà dans le projet ne sont pas concernées : elles utilisent le lien complet. Pour exclure quelqu’un, révoquez son lien ou déplacez le projet vers de nouvelles clés.',
+  'Show full link': 'Afficher le lien complet',
   'Deleting the short links…': 'Suppression des liens courts…',
   'Couldn’t delete the short links: {{why}}': 'Impossible de supprimer les liens courts : {{why}}',
   'Copy short link': 'Copier le lien court',

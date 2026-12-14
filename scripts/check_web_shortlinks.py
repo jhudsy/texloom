@@ -11,6 +11,7 @@ opening; revoking a personal link deletes its short link; and only owners get th
 from __future__ import annotations
 
 import re
+from urllib.parse import unquote
 
 import webcheck
 
@@ -46,15 +47,16 @@ def main() -> None:
         dlg = page.locator("dialog[open]")
         dlg.wait_for(timeout=5000)
         read = dlg.locator("details.read-only-link")
-        read.locator("summary").click()
-        full = read.locator("input").first.input_value()
-        read.locator("button", has_text="Short link").click()
-        short_in = read.locator(".short-link input")
+        read.locator("summary").first.click()
+        short_in = read.locator("input.short")
         short_in.wait_for(timeout=30000)
         short = short_in.input_value()
-        s.check("Share makes a short link for the read-only link when asked", bool(SHORT.match(short)), short)
-        s.check("the full link is still there", read.locator("input").first.input_value() == full and "k=" in full, full)
-        s.check("and its Short link button is gone while it has one", not read.locator("button", has_text="Short link").is_visible())
+        full = read.locator("input.full").input_value()
+        s.check("opening the read-only link's part makes its short link, shown first", bool(SHORT.match(short)), short)
+        s.check("the full link is folded under it", "k=" in full and not read.locator("input.full").is_visible()
+                and read.locator("details.full-link summary").is_visible(), full)
+        s.check("Email… sends the short link", short in unquote(read.locator("a.mail").get_attribute("href") or ""))
+        s.check("and there's no Short link button while it has one", read.locator("button", has_text="Short link").count() == 0)
 
         # opened in another browser: the same project, read-only, the keys out of the address
         other = s.page()
@@ -76,16 +78,24 @@ def main() -> None:
 
         # Delete: every short link to the project stops opening, the template link's too
         template = dlg.locator("details.template-link")
-        template.locator("summary").click()
-        template.locator("button", has_text="Short link").click()
-        template.locator(".short-link input").wait_for(timeout=30000)
-        template_short = template.locator(".short-link input").input_value()
-        read.locator("summary").click()
+        template.locator("summary").first.click()
+        template.locator("input.short").wait_for(timeout=30000)
+        template_short = template.locator("input.short").input_value()
+        s.check("the template link's part makes its own", bool(SHORT.match(template_short)) and template_short != short, template_short)
+        mine = dlg.locator("details.owner-link")
+        mine.locator("summary").click()
+        page.wait_for_timeout(1500)
+        s.check("the owner link's short link is made only when asked", mine.locator("input.short").count() == 0
+                and mine.locator("button", has_text="Short link").count() == 1)
+        read.locator("summary").first.click()
         answers.append(True)
-        read.locator(".short-link button", has_text="Delete").click()
+        read.locator("button", has_text="Delete").click()
         read.locator("button", has_text="Short link").wait_for(timeout=30000)
-        s.check("Delete takes the short link away, and offers to make one again", read.locator(".short-link input").count() == 0)
-        s.check("the template link's short link goes too", template.locator(".short-link input").count() == 0
+        s.check("Delete shows the full link again, with a Short link button to make a new one",
+                read.locator("input.short").count() == 0 and read.locator("input.full").is_visible())
+        template.locator("summary").first.click()
+        page.wait_for_timeout(1500)
+        s.check("the template link's short link goes too, and isn't made again unasked", template.locator("input.short").count() == 0
                 and template.locator("button", has_text="Short link").count() == 1)
         other = s.page()
         said: list[str] = []
@@ -109,11 +119,10 @@ def main() -> None:
         owner.locator("summary").click()
         owner.locator("input[aria-label='Name for the personal link']").fill("Alice")
         owner.locator("button", has_text="Create link").click()
-        owner.locator("button", has_text="Short link").click()
-        alice_in = owner.locator(".short-link input")
+        alice_in = owner.locator("input.short")
         alice_in.wait_for(timeout=30000)
         alice = alice_in.input_value()
-        s.check("a personal link gets a short link too", bool(SHORT.match(alice)), alice)
+        s.check("a new personal link gets its short link straight away", bool(SHORT.match(alice)), alice)
         owner.locator("li", has_text="Alice").locator("button", has_text="Copy short link").wait_for(timeout=10000)
         s.check("and the list of personal links can copy it", True)
         answers.extend([True, False])  # revoke: yes; move to new keys: not now
@@ -131,7 +140,8 @@ def main() -> None:
         # only owners make short links: someone with a personal link gets no Short link button
         owner.locator("input[aria-label='Name for the personal link']").fill("Bob")
         owner.locator("button", has_text="Create link").click()
-        bob = next(v for v in (i.input_value() for i in owner.locator("input").all()) if "&m=" in v)
+        owner.locator("input.short").wait_for(timeout=30000)
+        bob = owner.locator("input.full").first.input_value()
         other = s.page()
         other.goto(bob)
         started(other)

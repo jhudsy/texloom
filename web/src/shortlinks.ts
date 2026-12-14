@@ -41,6 +41,13 @@ async function derive(code: string): Promise<{ id: string; key: CryptoKey }> {
 
 const split = (link: string) => { const i = link.indexOf('/#'); return { server: link.slice(0, i), fragment: link.slice(i + 2) } }
 const made = (): Record<string, string> => readJson<Record<string, string>>(MADE, {})
+/** Why a short link couldn't be made or deleted. `final`: trying again won't help (the server doesn't keep the project,
+ *  or makes no short links), so the app offers no Short link button. */
+export class ShortLinkError extends Error {
+  constructor(message: string, readonly final = false) { super(message) }
+}
+const failed = (status: number, code?: string) =>
+  new ShortLinkError(why(status, code), code === 'needs-code' || (!code && (status === 404 || status === 405)))
 const why = (status: number, code?: string) =>
   code === 'unknown-project' ? t('the project isn’t on its server yet: try again once it has synced')
   : code === 'needs-code' ? t('its server keeps only projects made with a creation code, and short links need the project kept there. Send the full link instead: it works just as well')
@@ -60,7 +67,7 @@ export async function makeShortLink(keys: Keys, link: string): Promise<string> {
   const sealed = await seal(key, new TextEncoder().encode(fragment))
   const res = await fetch(`${server}/api/short/${id}`, { method: 'PUT', body: sealed as BufferSource,
     headers: { 'X-Project': keys.project, 'X-Sig': b64e(keys.sign(`short:${id}:`, sealed)) } })
-  if (!res.ok) throw new Error(why(res.status, (await res.json().catch(() => null))?.code))
+  if (!res.ok) throw failed(res.status, (await res.json().catch(() => null))?.code)
   const short = `${server}/#${code}`
   writeJson(MADE, { ...made(), [link]: short })
   return short
@@ -73,7 +80,7 @@ export async function deleteShortLink(keys: Keys, link: string): Promise<void> {
   const { server, fragment: code } = split(short)
   const { id } = await derive(code)
   const res = await fetch(`${server}/api/short/${id}`, { method: 'DELETE', headers: { 'X-Sig': b64e(keys.sign(`shortdel:${id}`, new Uint8Array())) } })
-  if (!res.ok) throw new Error(why(res.status))
+  if (!res.ok) throw failed(res.status)
   forget((l) => l === link)
 }
 
@@ -83,7 +90,7 @@ export async function deleteAllShortLinks(keys: Keys, server: string): Promise<v
   const at = String(Math.floor(Date.now() / 1000)) // signed: a request seen once can't be sent again later
   const res = await fetch(`${server}/api/short`, { method: 'DELETE',
     headers: { 'X-Project': keys.project, 'X-At': at, 'X-Sig': b64e(keys.sign(`shortdel:all:${at}`, new Uint8Array())) } })
-  if (!res.ok) throw new Error(why(res.status))
+  if (!res.ok) throw failed(res.status)
   forget((l) => { const { server: s, fragment } = split(l); return s === server && new URLSearchParams(fragment).get('p') === keys.project })
 }
 

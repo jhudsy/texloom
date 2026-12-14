@@ -63,6 +63,7 @@ const es: Catalog = {
   'Making a short link…': 'Creando un enlace corto…',
   'Couldn’t make a short link: {{why}}': 'No se pudo crear un enlace corto: {{why}}',
   'Delete every short link to this project?\n\nThis one and all the others stop working, including any another owner made. People already in the project aren’t affected: they use the full link. To shut someone out, revoke their link or move the project to new keys.': '¿Eliminar todos los enlaces cortos a este proyecto?\n\nEste y todos los demás dejan de funcionar, incluidos los que haya creado otro propietario. Quienes ya están en el proyecto no se ven afectados: usan el enlace completo. Para dejar fuera a alguien, revoca su enlace o mueve el proyecto a claves nuevas.',
+  'Show full link': 'Mostrar el enlace completo',
   'Deleting the short links…': 'Eliminando los enlaces cortos…',
   'Couldn’t delete the short links: {{why}}': 'No se pudieron eliminar los enlaces cortos: {{why}}',
   'Copy short link': 'Copiar enlace corto',

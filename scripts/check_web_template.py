@@ -40,7 +40,7 @@ def main() -> None:
         owner.locator("dialog[open] details.template-link summary").click()
         opened = owner.evaluate("""() => [...document.querySelectorAll('dialog[open] details.link-kind')].filter((d) => d.open).map((d) => d.className)""")
         s.check("one open at a time", opened == ["link-kind template-link"], opened)
-        link = owner.locator("dialog[open] details.template-link input").input_value()
+        link = owner.locator("dialog[open] details.template-link input.full").input_value()
         s.check("Share offers a template link: the read-only link with c=1", link.endswith("&c=1") and "&w=" not in link and "&m=" not in link, link)
         owner.locator("dialog[open] details.personal-links summary").click()
         s.check("how to shut someone out is with the personal links",

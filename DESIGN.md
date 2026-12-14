@@ -103,6 +103,8 @@ while it shows the PDF tab or a popped-out window, and only the newest, and read
   `X-Project`, `X-At` = the time, `X-Sig` = a signature of `"shortdel:all:<X-At>"`, refused more than
   ten minutes off, so it can't be replayed later); deleting the project deletes its short links.
   Deleting them doesn't take back access from whoever opened one: revoking or new keys does.
+  Share shows an owner each link's short link first (made when its part is first opened; the owner
+  link's only when asked), the full link folded under it; where one can't be made, the full link.
 - Every stored update is `sign(seed, "upd:" ‖ ciphertext)`. The server and peers
   reject unsigned writes. Without `w`, the editor is read-only.
 - **Personal edit links:** `#p=<id>&k=<aes key>&m=<personal seed>&g=<grant>&n=<name>`, where

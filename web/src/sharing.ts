@@ -10,53 +10,69 @@ import { privateServerAllows } from './storagenotice'
 import { awayServer, serverName } from './servers'
 import { quiet } from './quiet'
 import { getString, readJson, setString, writeJson } from './store'
-import { deleteAllShortLinks, deleteShortLink, makeShortLink, shortLinkFor } from './shortlinks'
+import { ShortLinkError, deleteAllShortLinks, deleteShortLink, makeShortLink, shortLinkFor } from './shortlinks'
 
-/** A link to copy or email. With `signer` (the owner's keys: only owners make short links), a
- *  Short link button too, and the short link once made (shortlinks.ts). */
-function copyRow(text: string, mail?: { subject: string; body: string }, signer?: Keys) {
-  const inp = h('input', { value: text, readonly: true, onfocus: (e: any) => e.target.select() })
-  const short = signer?.owner ? shortLinkPart(signer, text) : null
-  const row = h('div', { class: 'row' }, inp,
+type Mail = (link: string) => { subject: string; body: string }
+
+/** A link to copy or email. For an owner (`signer`: only owners make short links), its short link
+ *  first, made when it's first shown (unless `auto` is false: the owner link's only when asked),
+ *  with the full link folded under it (shortlinks.ts). The full link's input is `input.full`. */
+function copyRow(text: string, mail?: Mail, signer?: Keys, auto = true): HTMLElement {
+  return signer?.owner ? shortFirst(signer, text, mail, auto) : linkRow(text, mail)
+}
+
+function linkRow(text: string, mail?: Mail, extra?: HTMLElement | null, cls = 'full'): HTMLElement {
+  return h('div', { class: 'row' },
+    h('input', { class: cls, value: text, readonly: true, 'aria-label': cls === 'short' ? t('Short link') : null, onfocus: (e: any) => e.target.select() }),
     copyButton(text, t('Copy')),
-    mail ? h('a', { class: 'button mail', href: mailto(mail), title: t('Opens your own email app with the link filled in') }, t('Email…')) : null,
-    short?.button ?? null)
-  return short ? h('div', {}, row, short.area) : row
+    mail ? h('a', { class: 'button mail', href: mailto(mail(text)), title: t('Opens your own email app with the link filled in') }, t('Email…')) : null,
+    extra ?? null)
 }
 
 const message = (e: unknown) => e instanceof Error ? e.message : String(e)
-const SHORT_LINKS_GONE = 'texloom-short-links-gone' // the owner deleted them all: every Short link part shows its button again
+const SHORT_LINKS_GONE = 'texloom-short-links-gone' // the owner deleted them all: each link shows in full again
+const SHOWN = 'texloom-link-shown' // its part of the dialog was opened: time to make its short link
 const serverOf = (link: string) => link.slice(0, link.indexOf('/#'))
+const tried = new Map<string, ShortLinkError | Error>() // links whose short link couldn't be made, this visit: not tried again unasked
 
-/** The Short link button for `link`, and where its short link shows, with Copy and Delete. */
-function shortLinkPart(keys: Keys, link: string): { button: HTMLButtonElement; area: HTMLElement } {
-  const area = h('div', { class: 'short-link' })
-  const button = h('button', { title: t('A short link that opens this link. It’s kept on the server, sealed: the server can’t read it.'),
-    onclick: () => void make() }, t('Short link')) as HTMLButtonElement
-  const say = (text: string, cls = 'muted small') => area.replaceChildren(h('p', { class: cls }, text))
+/** `link` for the owner: its short link if there is one (Copy, Email…, Delete), the full link folded
+ *  under it; else the full link, with a Short link button unless trying again can't help. */
+function shortFirst(keys: Keys, link: string, mail: Mail | undefined, auto: boolean): HTMLElement {
+  const box = h('div', { class: 'link-row' })
+  let busy = false, deleted = false
   const show = () => {
-    const short = shortLinkFor(link)
-    button.hidden = !!short
-    area.replaceChildren(short ? h('div', { class: 'row' },
-      h('input', { value: short, readonly: true, 'aria-label': t('Short link'), onfocus: (e: any) => e.target.select() }),
-      copyButton(short, t('Copy')),
-      h('button', { title: t('Every short link to this project stops working. People already in it aren’t affected.'), onclick: () => void remove() }, t('Delete'))) : '')
+    const short = shortLinkFor(link), err = tried.get(link)
+    box.replaceChildren(...(short ? [
+      linkRow(short, mail, h('button', { title: t('Every short link to this project stops working. People already in it aren’t affected.'), onclick: () => void remove() }, t('Delete')), 'short'),
+      h('details', { class: 'full-link' }, h('summary', { class: 'muted small' }, t('Show full link')), linkRow(link)),
+    ] : [
+      linkRow(link, mail, busy || (err instanceof ShortLinkError && err.final) ? null
+        : h('button', { title: t('A short link that opens this link. It’s kept on the server, sealed: the server can’t read it.'), onclick: () => void make() }, t('Short link'))),
+      busy ? h('p', { class: 'muted small' }, t('Making a short link…'))
+      : err ? h('p', { class: 'muted small' }, t('Couldn’t make a short link: {{why}}', { why: message(err) })) : null,
+    ].filter((x): x is HTMLElement => x !== null)))
   }
-  const refresh = () => area.isConnected ? show() : removeEventListener(SHORT_LINKS_GONE, refresh)
-  addEventListener(SHORT_LINKS_GONE, refresh) // the others in the dialog go with this one
   async function make() {
-    button.disabled = true
-    say(t('Making a short link…'))
-    try { await makeShortLink(keys, link); show() } catch (e) { say(t('Couldn’t make a short link: {{why}}', { why: message(e) }), 'err small') }
-    button.disabled = false
+    busy = true
+    show()
+    try { await makeShortLink(keys, link); tried.delete(link) } catch (e) { tried.set(link, e instanceof Error ? e : new Error(String(e))) }
+    busy = false
+    show()
   }
   async function remove() {
     if (!confirm(t('Delete every short link to this project?\n\nThis one and all the others stop working, including any another owner made. People already in the project aren’t affected: they use the full link. To shut someone out, revoke their link or move the project to new keys.'))) return
-    say(t('Deleting the short links…'))
-    try { await deleteAllShortLinks(keys, serverOf(link)); dispatchEvent(new Event(SHORT_LINKS_GONE)) } catch (e) { say(t('Couldn’t delete the short links: {{why}}', { why: message(e) }), 'err small') }
+    box.append(h('p', { class: 'muted small' }, t('Deleting the short links…')))
+    try { await deleteAllShortLinks(keys, serverOf(link)); dispatchEvent(new Event(SHORT_LINKS_GONE)) } catch (e) {
+      box.lastElementChild!.replaceWith(h('p', { class: 'err small' }, t('Couldn’t delete the short links: {{why}}', { why: message(e) })))
+    }
   }
+  const shown = () => { if (auto && !deleted && !busy && !shortLinkFor(link) && !tried.has(link)) void make() }
+  const gone = () => { if (!box.isConnected) return removeEventListener(SHORT_LINKS_GONE, gone); deleted = true; show() }
+  addEventListener(SHORT_LINKS_GONE, gone) // the others in the dialog go with this one, and aren't made again unasked
+  box.addEventListener(SHOWN, shown)
+  queueMicrotask(() => { if (box.closest('details[open]')) shown() }) // added to a part that's open already (a new personal link)
   show()
-  return { button, area }
+  return box
 }
 
 /** A message for the user's own mail app. The link travels in that email, never through
@@ -139,7 +155,7 @@ export function shareDialog(r: Replica, server: string, me: string) {
       h('span', { class: 'spacer' }),
       keys.owner && !p.revoked && p.link ? copyButton(p.link!, t('Copy link'), { title: t('Copy {{name}}’s edit link', { name: p.name }) }) : null,
       keys.owner && !p.revoked && p.link && shortLinkFor(p.link) ? copyButton(shortLinkFor(p.link)!, t('Copy short link'), { title: t('Copy {{name}}’s short edit link', { name: p.name }) }) : null,
-      keys.owner && !p.revoked && p.link ? h('a', { class: 'button mail', href: mailto(invitation(r, p.link, 'edit', me, p.name)), title: t('Opens your own email app with the link filled in') }, t('Email…')) : null,
+      keys.owner && !p.revoked && p.link ? h('a', { class: 'button mail', href: mailto(invitation(r, shortLinkFor(p.link) ?? p.link, 'edit', me, p.name)), title: t('Opens your own email app with the link filled in') }, t('Email…')) : null,
       keys.owner && !p.revoked ? h('button', { onclick: () => revoke(p.pub, p.name) }, t('Revoke')) : null))
       : [h('li', { class: 'muted small' }, t('No personal links yet.'))]))
   }
@@ -152,7 +168,7 @@ export function shareDialog(r: Replica, server: string, me: string) {
     r.members.set(pub, { name: granted, at, by: me, g: grant }) // g: the owner's grant, so the entry can be checked
     const link = personal.link(server, true)
     saveIssued(keys.project, { ...loadIssued(keys.project), [pub]: { name: granted, at, link } })
-    newLink.replaceChildren(h('label', {}, t('Edit link for {{name}} — send it to them only (also kept in the list below, on this device)', { name })), copyRow(link, invitation(r, link, 'edit', me, granted), keys))
+    newLink.replaceChildren(h('label', {}, t('Edit link for {{name}} — send it to them only (also kept in the list below, on this device)', { name })), copyRow(link, (l) => invitation(r, l, 'edit', me, granted), keys))
     nameIn.value = ''
   }
 
@@ -173,7 +189,8 @@ export function shareDialog(r: Replica, server: string, me: string) {
   // copy was the one sent round (the owner's once, giving everyone full access; then the read-only
   // link, in place of a personal one), so the kind is chosen before there's a link to copy.
   const kind = (cls: string, title: string, about: string, ...body: (HTMLElement | null)[]) =>
-    h('details', { class: `link-kind ${cls}`, name: 'share-link' },
+    h('details', { class: `link-kind ${cls}`, name: 'share-link',
+      ontoggle: (e: Event) => { const d = e.target as HTMLDetailsElement; if (d.open) d.querySelectorAll('.link-row').forEach((x) => x.dispatchEvent(new Event(SHOWN))) } },
       h('summary', {}, h('b', {}, title), h('span', { class: 'muted small' }, ` — ${about}`)), ...body)
   const ownerPart = keys.owner ? [
     kind('personal-links', t('Personal edit links'), t('one for each collaborator; each can be revoked'),
@@ -189,7 +206,7 @@ export function shareDialog(r: Replica, server: string, me: string) {
   ] : []
   const ownerLink = keys.owner ? kind('owner-link', t('Owner link'), t('full control: keep it to yourself'),
     h('label', {}, t('Your owner link — full access, including creating and revoking personal links. Keep it to yourself.')),
-    copyRow(keys.link(server, true), undefined, keys)) : null
+    copyRow(keys.link(server, true), undefined, keys, false)) : null // (made only when asked: for a handover)
   nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') create() })
 
   // who owns it and who else is in it (as the project list says it)
@@ -202,7 +219,7 @@ export function shareDialog(r: Replica, server: string, me: string) {
     who.length ? h('p', { class: 'who' }, who.join(' · ')) : null,
     ...ownerPart,
     kind('read-only-link', t('Read-only link'), t('anyone with it can read the project'),
-      copyRow(keys.link(server, false), invitation(r, keys.link(server, false), 'read', me), keys)),
+      copyRow(keys.link(server, false), (l) => invitation(r, l, 'read', me), keys)),
     kind('template-link', t('Template link'), t('whoever opens it gets a new project of their own'),
       h('p', { class: 'muted small' }, t('Whoever opens it gets a new project of their own, starting from this project’s current files: for handing out a template or a starting point. Like the read-only link, it lets them read this project.')),
       copyRow(`${keys.link(server, false)}&c=1`, undefined, keys)),

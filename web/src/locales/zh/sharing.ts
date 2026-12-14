@@ -63,6 +63,7 @@ const zh: Catalog = {
   'Making a short link…': '正在创建短链接…',
   'Couldn’t make a short link: {{why}}': '无法创建短链接：{{why}}',
   'Delete every short link to this project?\n\nThis one and all the others stop working, including any another owner made. People already in the project aren’t affected: they use the full link. To shut someone out, revoke their link or move the project to new keys.': '删除指向此项目的所有短链接？\n\n此链接及其他所有短链接都将失效，包括其他所有者创建的。已在项目中的人不受影响：他们使用完整链接。要将某人排除在外，请撤销其链接或将项目迁移到新密钥。',
+  'Show full link': '显示完整链接',
   'Deleting the short links…': '正在删除短链接…',
   'Couldn’t delete the short links: {{why}}': '无法删除短链接：{{why}}',
   'Copy short link': '复制短链接',

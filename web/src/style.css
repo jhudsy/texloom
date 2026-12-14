@@ -191,6 +191,9 @@ dialog.share label { display: block; margin: 12px 0 4px; color: var(--muted); fo
 dialog.share .link-kind { margin: 0; padding: 10px 0; border-top: 1px solid var(--line); }
 dialog.share .link-kind > summary { cursor: pointer; }
 dialog.share .link-kind[open] > summary { margin-bottom: 6px; }
+dialog.share .full-link { margin-top: 4px; }
+dialog.share .full-link > summary { cursor: pointer; }
+dialog.share .link-row > p { margin: 4px 0 0; }
 dialog::backdrop { background: rgb(0 0 0 / .35); }
 
 /* resizable panes (grid columns: files | divider | editor | divider | right) */
