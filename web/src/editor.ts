@@ -9,6 +9,7 @@ import { indentLess, insertTab, redo as historyRedo, toggleComment, undo as hist
 import { stex } from '@codemirror/legacy-modes/mode/stex'
 import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next'
 import { editorText } from './editortext'
+import { findAsYouType } from './findasyoutype'
 import { oneDark } from '@codemirror/theme-one-dark'
 import type { Replica } from './replica'
 import { h, saveFile } from './dom'
@@ -212,6 +213,7 @@ export function createEditorPane(r: Replica, writable: boolean, index: ProjectIn
               },
             })),
             basicSetup,
+            findAsYouType, // the find bar goes to the first match as you type (findasyoutype.ts)
             StreamLanguage.define(stex),
             EditorView.lineWrapping,
             dark ? oneDark : [],
