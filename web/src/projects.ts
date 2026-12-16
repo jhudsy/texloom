@@ -93,18 +93,25 @@ export const projects = {
    *  never changes its server, and its keys change only for ones giving more access to the same
    *  project: an edit link is never downgraded, nor replaced by a link that doesn't match it. */
   update(project: string, patch: Partial<Recent>) {
+    projects.updateAll([[project, patch]])
+  },
+
+  /** update() for several projects, the list read and written once. */
+  updateAll(patches: [project: string, patch: Partial<Recent>][]) {
     const list = read()
-    let r = list.find((x) => x.project === project)
-    if (!r) {
-      if (!patch.fragment) return
-      r = { project, fragment: patch.fragment, name: '', at: Date.now(), created: Date.now(), writable: !!patch.writable, server: patch.server }
-      list.push(r)
-    } else {
-      patch = { ...patch, server: undefined }
-      if (patch.fragment !== undefined && patch.fragment !== r.fragment && !moreAccess(r.fragment, patch.fragment)) patch = { ...patch, fragment: undefined, writable: undefined }
-      if (r.writable && patch.writable === false) patch = { ...patch, writable: undefined } // don't lose the edit link
+    for (let [project, patch] of patches) {
+      let r = list.find((x) => x.project === project)
+      if (!r) {
+        if (!patch.fragment) continue
+        r = { project, fragment: patch.fragment, name: '', at: Date.now(), created: Date.now(), writable: !!patch.writable, server: patch.server }
+        list.push(r)
+      } else {
+        patch = { ...patch, server: undefined }
+        if (patch.fragment !== undefined && patch.fragment !== r.fragment && !moreAccess(r.fragment, patch.fragment)) patch = { ...patch, fragment: undefined, writable: undefined }
+        if (r.writable && patch.writable === false) patch = { ...patch, writable: undefined } // don't lose the edit link
+      }
+      Object.assign(r, Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)))
     }
-    Object.assign(r, Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)))
     write(list)
   },
 

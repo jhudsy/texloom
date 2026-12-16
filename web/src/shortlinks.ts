@@ -39,7 +39,8 @@ async function derive(code: string): Promise<{ id: string; key: CryptoKey }> {
   return { id: hex(out.subarray(0, 16)), key: await crypto.subtle.importKey('raw', out.subarray(16) as BufferSource, 'AES-GCM', false, ['encrypt', 'decrypt']) }
 }
 
-const split = (link: string) => { const i = link.indexOf('/#'); return { server: link.slice(0, i), fragment: link.slice(i + 2) } }
+/** A link's server and its fragment (what follows /#). */
+export const split = (link: string) => { const i = link.indexOf('/#'); return { server: link.slice(0, i), fragment: link.slice(i + 2) } }
 const made = (): Record<string, string> => readJson<Record<string, string>>(MADE, {})
 /** Why a short link couldn't be made or deleted. `final`: trying again won't help (the server doesn't keep the project,
  *  or makes no short links), so the app offers no Short link button. */

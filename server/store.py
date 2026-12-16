@@ -135,8 +135,8 @@ CREATE TABLE IF NOT EXISTS lists (
   id text PRIMARY KEY, seq bigint NOT NULL, data bytea NOT NULL, owner text NOT NULL, seen double precision NOT NULL);
 CREATE INDEX IF NOT EXISTS lists_owner ON lists (owner, seq);
 CREATE INDEX IF NOT EXISTS lists_seen ON lists (seen);
--- short links (shortlinks.py): a project link sealed under a short code the server never sees; who made it
--- ("owner" or a personal key), so they or the owner can delete it; deleted with the project
+-- short links (shortlinks.py): a project link sealed under a short code the server never sees; made and deleted by
+-- the project's owner only (`maker`, kept, is always "owner"); deleted with the project
 CREATE TABLE IF NOT EXISTS short (
   id text PRIMARY KEY, project text NOT NULL, data bytea NOT NULL, maker text NOT NULL, created double precision NOT NULL);
 CREATE INDEX IF NOT EXISTS short_project ON short (project);
@@ -823,37 +823,31 @@ class Store:
         return await CodeTable(self.db).all()
 
 
-    async def heads(self, projects: list[str]) -> dict[str, int]:
-        """The heads of many projects at once (a relay's periodic check of the projects it has open)."""
-        out: dict[str, int] = {}
+    async def _fetch_many(self, projects: list[str], sql: str) -> list:
+        """The rows of `sql` for many projects at once, from each one's database group: `sql` has `{marks}`
+        where the list of projects goes (… IN ({marks})), asked 500 at a time."""
         by_group: dict[str, list[str]] = defaultdict(list)
         for p in projects:
             by_group[self.group_of(p)].append(p)
+        rows = []
         for name, ps in by_group.items():
             for i in range(0, len(ps), 500):
                 chunk = ps[i:i + 500]
                 marks = ",".join(f"${n + 1}" for n in range(len(chunk)))
-                for r in await self.groups[name].fetch(f"SELECT project, seq FROM head WHERE project IN ({marks})", *chunk):
-                    out[r["project"]] = int(r["seq"])
-        return out
+                rows += await self.groups[name].fetch(sql.format(marks=marks), *chunk)
+        return rows
+
+    async def heads(self, projects: list[str]) -> dict[str, int]:
+        """The heads of many projects at once (a relay's periodic check of the projects it has open)."""
+        return {r["project"]: int(r["seq"]) for r in await self._fetch_many(projects, "SELECT project, seq FROM head WHERE project IN ({marks})")}
 
     async def changed_at(self, projects: list[str]) -> dict[str, tuple[float, int]]:
         """When each of these projects last changed (as the admin page has it: up to CHANGED_EVERY late), and how many
         bytes its data counts for; a project never changed (or deleted) isn't there. For the start page, which looks in
         the projects that changed since it last looked (for new @mentions)."""
-        out: dict[str, tuple[float, int]] = {}
-        by_group: dict[str, list[str]] = defaultdict(list)
-        for p in projects:
-            by_group[self.group_of(p)].append(p)
-        for name, ps in by_group.items():
-            for i in range(0, len(ps), 500):
-                chunk = ps[i:i + 500]
-                marks = ",".join(f"${n + 1}" for n in range(len(chunk)))
-                for r in await self.groups[name].fetch(
-                        f"SELECT c.project, c.at, COALESCE(u.bytes, 0) AS bytes FROM changed c LEFT JOIN usage u ON u.project = c.project"
-                        f" WHERE c.project IN ({marks})", *chunk):
-                    out[r["project"]] = (float(r["at"]), int(r["bytes"]))
-        return out
+        rows = await self._fetch_many(projects, "SELECT c.project, c.at, COALESCE(u.bytes, 0) AS bytes FROM changed c"
+                                                " LEFT JOIN usage u ON u.project = c.project WHERE c.project IN ({marks})")
+        return {r["project"]: (float(r["at"]), int(r["bytes"])) for r in rows}
 
     async def floor(self, project: str) -> int:
         """Entries up to this sequence number were dropped by eviction."""

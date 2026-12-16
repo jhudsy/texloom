@@ -71,7 +71,6 @@ const idbGet = <T>(db: IDBDatabase, s: Store, k: string) => tx<T>(db, s, 'readon
 const idbPut = (db: IDBDatabase, s: Store, k: string, v: unknown) => tx(db, s, 'readwrite', (o) => o.put(v, k))
 const idbDel = (db: IDBDatabase, s: Store, k: string) => tx(db, s, 'readwrite', (o) => o.delete(k))
 const idbKeys = (db: IDBDatabase, s: Store) => tx<IDBValidKey[]>(db, s, 'readonly', (o) => o.getAllKeys())
-const idbHas = (db: IDBDatabase, s: Store, k: string) => tx<number>(db, s, 'readonly', (o) => o.count(k)).then((n) => n > 0)
 
 
 /** Delete this browser's copy of a project (document, outbox, cached files).
@@ -1252,9 +1251,8 @@ export class Replica {
     this.bin.forEach((b) => { if (typeof b?.h === 'string' && BLOB_ID.test(b.h)) ids.add(b.h) })
     const o = this.out.get('latest')
     for (const id of [o?.pdf, o?.synctex, o?.log]) if (typeof id === 'string' && BLOB_ID.test(id)) ids.add(id)
-    const out: string[] = []
-    for (const id of ids) if (!(await idbHas(this.db, 'blobs', id))) out.push(id)
-    return out
+    const here = new Set(await idbKeys(this.db, 'blobs')) // (one read, not one per file)
+    return [...ids].filter((id) => !here.has(id))
   }
 
   async getBlob(id: string): Promise<Uint8Array> {

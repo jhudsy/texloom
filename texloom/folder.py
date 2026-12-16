@@ -487,7 +487,7 @@ class FolderSync:
             data = full.read_bytes()
         except OSError:
             return False
-        if self.known.get(rel, {}).get("h") == (sha(data) if is_text(rel, data) else self.r.keys.blob_id(data)):
+        if self.known.get(rel, {}).get("h") == self._hash(rel, data):
             return True  # saved again unchanged
         stem, ext = posixpath.splitext(rel)
         aside = f"{stem} (edited here, conflicted copy {time.strftime('%Y-%m-%d %H%M%S')}){ext}"
@@ -500,6 +500,10 @@ class FolderSync:
         log.warning("read-only link: %s was changed here, which isn't shared; the project's version replaces it, "
                     "and what was saved here is kept in %s", rel, aside)
         return True
+
+    def _hash(self, rel: str, data: bytes) -> str:
+        """A file's hash as `known` notes it: a text's sha, a binary file's blob id."""
+        return sha(data) if is_text(rel, data) else self.r.keys.blob_id(data)
 
     def _stat_matches(self, rel: str) -> bool:
         k = self.known.get(rel)
@@ -569,7 +573,7 @@ class FolderSync:
                 data = (self.root / rel).read_bytes()
             except OSError:
                 continue
-            hashes[rel] = sha(data) if is_text(rel, data) else self.r.keys.blob_id(data)
+            hashes[rel] = self._hash(rel, data)
         moved = pick_moves({g: str(self.known[g].get("h")) for g in gone}, hashes)
         return {rel: (old, hashes[rel]) for rel, old in moved.items()}
 

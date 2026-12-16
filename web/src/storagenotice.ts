@@ -19,8 +19,9 @@ const SAFARI_HIDDEN = 'texloom.safariWarningHidden'
  *  visit: shown while losing this browser's data would lose something (the list of links, if it isn't
  *  synced; projects with no copy on a server or in the desktop app). Hiding it lasts until something
  *  new is at risk. Null when there's nothing to say. */
-export function safariWarning(listSynced: boolean, unsafe: string[], syncList: () => void, rerender: () => void): HTMLElement | null {
+export function safariWarning(listSynced: boolean, unsafeProjects: () => string[], syncList: () => void, rerender: () => void): HTMLElement | null {
   if (!isSafari || fromHomeScreen()) return null
+  const unsafe = unsafeProjects() // (worked out only in Safari)
   const risks = [...(listSynced ? [] : ['list']), ...unsafe]
   const hidden = new Set(getString(SAFARI_HIDDEN)?.split(' ') ?? [])
   if (!risks.some((x) => !hidden.has(x))) return null

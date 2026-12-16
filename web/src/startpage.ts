@@ -6,7 +6,7 @@ import { projects, projectCode, whenOpened, whoIn, type Recent } from './project
 import { bulkRemoveDialog, removeDialog, type RemoveScope } from './remove'
 import { prefs, languagePicker } from './settings'
 import { askCode, chooseNewProject, chooseServer, codeBox, SAFARI_NOTE, safariWarning } from './storagenotice'
-import { $, dialog, h, askText } from './dom'
+import { $, dialog, errorText, h, askText } from './dom'
 import { brandIcon, icon } from './icons'
 import { t, tn, locale } from './i18n'
 import { listDialog } from './listdialog'
@@ -27,7 +27,7 @@ import { chooseTemplate, type NewProject } from './templates'
 import { quiet } from './quiet'
 import { inAppKey, APP, UNTITLED, brand, refreshProjects, onRefresh } from './appinfo'
 import { getString, readJson, setString } from './store'
-import { newMentions, scanMentions } from './mentionscan'
+import { mentionsSeen, newMentions, scanMentions } from './mentionscan'
 
 /** Logos of the Dropbox folder or git repository this browser keeps a project in step with (what it has approved). */
 function keptIn(project: string): HTMLElement[] {
@@ -71,7 +71,7 @@ export function landing() {
       openBtn.disabled = true
       linkErr.textContent = t('Opening the link…')
       openShortLink(short.server, short.code).then((f) => { location.hash = fragmentFor(f, short.server) },
-        (err) => { linkErr.textContent = err instanceof Error ? err.message : String(err); openBtn.disabled = false })
+        (err) => { linkErr.textContent = errorText(err); openBtn.disabled = false })
       return
     }
     const f = fragmentOfLink(linkIn.value.trim())
@@ -101,7 +101,7 @@ export function landing() {
   showSync()
   const safari = h('div', {})
   const showSafari = () => safari.replaceChildren(safariWarning(!!savedSecret(),
-    projects.list().filter((r) => !r.deleted && !hasServerCopy(r) && !keptByApp(r.project)).map((r) => r.project),
+    () => projects.list().filter((r) => !r.deleted && !hasServerCopy(r) && !keptByApp(r.project)).map((r) => r.project),
     () => listDialog(() => { showSync(); refreshProjects() }), showSafari) ?? '')
   showSafari()
   app.append(
@@ -326,6 +326,7 @@ function projectList(): HTMLElement {
   for (const id of selected) if (!list.some((r) => r.project === id)) selected.delete(id)
   const bar = tagBar()
   const tagsOf = tags.reader()
+  const seen = mentionsSeen() // (read once for the whole list)
   const dupes = new Set(list.map(projectLabel).filter((n, i, all) => all.indexOf(n) !== i))
   const me = prefs.name.trim()
   const matching = list.filter((r) => found(r, projectLabel(r), tagsOf(r.project))).sort(SORTS[sorting].order)
@@ -344,7 +345,7 @@ function projectList(): HTMLElement {
     if (r.modified) meta.push(t('changed {{when}}', { when: whenOpened(r.modified) }))
     if (!r.modified || whenOpened(r.modified) !== whenOpened(r.at)) meta.push(t('opened {{when}}', { when: whenOpened(r.at) }))
     const inApp = keptByApp(r.project)
-    const mentioned = r.deleted ? 0 : newMentions(r)
+    const mentioned = r.deleted ? 0 : newMentions(r, seen)
     return h('li', { class: dupes.has(label) ? 'dupe' : '' },
       h('input', { type: 'checkbox', class: 'pick', 'aria-label': t('Select {{name}}', { name: label }), checked: selected.has(r.project), onchange: (e: any) => {
         if (e.target.checked) selected.add(r.project); else selected.delete(r.project)

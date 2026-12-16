@@ -21,9 +21,9 @@ from texloom.crypto import signer
 from .files import FilesError
 from .lists import MAX_LIST, RETIRED, Lists
 from .policy import UNLIMITED, KiB, MiB, Policy
-from .shortlinks import MAX_SHORT, SHORTDEL_SKEW, ShortLinks, short_id
+from .shortlinks import MAX_SHORT, ShortLinks, short_id
 from .store import CHANGED_EVERY
-from .wire import b64d, blob_id, canonical_id, verify
+from .wire import b64d, blob_id, canonical_id, owner_signed, verify
 
 if TYPE_CHECKING:
     from .relay import Budget
@@ -292,7 +292,7 @@ class Endpoints:
         sid = request.match_info["id"]
         if not short_id(sid):
             raise web.HTTPBadRequest()
-        return sid, ShortLinks(self.store.db)
+        return sid, self.policy.shorts
 
     async def get_short(self, request: web.Request) -> web.Response:
         sid, shorts = self._short_request(request)
@@ -319,7 +319,7 @@ class Endpoints:
         if await self.store.owner_of(project) is None:  # not kept here: nothing to link to
             # where only projects made with a creation code are kept, waiting won't help: say so
             return web.json_response({"code": "unknown-project" if self.policy.anyone_creates() else "needs-code"}, status=404)
-        stored = await shorts.put(sid, project, data, "owner")
+        stored = await shorts.put(sid, project, data)
         if stored == "full":
             return web.json_response({"code": "short-full"}, status=507)
         return web.Response(status=201) if stored == "ok" else web.Response(status=409)
@@ -341,9 +341,9 @@ class Endpoints:
         project, at = request.headers.get("X-Project", ""), request.headers.get("X-At", "")
         if not canonical_id(project) or not at.isdigit():
             raise web.HTTPBadRequest()
-        if abs(time.time() - int(at)) > SHORTDEL_SKEW or signer(project, f"shortdel:all:{at}".encode(), x_sig(request)) != "owner":
+        if not owner_signed(project, f"shortdel:all:{at}", int(at), x_sig(request)):
             raise web.HTTPForbidden(text="bad signature")
-        await ShortLinks(self.store.db).delete_all(project)
+        await self.policy.shorts.delete_all(project)
         return web.Response(status=204)
 
     async def changes(self, request: web.Request) -> web.Response:

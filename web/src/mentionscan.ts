@@ -11,6 +11,7 @@ import { mentions, namesOfMe } from './mention'
 import { myName, pastNames } from './myname'
 import { projects, type Recent } from './projects'
 import { serverOr } from './servers'
+import { metered } from './dom'
 import { readJson, writeJson } from './store'
 import { quiet } from './quiet'
 
@@ -24,20 +25,17 @@ const AT_ONCE = 2
 const BIG = 20 * 1024 * 1024 // bytes: not downloaded in the background unless this browser has a copy
 const CAUGHT_UP = 60_000
 
-/** How many open comments mention you anew since you last opened this project. */
-export function newMentions(r: Recent): number {
-  return (read()[r.project]?.at ?? []).filter((at) => at > r.at).length
+/** How many open comments mention you anew since you last opened this project. `seen`: mentionsSeen(), read once
+ *  for a whole list. */
+export const mentionsSeen = read
+export function newMentions(r: Recent, seen = read()): number {
+  return (seen[r.project]?.at ?? []).filter((at) => at > r.at).length
 }
 
 /** When an item last mentioned one of `names`: the newest of its text and replies that do (0: none). */
 export function mentionedAt(it: Item, names: string[]): number {
   const by = (text: string) => names.some((n) => mentions(text, n))
   return Math.max(0, ...(by(it.text) ? [it.at] : []), ...it.replies.filter((rp) => by(rp.text)).map((rp) => rp.at))
-}
-
-const metered = () => {
-  const c = (navigator as any).connection
-  return !!(c?.saveData || c?.type === 'cellular')
 }
 
 let running = false
@@ -50,7 +48,8 @@ export async function scanMentions(found: () => void): Promise<void> {
     const byServer = new Map<string, Recent[]>()
     for (const r of list) {
       const s = serverOr(r.server)
-      byServer.set(s, [...(byServer.get(s) ?? []), r])
+      byServer.set(s, byServer.get(s) ?? [])
+      byServer.get(s)!.push(r)
     }
     const local = new Set(await indexedDB.databases?.().then((d) => d.map((x) => x.name ?? ''), () => []) ?? [])
     const todo: { r: Recent; now: number }[] = []
@@ -62,17 +61,17 @@ export async function scanMentions(found: () => void): Promise<void> {
         got = await res.json()
       } catch (e) { quiet('a server that can’t be reached is asked next time', e); continue }
       const seen = read()
-      let moved = false
+      const moved: [string, Partial<Recent>][] = []
       for (const r of rs) {
         const c = got.changed[r.project]
         if (!c) continue
         const [at, bytes] = c, was = seen[r.project]
-        if (at * 1000 > (r.modified ?? 0)) { projects.update(r.project, { modified: Math.round(at * 1000) }); moved = true } // a collaborator's change too
+        if (at * 1000 > (r.modified ?? 0)) moved.push([r.project, { modified: Math.round(at * 1000) }]) // a collaborator's change too
         // changes in the minute after `at` aren't recorded: looked at before that minute was over, look again
         const due = was ? at + got.every > was.looked : at * 1000 > r.at
         if (due && (bytes <= BIG || local.has(`texloom-doc-${r.project}`))) todo.push({ r, now: got.now })
       }
-      if (moved) found()
+      if (moved.length) { projects.updateAll(moved); found() }
     }
     const next = async (): Promise<void> => {
       const job = todo.shift()

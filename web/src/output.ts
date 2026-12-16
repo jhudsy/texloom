@@ -12,7 +12,7 @@ import type { PdfNote } from './pdfnotes'
 import { openContextMenu } from './contextmenu'
 import * as Y from 'yjs'
 import { pdfWindowLink } from './pdfwindow'
-import { compileInBrowser, defaultEngine, browserCompileState, engineHere, type Progress, BundleUnavailable, CompileStopped, EngineFailed, stopBrowserCompile } from './compile'
+import { compileInBrowser, projectEngine, browserCompileState, engineHere, type Progress, BundleUnavailable, CompileStopped, EngineFailed, stopBrowserCompile } from './compile'
 import { compiledHere } from './offline'
 import { allFiles, fileBase, mainFile, isDocument, rootOf } from './projectfiles'
 import { parseLog, type Problem } from './latexlog'
@@ -25,9 +25,9 @@ import { presentControls } from './present' // present
 
 export type CompileOut = { ok: boolean; log: string } | null
 type Fail = (msg: (tr: typeof t) => string) => CompileOut
-/** t() without translating: the English text with its placeholders filled. */
 /** How much source either side of a comment the PDF shading may also match (from a line's start), to find the right copy of its words (pdfanchor.ts: as much as it takes). */
 const AROUND = 2000
+/** t() without translating: the English text with its placeholders filled. */
 const english: typeof t = (en, vars) => (vars ? en.replace(/\{\{(\w+)\}\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m)) : en)
 
 export interface Output {
@@ -121,21 +121,25 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
   const setRunning = (stop: (() => void) | null, label = t('Stop'), title = t('Stop this compile')) => {
     stopRunning = stop
     compileBtn.textContent = stop ? label : t('Compile')
-    compileBtn.title = stop ? title : withKey(t('Compile'), 'compile')
+    compileBtn.title = stop ? title : idleTitle()
     compileBtn.classList.toggle('primary', !stop)
     compileBtn.classList.toggle('danger', !!stop)
   }
-  watchKeys(() => { if (!stopRunning) compileBtn.title = withKey(t('Compile'), 'compile') }) // its key changed in the shortcuts list
+  watchKeys(() => { if (!stopRunning) compileBtn.title = idleTitle() }) // its key changed in the shortcuts list
   /** Offline, compiling in this browser, with the engine never downloaded here: Compile is greyed out,
    *  saying why (a click says so too: aria-disabled, so its tooltip shows in every browser). */
   let noEngine = false
+  /** Compile's tooltip while nothing compiles. */
+  function idleTitle() {
+    return noEngine ? t('Offline: compiling in this browser needs the TeX engine, which downloads the first time you compile while online.') : withKey(t('Compile'), 'compile')
+  }
   const checkEngine = async () => {
     const off = device().compile === 'browser' && !navigator.onLine && !(await engineHere())
     if (off === noEngine) return
     noEngine = off
     compileBtn.setAttribute('aria-disabled', String(off))
     compileBtn.classList.toggle('unavailable', off)
-    if (!stopRunning) compileBtn.title = off ? t('Offline: compiling in this browser needs the TeX engine, which downloads the first time you compile while online.') : withKey(t('Compile'), 'compile')
+    if (!stopRunning) compileBtn.title = idleTitle()
   }
   addEventListener('online', () => { void checkEngine() })
   addEventListener('offline', () => { void checkEngine() })
@@ -302,10 +306,6 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
     for (const fn of onProblems) fn()
   }
 
-  /** pdfLaTeX's graphicx loads epstopdf, which warns whenever TeX may not run programs: always in the
-   *  browser, and with "Never" for your own TeX. That's noise unless the project has .eps images, which
-   *  then aren't converted to PDF: the warning says so plainly then, and is left out otherwise (the raw
-   *  log keeps it). */
   /** Offline, a TeX Live file this browser never downloaded is "not found": say why, and what to do. Only
    *  for a compile here (`compiledOffline`), not a collaborator's log. */
   let compiledOffline = false
@@ -320,6 +320,10 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
     })
   }
 
+  /** pdfLaTeX's graphicx loads epstopdf, which warns whenever TeX may not run programs: always in the
+   *  browser, and with "Never" for your own TeX. That's noise unless the project has .eps images, which
+   *  then aren't converted to PDF: the warning says so plainly then, and is left out otherwise (the raw
+   *  log keeps it). */
   function epsNote(found: Problem[]): Problem[] {
     const eps = allFiles(r).filter((f) => /\.eps$/i.test(f))
     return found.flatMap((p) => !p.message.startsWith('epstopdf: Shell escape feature is not enabled') ? [p]
@@ -454,7 +458,7 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
       const files = await r.snapshotFiles()
       if (stopped) throw new CompileStopped()
       showProgress({ phase: 'download', percent: 0 })
-      const engine = r.meta.get('engine') || defaultEngine(files, main)
+      const engine = projectEngine(r.meta, files, main)
       compiledOffline = isOffline()
       const res = await compileInBrowser(files, main,
         { engine, bib: r.meta.get('bib') || 'auto', fresh: fromScratch, project: r.keys.project }, (p) => showProgress(p))
@@ -482,6 +486,7 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
       if (e instanceof EngineFailed) return fail((t) => t('TeX stopped unexpectedly while compiling. A damaged file can cause this, most often an image that won’t open elsewhere either: check the figures you added last. The next compile starts TeX afresh.\n\n({{error}})', { error: e.message }))
       return fail((t) => t('Compile failed: {{error}}', { error: e }))
     } finally {
+      compiledOffline = false // (a compile that failed or was stopped showed no log)
       showProgress(null)
       setRunning(null)
       next()

@@ -1,6 +1,6 @@
 // The "Submission" download: a .zip for arXiv or a journal (what goes in: submission.ts).
 import { zipSync, type Zippable } from 'fflate'
-import { browserCompileAvailable, compileInBrowser, defaultEngine } from './compile'
+import { browserCompileAvailable, compileInBrowser, projectEngine } from './compile'
 import { dialog, h, saveFile } from './dom'
 import { t, tn } from './i18n'
 import { cleanPath, fileBase, mainFile, zipOpts } from './projectfiles'
@@ -68,7 +68,7 @@ export function submissionDialog(r: Replica) {
         status.textContent = t('Compiling for the bibliography…')
         if (await browserCompileAvailable()) {
           try {
-            const res = await compileInBrowser(files, main!, { engine: r.meta.get('engine') || defaultEngine(files, main!), bib: r.meta.get('bib') || 'auto', project: r.keys.project })
+            const res = await compileInBrowser(files, main!, { engine: projectEngine(r.meta, files, main!), bib: r.meta.get('bib') || 'auto', project: r.keys.project })
             bbl = res.bbl
             if (res.errors && bbl) notes.push(t('The document has errors: check the bibliography in the .zip.'))
           } catch (e) { quiet('falls back below', e) }

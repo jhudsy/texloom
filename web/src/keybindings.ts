@@ -119,7 +119,8 @@ export const isChanged = (id: string) => id in chosen
 /** Give a command another key (null: none), or its default again (undefined). */
 export function setKey(id: string, key: string | null | undefined) {
   chosen = { ...chosen }
-  if (key === undefined || (key !== null && byId.get(id)?.key && normalKey(byId.get(id)!.key!) === normalKey(key))) delete chosen[id]
+  const usual = byId.get(id)?.key
+  if (key === undefined || (key !== null && usual && normalKey(usual) === normalKey(key))) delete chosen[id]
   else chosen[id] = key === null ? null : normalKey(key)
   writeJson(SAVED, Object.keys(chosen).length ? chosen : null)
   watchers.forEach((f) => f())
@@ -144,7 +145,7 @@ export function commandFor(e: KeyboardEvent, place: Place): string | null {
 }
 
 /** How a command's key is shown in a tooltip: '⌘S' (or nothing, with no key). */
-export function shownKey(id: string): string {
+function shownKey(id: string): string {
   const k = keyOf(id)
   return k ? keys(k) : ''
 }
@@ -180,7 +181,7 @@ function emacsFirstKeys(emacsKeys: string[]): string[] {
   const out: string[] = []
   for (const spec of emacsKeys.flatMap((k) => k.split('|'))) {
     const first = spec.split(' ')[0]
-    const ps = first.split(/-(?!$)/)
+    const ps = parts(first)
     const key = ps.pop()!
     if (!ps.length) continue // a key on its own: typing, or Return, Backspace…
     const mods = ps.map((p) => ({ C: 'Ctrl', M: 'Alt', S: 'Shift' })[p] ?? p)
@@ -198,8 +199,9 @@ export function clashesOf(id: string, key: string, others: { editor?: EditorKeys
   const out: Clash[] = []
   const ps = parts(key), last = ps[ps.length - 1], mods = ps.slice(0, -1)
   const typing = !mods.some((m) => m !== 'Shift') && !/^F\d+$/.test(last)
+  const inEditor = c.places.includes('editor') || c.places.includes('anywhere')
   if (BROWSER_KEEPS.includes(key)) out.push({ says: t('The browser keeps {{keys}} for itself.', { keys: keys(key) }), refused: true })
-  if (typing && (c.places.includes('editor') || c.places.includes('anywhere'))) out.push({ says: t('Without ⌘, Ctrl or Alt it would type in the editor and in text fields.'), refused: true })
+  if (typing && inEditor) out.push({ says: t('Without ⌘, Ctrl or Alt it would type in the editor and in text fields.'), refused: true })
   if (key === 'Escape' || key === 'Tab' || key === 'Shift-Tab') out.push({ says: t('{{keys}} leaves the editor and moves between buttons.', { keys: keys(key) }), refused: true })
   const overlaps = (places: Place[]) => places.some((p) => p === 'anywhere' || c.places.includes('anywhere') || c.places.includes(p))
   for (const other of COMMANDS) {
@@ -208,11 +210,11 @@ export function clashesOf(id: string, key: string, others: { editor?: EditorKeys
   for (const [k, place, what] of FIXED()) if (normalKey(k) === key && overlaps([place])) out.push({ says: t('Same key as “{{what}}”.', { what }), refused: false })
   for (const [k, what] of EVERYDAY()) if (normalKey(k) === key) out.push({ says: t('Instead of the usual “{{what}}”.', { what }), refused: false })
   // (not for a command's usual key: TeXLoom's ⌘I has always come before CodeMirror's, say)
-  if (others.editor && (c.places.includes('editor') || c.places.includes('anywhere')) && !(c.key && normalKey(c.key) === key)) {
+  if (others.editor && inEditor && !(c.key && normalKey(c.key) === key)) {
     const editorKeys = others.editor.flatMap((b) => { const k = (MAC ? b.mac : b.win ?? b.linux) ?? b.key; return k ? [normalKey(k)] : [] })
     if (editorKeys.includes(key)) out.push({ says: t('Instead of one of the editor’s own keys.'), refused: false })
   }
-  if (others.mode && (c.places.includes('editor') || c.places.includes('anywhere')) && others.mode.keys.includes(key)) {
+  if (others.mode && inEditor && others.mode.keys.includes(key)) {
     out.push({ says: t('{{name}} keys use it first in the editor.', { name: others.mode.name }), refused: false })
   }
   return out

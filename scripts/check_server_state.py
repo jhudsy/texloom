@@ -85,7 +85,7 @@ STATE = {
     "Tx.*": "setting",  # a transaction's calls, and what to do once it commits
     # across projects: shown from memory; allowances are checked against the database (Store.owner_total),
     # and the server's total is this relay's count, read again from the database (TOTALS_EVERY)
-    "Store.total": "per-server", "Store.owner_bytes": "per-server", "Store.list_bytes": "per-server",
+    "Store.total": "per-server", "ShortLinks._total": "per-server", "ShortLinks._total_at": "per-server", "Store.owner_bytes": "per-server", "Store.list_bytes": "per-server",
     "Store._totals": "per-server",
     # projects across several database groups (issue 58): the groups and the bucket map are settings read from the
     # shared database (and read again when it says they changed); owners' totals across groups, a few seconds old

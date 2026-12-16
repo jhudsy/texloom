@@ -26,7 +26,7 @@ from .policy import KiB, MiB, Policy
 from .db import Moved, unavailable
 from .store import MAIN, Store, bucket
 from .metrics import METRICS, app_label, version_label
-from .wire import b64d, canonical_id, client_address, verify
+from .wire import b64d, canonical_id, client_address, owner_signed, verify
 
 log = logging.getLogger("texloom.relay")
 
@@ -47,7 +47,6 @@ MAX_PER_PROJECT = 256  # connections to one project
 LISTEN_BACKLOG = 2048  # connections waiting to be accepted: everyone reconnects at once after a restart
 CLOSE_WAIT = 5.0  # seconds to let connections close cleanly when the server stops
 SHUTDOWN_WAIT = 10.0  # then seconds to let other requests (an upload, say) finish
-MODE_SKEW = 600  # seconds a signed mode-change command stays valid
 MOVE_TRIES = 5  # wrong codes a connection may offer to move a project to (each is a guess at one)
 SEND_TIMEOUT = 20  # seconds; a peer that doesn't read is disconnected rather than holding up others
 PEER_BUFFER_MAX = 8 * MiB  # bytes waiting to go to one peer: beyond this it isn't reading, and is cut off
@@ -1139,11 +1138,6 @@ class Relay:
         METRICS.inc("texloom_messages_total", type=t)
         await handler(self, project, ws, conn, msg, relay_only)
 
-    @staticmethod
-    def _owner_signed(project: str, text: str, ts: int, sig: bytes) -> bool:
-        """An owner's command (mode, move, delete): signed with the owner key, and recent (MODE_SKEW)."""
-        return abs(time.time() - ts) <= MODE_SKEW and signer(project, text.encode(), sig) == "owner"
-
     async def _may_add(self, project: str, logged: bool = False) -> bool:
         """A project this server has never held anything for costs a permanent row: from the same
         budget as other rows that store nothing, so ids can't be minted to fill the disk. True if
@@ -1485,7 +1479,7 @@ class Relay:
         mode, ts, sig = field(msg, "m", str), field(msg, "ts", int), b64d(field(msg, "s", str))
         # Only the owner chooses where the project is kept: turning storage off deletes the
         # server's copy, and turning it on stores the project against the owner's allowance.
-        if mode not in ("server", "relay") or not self._owner_signed(project, f"mode:{mode}:{ts}", ts, sig):
+        if mode not in ("server", "relay") or not owner_signed(project, f"mode:{mode}:{ts}", ts, sig):
             await ws.send_json({"t": "err", "code": "mode-rejected", "m": "rejected mode change"})
             return
         if not await self._may_add(project):
@@ -1498,7 +1492,7 @@ class Relay:
     async def _move(self, project: str, ws, conn: Conn, msg: dict, relay_only: bool) -> None:
         """The owner moves the project to another creation code (issue #32)."""
         code, ts, sig = field(msg, "c", str)[:64], field(msg, "ts", int), b64d(field(msg, "s", str))
-        if not self._owner_signed(project, f"move:{code}:{ts}", ts, sig):
+        if not owner_signed(project, f"move:{code}:{ts}", ts, sig):
             await ws.send_json({"t": "err", "code": "move-rejected", "m": "rejected move"})
             return
         if conn.moves >= MOVE_TRIES:  # each move checks a code: not a way to try many
@@ -1521,7 +1515,7 @@ class Relay:
     async def _delete(self, project: str, ws, conn: Conn, msg: dict, relay_only: bool) -> None:
         """The owner deletes the project for everyone."""
         ts, sig = field(msg, "ts", int), b64d(field(msg, "s", str))
-        if not self._owner_signed(project, f"delete:{ts}", ts, sig):
+        if not owner_signed(project, f"delete:{ts}", ts, sig):
             await ws.send_json({"t": "err", "code": "delete-rejected", "m": "rejected deletion"})
             return
         if not await self._may_add(project, logged=True):

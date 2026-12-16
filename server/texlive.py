@@ -244,7 +244,7 @@ class TexLive:
                      meta.get("year"), meta.get("image") or "the live repository", IMAGE)
             shutil.rmtree(self.files, ignore_errors=True)
             shutil.rmtree(self.copy, ignore_errors=True)
-            shutil.rmtree(self.root / "pk", ignore_errors=True)
+            shutil.rmtree(self.pk, ignore_errors=True)
             (self.root / "index.db").unlink(missing_ok=True)
             (self.root / "repo.json").unlink(missing_ok=True)
 
@@ -310,10 +310,15 @@ class TexLive:
         return [m.removesuffix("/") for m in [*own, *pinned, rest[0], rest[0], *rest]]
 
     @staticmethod
-    def _body(r: ClientResponse, limit: int, ranged: bool = False) -> AsyncIterator[bytes]:
-        """A response's body, a piece at a time; ClientError if it isn't a 200 (206 for a range) of at most `limit`
-        bytes (checked before the first piece, as far as the response says)."""
-        if r.status != (206 if ranged else 200):
+    def _part(session: ClientSession, url: str, at: int, size: int):
+        """Asks for `size` bytes of the image from `at` (async with: the response)."""
+        return session.get(url, headers={"Range": f"bytes={at}-{at + size - 1}"}, allow_redirects=True)
+
+    @staticmethod
+    def _body(r: ClientResponse, limit: int) -> AsyncIterator[bytes]:
+        """A range's body (_part), a piece at a time; ClientError if it isn't a 206 of at most `limit` bytes
+        (checked before the first piece, as far as the response says)."""
+        if r.status != 206:
             raise ClientError(f"HTTP {r.status}")
         if (r.content_length or 0) > limit:
             raise ClientError("too large")
@@ -330,9 +335,9 @@ class TexLive:
     @classmethod
     async def _range(cls, session: ClientSession, url: str, at: int, size: int) -> tuple[bytes, str]:
         """`size` bytes of the image from `at`, and its address after redirects."""
-        async with session.get(url, headers={"Range": f"bytes={at}-{at + size - 1}"}, allow_redirects=True) as r:
+        async with cls._part(session, url, at, size) as r:
             buf = bytearray()
-            async for chunk in cls._body(r, size, ranged=True):
+            async for chunk in cls._body(r, size):
                 buf += chunk
             if len(buf) != size:
                 raise ClientError("cut short")
@@ -443,9 +448,7 @@ class TexLive:
             try:
                 archive = await self._container(pkg, sha, size)
             except RuntimeError:
-                if len(self.failed) > 1000:
-                    self.failed = {k: v for k, v in self.failed.items() if time.time() - v < FAILED_WAIT}
-                self.failed[pkg] = time.time()
+                self._note_failure(pkg)
                 raise
             need = await loop.run_in_executor(None, self._unpacked_size, archive, files)
             self._make_room(need, pkg)
@@ -456,6 +459,13 @@ class TexLive:
             self.used += need
             self.last_used[pkg] = now
             log.info("installed %s (%s KB)", pkg, need >> 10)
+
+    def _note_failure(self, key: str) -> None:
+        """Note that fetching a package (or drawing a bitmap font, "pk:<name>") failed: not tried again for
+        FAILED_WAIT. Notes older than that are cleared out once there are many."""
+        if len(self.failed) > 1000:
+            self.failed = {k: v for k, v in self.failed.items() if time.time() - v < FAILED_WAIT}
+        self.failed[key] = time.time()
 
     def _make_room(self, need: int, pkg: str) -> None:
         """Remove the least recently served packages until `need` more bytes fit under max_bytes."""
@@ -489,17 +499,21 @@ class TexLive:
     async def _download_to(cls, session: ClientSession, url: str, size: int, dest: Path, at: int) -> str:
         """Write `size` bytes of the image from `at` to `dest` (they never sit whole in memory); their SHA-512."""
         h = hashlib.sha512()
-        async with session.get(url, headers={"Range": f"bytes={at}-{at + size - 1}"}, allow_redirects=True) as r:
-            body = cls._body(r, size, ranged=True)
+        async with cls._part(session, url, at, size) as r:
+            body = cls._body(r, size)
             with open(dest, "wb") as out:  # noqa: ASYNC230 - small writes to local disk, between network reads
                 async for chunk in body:
                     h.update(chunk)
                     out.write(chunk)
         return h.hexdigest()
 
+    def _kept(self, pkg: str) -> Path:
+        """Where the package's container is kept, as fetched (DIR/archive)."""
+        return self.copy / f"{pkg}.tar.xz"
+
     async def _container(self, pkg: str, sha: str, size: int) -> Path:
         """The package's container, kept in DIR/archive: fetched (checked against the index) the first time."""
-        kept = self.copy / f"{pkg}.tar.xz"
+        kept = self._kept(pkg)
         if kept.is_file():
             return kept  # (written only once checked; --texlive-fetch-all checks them all again)
         if shutil.disk_usage(self.root).free - 4 * size < self.min_free:
@@ -546,7 +560,7 @@ class TexLive:
 
         async def one(pkg: str, sha: str, size: int) -> None:
             nonlocal fetched, bad
-            kept = self.copy / f"{pkg}.tar.xz"
+            kept = self._kept(pkg)
             if kept.is_file():
                 if await loop.run_in_executor(None, _sha512, kept) == sha:
                     return
@@ -696,18 +710,27 @@ class TexLive:
                     return web.Response(status=503, text="too many TeX Live files asked for: try again later",
                                         headers={"Retry-After": "600", "Cache-Control": "no-store"})
                 job = self.jobs[key] = asyncio.create_task(self._draw(m[1], int(m[2]), out))
+                job.add_done_callback(lambda t, key=key: self._drawn(key, t))
             try:
                 await asyncio.wait_for(asyncio.shield(job), WAIT)
             except asyncio.TimeoutError:
                 return web.Response(status=503, text="drawing", headers={"Retry-After": "10", "Cache-Control": "no-store"})
             except RuntimeError as e:
                 log.warning("%s", e)
-                self.failed[key] = time.time()
+                self._note_failure(key)
                 return self._miss()
             if not out.is_file():
                 return self._miss()
         return web.FileResponse(out, headers={"Cache-Control": "public, max-age=31536000, immutable",
                                               "Content-Type": "application/octet-stream"})
+
+    def _drawn(self, key: str, job: asyncio.Task) -> None:
+        """A bitmap font's drawing is over: forgotten (a font is drawn once, so they'd only pile up). What went
+        wrong is told to whoever waited for it (bitmap); with nobody waiting, it's dropped here, quietly."""
+        if self.jobs.get(key) is job:  # (not a new drawing of it, begun since)
+            del self.jobs[key]
+        if not job.cancelled():
+            job.exception()
 
     # --- HTTP ------------------------------------------------------------------------
     def routes(self, app: web.Application) -> None:

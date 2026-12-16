@@ -115,4 +115,11 @@ export function debounce<A extends unknown[]>(fn: (...a: A) => void, ms: number)
   return Object.assign((...a: A) => { clearTimeout(timer); timer = setTimeout(() => fn(...a), ms) }, { cancel: () => clearTimeout(timer) })
 }
 
+/** A connection that costs: the browser asks to save data, or it's a mobile network. Nothing big is fetched in the
+ *  background over one. */
+export const metered = (): boolean => {
+  const c = (navigator as any).connection
+  return !!(c?.saveData || c?.type === 'cellular')
+}
+
 export const sleep = (ms: number): Promise<void> => new Promise((ok) => setTimeout(ok, ms))

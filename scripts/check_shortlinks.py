@@ -199,13 +199,13 @@ async def in_database(tmp: Path, url: str, kind: str) -> None:
         owner = Keys.generate()
         await store.register(owner.project, "default", "check")
         shorts = shortlinks_mod.ShortLinks(store.db)
-        stored = [await shorts.put("a" * 32, owner.project, b"sealed", "owner"), await shorts.put("a" * 32, owner.project, b"sealed", "owner"),
-                  await shorts.put("a" * 32, owner.project, b"other", "owner"), await shorts.put("b" * 32, owner.project, b"sealed", "owner")]
+        stored = [await shorts.put("a" * 32, owner.project, b"sealed"), await shorts.put("a" * 32, owner.project, b"sealed"),
+                  await shorts.put("a" * 32, owner.project, b"other"), await shorts.put("b" * 32, owner.project, b"sealed")]
         check(f"{kind}: stored, again, taken, another", stored == ["ok", "ok", "taken", "ok"], stored)
         check(f"{kind}: read back", await shorts.get("a" * 32) == (owner.project, b"sealed"))
         await shorts.delete_all(owner.project)
         check(f"{kind}: all of a project's deleted at once", await shorts.get("a" * 32) is None and await shorts.get("b" * 32) is None)
-        await shorts.put("a" * 32, owner.project, b"sealed", "owner")
+        await shorts.put("a" * 32, owner.project, b"sealed")
         await store.delete_project(owner.project, b"s" * 64, 1)
         check(f"{kind}: deleting the project deletes its short links", await shorts.get("a" * 32) is None)
     finally:

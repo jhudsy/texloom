@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+import time
 from collections.abc import Container
 
 from aiohttp import web
@@ -70,6 +71,15 @@ def verify(project: str, msg: bytes, sig: bytes, revoked: Container[str] = froze
     `revoked` holds canonical spellings, as signer() returns them."""
     who = signer(project, msg, sig)
     return who is not None and who not in revoked
+
+
+OWNER_SKEW = 600  # seconds a timed owner's command may be early or late (its signature covers the time)
+
+
+def owner_signed(project: str, text: str, ts: int, sig: bytes) -> bool:
+    """An owner's timed command (a project's mode, move or deletion; deleting all its short links): signed
+    with the owner key, and recent (OWNER_SKEW), so a request seen once can't be sent again later."""
+    return abs(time.time() - ts) <= OWNER_SKEW and signer(project, text.encode(), sig) == "owner"
 
 
 VERSION_RE = re.compile(r"\d{1,4}(\.\d{1,6}){0,3}")

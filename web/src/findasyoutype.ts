@@ -7,7 +7,7 @@ import { EditorState, type Extension, type Transaction } from '@codemirror/state
 import { getSearchQuery, searchPanelOpen, setSearchQuery, type SearchQuery } from '@codemirror/search'
 
 /** The first non-empty match of `query` from `from` on, else the first from the top (or null). */
-export function firstMatch(state: EditorState, query: SearchQuery, from: number): { from: number, to: number } | null {
+function firstMatch(state: EditorState, query: SearchQuery, from: number): { from: number, to: number } | null {
   if (!query.valid) return null
   for (const start of [from, 0]) {
     const cur = query.getCursor(state, start)

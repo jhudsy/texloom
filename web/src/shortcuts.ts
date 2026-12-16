@@ -14,7 +14,6 @@ import { lintKeymap } from '@codemirror/lint'
 import { searchKeymap } from '@codemirror/search'
 import { yUndoManagerKeymap } from 'y-codemirror.next'
 
-export { keys }
 
 /** The editor's own keys (basicSetup's, and the shared text's undo), which TeXLoom's commands take over. */
 const EDITOR_KEYS: EditorKeys = [...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...foldKeymap, ...completionKeymap, ...lintKeymap, ...yUndoManagerKeymap]

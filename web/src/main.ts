@@ -13,7 +13,7 @@ import { openProject } from './projectview'
 import './style.css'
 import { getString } from './store'
 import { isShortCode, openShortLink } from './shortlinks'
-import { $, h } from './dom'
+import { $, errorText, h } from './dom'
 import { t } from './i18n'
 
 // Offline app: a service worker caches the app itself (projects already live in IndexedDB).
@@ -34,7 +34,7 @@ if (isShortCode(short)) {
     location.reload()
   }, (e) => {
     history.replaceState(null, '', location.pathname + location.search)
-    alert(e instanceof Error ? e.message : String(e))
+    alert(errorText(e))
     start()
   })
 } else start()

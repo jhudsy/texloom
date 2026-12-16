@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING
 from texloom import __version__
 
 from .lists import Lists
+from .shortlinks import ShortLinks
 from .store import CODES_CHANNEL
 from .wire import APPS, version_tuple
 
@@ -358,6 +359,7 @@ class Policy:
         self.want_lists = lists
         self.store: Store = store  # type: ignore[assignment]  # (attach, when the server starts)
         self.lists: Lists | None = None
+        self.shorts: ShortLinks = None  # type: ignore[assignment]  # (attach)
         if store is not None:
             self.attach(store)
 
@@ -386,6 +388,7 @@ class Policy:
     def attach(self, store: Store) -> None:
         self.store = store
         self.lists = Lists(store.db, store.lists_grew) if self.want_lists else None
+        self.shorts = ShortLinks(store.db)
 
     # --- private servers -----------------------------------------------------------
     async def denied(self, project: str, code: object, claim: bool = False) -> str | None:

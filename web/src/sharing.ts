@@ -3,14 +3,14 @@
 import * as Y from 'yjs'
 import { Keys, canonicalPub } from './crypto'
 import { Replica } from './replica'
-import { copyButton, dialog, h, sleep } from './dom'
+import { copyButton, dialog, errorText, h, sleep } from './dom'
 import { projects, whoIn } from './projects'
 import { t, locale } from './i18n'
 import { privateServerAllows } from './storagenotice'
 import { awayServer, serverName } from './servers'
 import { quiet } from './quiet'
 import { getString, readJson, setString, writeJson } from './store'
-import { ShortLinkError, deleteAllShortLinks, deleteShortLink, makeShortLink, shortLinkFor } from './shortlinks'
+import { ShortLinkError, deleteAllShortLinks, deleteShortLink, makeShortLink, shortLinkFor, split } from './shortlinks'
 
 type Mail = (link: string) => { subject: string; body: string }
 
@@ -29,10 +29,8 @@ function linkRow(text: string, mail?: Mail, extra?: HTMLElement | null, cls = 'f
     extra ?? null)
 }
 
-const message = (e: unknown) => e instanceof Error ? e.message : String(e)
 const SHORT_LINKS_GONE = 'texloom-short-links-gone' // the owner deleted them all: each link shows in full again
 const SHOWN = 'texloom-link-shown' // its part of the dialog was opened: time to make its short link
-const serverOf = (link: string) => link.slice(0, link.indexOf('/#'))
 const tried = new Map<string, ShortLinkError | Error>() // links whose short link couldn't be made, this visit: not tried again unasked
 
 /** `link` for the owner: its short link if there is one (Copy, Email…, Delete), the full link folded
@@ -49,7 +47,7 @@ function shortFirst(keys: Keys, link: string, mail: Mail | undefined, auto: bool
       linkRow(link, mail, busy || (err instanceof ShortLinkError && err.final) ? null
         : h('button', { title: t('A short link that opens this link. It’s kept on the server, sealed: the server can’t read it.'), onclick: () => void make() }, t('Short link'))),
       busy ? h('p', { class: 'muted small' }, t('Making a short link…'))
-      : err ? h('p', { class: 'muted small' }, t('Couldn’t make a short link: {{why}}', { why: message(err) })) : null,
+      : err ? h('p', { class: 'muted small' }, t('Couldn’t make a short link: {{why}}', { why: errorText(err) })) : null,
     ].filter((x): x is HTMLElement => x !== null)))
   }
   async function make() {
@@ -62,8 +60,8 @@ function shortFirst(keys: Keys, link: string, mail: Mail | undefined, auto: bool
   async function remove() {
     if (!confirm(t('Delete every short link to this project?\n\nThis one and all the others stop working, including any another owner made. People already in the project aren’t affected: they use the full link. To shut someone out, revoke their link or move the project to new keys.'))) return
     box.append(h('p', { class: 'muted small' }, t('Deleting the short links…')))
-    try { await deleteAllShortLinks(keys, serverOf(link)); dispatchEvent(new Event(SHORT_LINKS_GONE)) } catch (e) {
-      box.lastElementChild!.replaceWith(h('p', { class: 'err small' }, t('Couldn’t delete the short links: {{why}}', { why: message(e) })))
+    try { await deleteAllShortLinks(keys, split(link).server); dispatchEvent(new Event(SHORT_LINKS_GONE)) } catch (e) {
+      box.lastElementChild!.replaceWith(h('p', { class: 'err small' }, t('Couldn’t delete the short links: {{why}}', { why: errorText(e) })))
     }
   }
   const shown = () => { if (auto && !deleted && !busy && !shortLinkFor(link) && !tried.has(link)) void make() }
@@ -148,15 +146,19 @@ export function shareDialog(r: Replica, server: string, me: string) {
 
   const render = () => {
     const rows = people(r)
-    list.replaceChildren(...(rows.length ? rows.map((p) => h('li', { class: p.revoked ? 'revoked' : '' },
+    list.replaceChildren(...(rows.length ? rows.map((p) => {
+      const live = keys.owner && !p.revoked ? p.link : undefined // a link the owner can still pass on
+      const short = live ? shortLinkFor(live) : null
+      return h('li', { class: p.revoked ? 'revoked' : '' },
       h('span', { class: 'mname' }, p.name.slice(0, 60)),
       h('code', { class: 'muted small', title: t('Start of this link’s key: tells apart people with the same name') }, ` ${p.pub.slice(0, 6)}`),
       h('span', { class: 'muted small' }, p.revoked ? ' ' + t('revoked') : p.at ? ' ' + t('since {{date}}', { date: when(p.at) }) : ''),
       h('span', { class: 'spacer' }),
-      keys.owner && !p.revoked && p.link ? copyButton(p.link!, t('Copy link'), { title: t('Copy {{name}}’s edit link', { name: p.name }) }) : null,
-      keys.owner && !p.revoked && p.link && shortLinkFor(p.link) ? copyButton(shortLinkFor(p.link)!, t('Copy short link'), { title: t('Copy {{name}}’s short edit link', { name: p.name }) }) : null,
-      keys.owner && !p.revoked && p.link ? h('a', { class: 'button mail', href: mailto(invitation(r, shortLinkFor(p.link) ?? p.link, 'edit', me, p.name)), title: t('Opens your own email app with the link filled in') }, t('Email…')) : null,
-      keys.owner && !p.revoked ? h('button', { onclick: () => revoke(p.pub, p.name) }, t('Revoke')) : null))
+      live ? copyButton(live, t('Copy link'), { title: t('Copy {{name}}’s edit link', { name: p.name }) }) : null,
+      short ? copyButton(short, t('Copy short link'), { title: t('Copy {{name}}’s short edit link', { name: p.name }) }) : null,
+      live ? h('a', { class: 'button mail', href: mailto(invitation(r, short ?? live, 'edit', me, p.name)), title: t('Opens your own email app with the link filled in') }, t('Email…')) : null,
+      keys.owner && !p.revoked ? h('button', { onclick: () => revoke(p.pub, p.name) }, t('Revoke')) : null)
+    })
       : [h('li', { class: 'muted small' }, t('No personal links yet.'))]))
   }
 
@@ -177,7 +179,7 @@ export function shareDialog(r: Replica, server: string, me: string) {
     // Shown as revoked once the server relays the owner-signed revocation back (keys.revoked)
     if (!r.revoke(pub)) return alert(t('You’re offline: connect first so the server can be told.'))
     const issued = loadIssued(keys.project)[pub]?.link
-    if (issued && shortLinkFor(issued)) deleteShortLink(keys, issued).catch((e) => quiet('the revoked link’s short link stays, leading to a revoked link', e))
+    if (issued) deleteShortLink(keys, issued).catch((e) => quiet('the revoked link’s short link stays, leading to a revoked link', e))
     if (away) alert(t('{{name}} can no longer edit, but their link still lets them read new changes. To stop that, open the project on {{server}} and move it to new keys there.', { name, server: serverName(away) }))
     else if (confirm(t('{{name}} can no longer edit, but their link still lets them read new changes.\n\nMove the project to new keys so they can’t? Everyone else then needs a new link from you.', { name }))) {
       dlg.close()

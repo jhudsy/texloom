@@ -805,16 +805,21 @@ def _name_file() -> Path:
     return registry.config_dir() / "name.json"
 
 
-def my_name() -> tuple[str, int]:
-    """The name shown to collaborators, and when it was set (milliseconds; 0 if never). With a
-    project list, the latest one set anywhere, in a browser or here, follows the list."""
+def _stamped(path: Path) -> tuple[str, int]:
+    """A setting kept with when it was set ({"v": text, "at": milliseconds}); ("", 0) if there's none."""
     try:
-        d = json.loads(_name_file().read_text())
+        d = json.loads(path.read_text())
         if isinstance(d, dict) and isinstance(d.get("v"), str) and isinstance(d.get("at"), int):
             return d["v"], d["at"]
     except (OSError, ValueError):
         pass
     return "", 0
+
+
+def my_name() -> tuple[str, int]:
+    """The name shown to collaborators, and when it was set (milliseconds; 0 if never). With a
+    project list, the latest one set anywhere, in a browser or here, follows the list."""
+    return _stamped(_name_file())
 
 
 def name_in(d: Path) -> str:
@@ -843,13 +848,7 @@ def _past_file() -> Path:
 
 def _past_setting() -> tuple[str, int]:
     """The names you went by before, as the list carries them ("pastNames": a JSON list, newest first), and when set."""
-    try:
-        d = json.loads(_past_file().read_text())
-        if isinstance(d, dict) and isinstance(d.get("v"), str) and isinstance(d.get("at"), int):
-            return d["v"], d["at"]
-    except (OSError, ValueError):
-        pass
-    return "", 0
+    return _stamped(_past_file())
 
 
 def past_names() -> list[str]:
@@ -866,21 +865,25 @@ def _remember_past(v: str, at: int) -> None:
 
 
 def _add_past_name(name: str) -> None:
-    now, out = my_name()[0].strip().lower(), []
-    for n in [name.strip(), *past_names()]:
-        if n.strip().lower() != now and all(n.strip().lower() != o.lower() for o in out):
-            out.append(n.strip())
+    now = my_name()[0].strip().lower()
+    out = [n for n in unique_names([name, *past_names()]) if n.lower() != now]
     _remember_past(json.dumps(out[:MAX_PAST], ensure_ascii=False), int(time.time() * 1000))
+
+
+def unique_names(names: list[str]) -> list[str]:
+    """The names without spaces around them, leaving out empty ones and any already there in another case."""
+    out: list[str] = []
+    for n in names:
+        n = n.strip()
+        if n and all(n.lower() != o.lower() for o in out):
+            out.append(n)
+    return out
 
 
 def names_in(d: Path) -> list[str]:
     """Every name a mention of you in a folder's project may use: the one you're shown as there (name_in), the
     one for every project, and those you went by before."""
-    out: list[str] = []
-    for n in [name_in(d), my_name()[0], *past_names()]:
-        if n.strip() and all(n.strip().lower() != o.lower() for o in out):
-            out.append(n.strip())
-    return out
+    return unique_names([name_in(d), my_name()[0], *past_names()])
 
 
 def _origin(s: str) -> str | None:

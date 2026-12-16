@@ -2,24 +2,18 @@
 // when compiling here, the TeX engine and the packages the document uses), fetched in the background
 // while online, whether it's all here, and asking the browser to keep it when space runs short.
 import type { Replica } from './replica'
-import { defaultEngine, engineCached, requestedFiles } from './compile'
+import { projectEngine, engineCached, requestedFiles } from './compile'
 import { mainFile } from './projectfiles'
-import { debounce, h } from './dom'
+import { debounce, h, metered } from './dom'
 import { t, tn } from './i18n'
 import { readJson, writeJson } from './store'
 import { quiet } from './quiet'
-
-/** A connection that costs: the browser asks to save data, or it's a mobile network. */
-const metered = () => {
-  const c = (navigator as any).connection
-  return !!(c?.saveData || c?.type === 'cellular')
-}
 
 /** Keep the open project's files, and its latest PDF, in this browser: whatever isn't here is
  *  fetched while online (not on a metered connection unless asked), one at a time, and again as
  *  collaborators add files or compile. `check` looks soon; `now(force)` fetches at once, metered or
  *  not, resolving when done. `changed` is called after each round. */
-export function keepFilesHere(r: Replica, changed: () => void) {
+function keepFilesHere(r: Replica, changed: () => void) {
   let running: Promise<void> | null = null
   let again = false
   const round = async (force: boolean) => {
@@ -52,7 +46,7 @@ interface Compiled { engine: string; files: string[] }
 
 const listeners = new Set<() => void>()
 /** Call `fn` when a compile in this browser succeeded (readiness may have changed). */
-export const onCompiledHere = (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn) }
+const onCompiledHere = (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn) }
 
 /** After a compile in this browser made a PDF: its engine and packages are cached now. */
 export function compiledHere(project: string, files: Map<string, string | Uint8Array>, engine: string) {
@@ -70,9 +64,9 @@ export interface Readiness {
   kept: boolean
 }
 
-export const isReady = (x: Readiness) => x.missing === 0 && (x.compile === null || x.compile === 'ready')
+const isReady = (x: Readiness) => x.missing === 0 && (x.compile === null || x.compile === 'ready')
 
-export async function readiness(r: Replica, compilesHere: boolean): Promise<Readiness> {
+async function readiness(r: Replica, compilesHere: boolean): Promise<Readiness> {
   const missing = (await r.notHere()).length
   const kept = await navigator.storage?.persisted?.().catch(() => false) ?? false
   if (!compilesHere) return { missing, compile: null, kept }
@@ -81,7 +75,7 @@ export async function readiness(r: Replica, compilesHere: boolean): Promise<Read
   const files = new Map<string, string>()
   r.files.forEach((t, p) => files.set(p, t.toString()))
   const main = mainFile(r)
-  const engine = r.meta.get('engine') || (main ? defaultEngine(files, main) : 'pdflatex')
+  const engine = main ? projectEngine(r.meta, files, main) : (r.meta.get('engine') || 'pdflatex')
   const had = new Set(done?.files ?? [])
   const ready = !!done && done.engine === engine && requestedFiles(files).every((f) => had.has(f))
   return { missing, compile: ready ? 'ready' : 'compile', kept }
@@ -91,7 +85,7 @@ export async function readiness(r: Replica, compilesHere: boolean): Promise<Read
  *  low, rather than clear it. Chrome and Edge decide by themselves, without asking (a site installed or
  *  often used); Firefox asks the person, so there it's asked only when they've just asked for something
  *  to be kept (`asked`). Safari decides by itself too (a Home Screen app). */
-export async function keepStorage(asked: boolean): Promise<boolean> {
+async function keepStorage(asked: boolean): Promise<boolean> {
   try {
     const s = navigator.storage
     if (!s?.persist) return false
@@ -157,7 +151,7 @@ export function offlineBadge(r: Replica, compilesHere: () => boolean, compile: (
     if (r.status === 'online') keeper.check()
   }
   onCompiledHere(render)
-  r.files.observeDeep(() => render()) // (packages the document uses)
+  r.files.observeDeep(() => { if (compilesHere()) render() }) // (packages the document uses: only for a compile here)
   keepStorage(false).catch((e) => quiet('the browser keeps its own rules', e))
   return { el, render, statusChanged }
 }

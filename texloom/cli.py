@@ -214,6 +214,20 @@ def comments_command(a: argparse.Namespace) -> None:
     print("Replied." if act == "reply" else "Resolved.")
 
 
+async def catch_up(r: Replica, server: str, timeout: float, wait_closed: bool = False) -> None:
+    """Connect a copy of the project until it has what the server has, then disconnect it; FolderProblem
+    if the server can't be reached in `timeout` seconds. `wait_closed`: wait for the connection to end too."""
+    task = asyncio.create_task(r.run())
+    try:
+        await asyncio.wait_for(r.synced.wait(), timeout)
+    except TimeoutError:
+        raise FolderProblem(f"couldn't reach {server}") from None
+    finally:
+        task.cancel()
+        if wait_closed:
+            await asyncio.gather(task, return_exceptions=True)
+
+
 BROWSER_LINKS = ".texloom-browser"  # where a browser marks a folder it syncs (LINK_DIR in web/src/foldersync.ts)
 
 
@@ -235,13 +249,7 @@ async def compare_folder(link: str, d: Path, timeout: float = 15) -> dict:
     keys, server = Keys.from_link(link)
     with tempfile.TemporaryDirectory(prefix="texloom-compare-") as tmp:
         r = Replica(Path(tmp), keys, server)
-        task = asyncio.create_task(r.run())
-        try:
-            await asyncio.wait_for(r.synced.wait(), timeout)
-        except TimeoutError:
-            raise FolderProblem(f"couldn't reach {server}") from None
-        finally:
-            task.cancel()
+        await catch_up(r, server, timeout)
         texts = {rel: str(yt).replace("\r", "") for rel, yt in r.files.items()}
         blobs = {rel: info.get("h") for rel, info in r.bin.items() if isinstance(info, dict)}
         main = str(r.meta.get("main") or "main.tex")
@@ -289,14 +297,7 @@ async def download(d: Path, timeout: float = 30) -> None:
     would be a second copy of the file, and either could be dropped for the other."""
     keys, server = load(d)
     r = Replica(state_dir(d), keys, server)
-    task = asyncio.create_task(r.run())
-    try:
-        await asyncio.wait_for(r.synced.wait(), timeout)
-    except TimeoutError:
-        raise FolderProblem(f"couldn't reach {server}") from None
-    finally:
-        task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
+    await catch_up(r, server, timeout, wait_closed=True)  # (closed before the copy is saved)
     if r.deleted_at is not None:
         raise FolderProblem("the owner deleted this project for everyone")
     r.save()
@@ -370,13 +371,7 @@ async def peek(link: str, timeout: float = 15) -> dict:
     keys, server = Keys.from_link(link)
     with tempfile.TemporaryDirectory(prefix="texloom-peek-") as tmp:
         r = Replica(Path(tmp), keys, server)
-        task = asyncio.create_task(r.run())
-        try:
-            await asyncio.wait_for(r.synced.wait(), timeout)
-        except asyncio.TimeoutError:
-            raise FolderProblem(f"couldn't reach {server}") from None
-        finally:
-            task.cancel()
+        await catch_up(r, server, timeout)
         if r.deleted_at is not None:
             raise FolderProblem("the owner deleted this project for everyone")
         return {"name": str(r.meta.get("name") or ""), "writable": keys.writable, "server": server,
@@ -583,8 +578,11 @@ def main() -> None:
         print_links(keys, a.server)
     elif a.cmd == "clone":
         from .shortlink import ShortLinkError, expand
+
+        async def clone() -> None:  # (one event loop: the short link expanded, then the project cloned)
+            await clone_project(await expand(a.link), a.dir)
         try:
-            asyncio.run(clone_project(asyncio.run(expand(a.link)), a.dir))
+            asyncio.run(clone())
         except (FolderProblem, ShortLinkError) as e:
             sys.exit(str(e))
         print(f"Cloned into {a.dir}. A running `texloom start` picks it up; or run `texloom run {a.dir}`.")

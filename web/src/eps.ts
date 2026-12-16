@@ -5,6 +5,7 @@
 // place (deploy/patch-busytex.py, "EPS for xdvipdfmx").
 // The figure never leaves the browser. Ghostscript (about 11 MB) is downloaded only when a document has EPS figures.
 import { usedFiles } from './submission'
+import { errorText } from './dom'
 import { digest, hex } from './bytes'
 
 const SUFFIX = '-eps-converted-to.pdf' // epstopdf-base's name: <figure>-<extension>-converted-to.pdf
@@ -46,7 +47,7 @@ export async function epsFigures(files: Map<string, string | Uint8Array>, main: 
       if (!pdf) { pdf = await inWorker(eps.slice()); made.set(key, pdf) }
       pdfs.set(out, pdf.slice()) // (a copy: the engine may take what it's given)
     } catch (e) {
-      notes.push(`texloom: Ghostscript couldn’t turn ${path} into a PDF: ${e instanceof Error ? e.message : String(e)}`)
+      notes.push(`texloom: Ghostscript couldn’t turn ${path} into a PDF: ${errorText(e)}`)
     }
   }
   return { pdfs, notes }

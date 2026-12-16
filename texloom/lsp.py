@@ -32,6 +32,7 @@ import logging
 import os
 import sys
 import threading
+from collections.abc import Iterable
 from pathlib import Path
 from urllib.parse import urlparse
 from urllib.request import url2pathname
@@ -91,6 +92,19 @@ def offset(text: str, pos: dict) -> int:
 
 
 who = author
+
+
+def what(c: Comment) -> str:
+    """What a comment is, in words."""
+    return "suggested change" if c.kind == "suggestion" else "comment"
+
+
+def by_file(items: list[Comment]) -> dict[str, list[Comment]]:
+    """The comments of each file (read once, for all of them)."""
+    out: dict[str, list[Comment]] = {}
+    for c in items:
+        out.setdefault(c.file, []).append(c)
+    return out
 
 
 class Lsp:
@@ -157,10 +171,11 @@ class Lsp:
         while True:
             self.changed.clear()
             try:
-                key = [(c.id, c.resolved, len(c.replies), c.span, c.text) for c in read(self.replica)]
+                items = read(self.replica)
+                key = [(c.id, c.resolved, len(c.replies), c.span, c.text) for c in items]
                 if key != self.seen:
                     self.seen = key
-                    self.publish_all()
+                    self.publish_all(items)
                     self.notify("texloom/changed", {})
             except Exception:  # noqa: BLE001 - a bad item mustn't stop the rest
                 log.exception("comments not read")
@@ -220,8 +235,9 @@ class Lsp:
         t = text or ""
         return {"start": position(t, a), "end": position(t, b)}
 
-    def diagnostic(self, c: Comment, text: str | None) -> dict:
-        mine = c.mentions(self.mentioned())
+    def diagnostic(self, c: Comment, text: str | None, names: list[str]) -> dict:
+        """`names`: those a mention of you may use (mentioned)."""
+        mine = c.mentions(names)
         first = (c.text.strip().splitlines() or [""])[0][:160]
         if c.kind == "suggestion":
             msg = f"{who(c.by, c.verified)} suggests: " + (f"“{c.quote[:60]}” → “{first[:60]}”" if c.quote else f"insert “{first[:60]}”")
@@ -236,19 +252,25 @@ class Lsp:
         sev = WARNING if mine else HINT if c.kind == "suggestion" else INFORMATION
         return {"range": self.range_of(c, text), "severity": sev, "source": SOURCE, "code": c.id, "message": msg, "data": {"id": c.id}}
 
-    def publish(self, uri: str) -> None:
+    def publish(self, uri: str, comments: dict[str, list[Comment]] | None = None, names: list[str] | None = None) -> None:
+        """A file's diagnostics. `comments` (by_file) and `names` (mentioned), if already known."""
         rel = self.rel(uri)
         if rel is None:
             return
         text = self.buffer(uri, rel)
-        self.notify("textDocument/publishDiagnostics", {"uri": uri, "diagnostics": [self.diagnostic(c, text) for c in self.comments_in(rel)]})
+        items = self.comments_in(rel) if comments is None else comments.get(rel, [])
+        names = self.mentioned() if names is None else names
+        self.notify("textDocument/publishDiagnostics", {"uri": uri, "diagnostics": [self.diagnostic(c, text, names) for c in items]})
 
-    def commented(self) -> list[str]:
-        """The project's files with open comments (that are in the project still)."""
+    def commented(self, files_with: Iterable[str] | None = None) -> list[str]:
+        """The project's files with open comments (that are in the project still). `files_with`: the
+        files that have comments, if already read."""
         if not self.replica:
             return []
+        if files_with is None:
+            files_with = {c.file for c in read(self.replica)}
         files = self.replica.files
-        return sorted({c.file for c in read(self.replica) if c.file in files})
+        return sorted({f for f in files_with if f in files})
 
     def uri_of(self, rel: str) -> str:
         """A project file's URI: as the editor wrote it if the file is open there."""
@@ -258,20 +280,24 @@ class Lsp:
         assert self.named
         return (self.named / rel).as_uri()
 
-    def publish_all(self) -> None:
-        """Diagnostics for the open files and every file with comments; none, now, for those whose comments went."""
+    def publish_all(self, items: list[Comment] | None = None) -> None:
+        """Diagnostics for the open files and every file with comments; none, now, for those whose comments went.
+        `items`: the project's comments, if just read (they're read once for every file)."""
+        if items is None:
+            items = read(self.replica) if self.replica else []
+        comments, names = by_file(items), self.mentioned()
         uris = list(self.docs)
         if self.folder:
-            uris += [u for u in map(self.uri_of, self.commented()) if u not in uris]
+            uris += [u for u in map(self.uri_of, self.commented(comments)) if u not in uris]
         for uri in self.published - set(uris):
             self.notify("textDocument/publishDiagnostics", {"uri": uri, "diagnostics": []})
         for uri in uris:
-            self.publish(uri)
+            self.publish(uri, comments, names)
         self.published = set(uris)
 
     def thread(self, c: Comment) -> str:
         # (the comments are written by collaborators: shown as plain text, never as Markdown)
-        head = f"**{md(who(c.by, c.verified))}** · {'suggested change' if c.kind == 'suggestion' else 'comment'}"
+        head = f"**{md(who(c.by, c.verified))}** · {what(c)}"
         if c.kind == "suggestion":
             body = (f"Replace “{md(c.quote)}” with “{md(c.text)}”" if c.quote else f"Insert “{md(c.text)}”")
         else:
@@ -279,9 +305,10 @@ class Lsp:
         replies = "".join(f"\n\n---\n**{md(who(rp.by, rp.verified))}**: {md(rp.text)}" for rp in c.replies)
         return f"{head}\n\n{body}{replies}"
 
-    def describe(self, c: Comment, text: str | None) -> dict:
+    def describe(self, c: Comment, text: str | None, names: list[str]) -> dict:
+        """`names`: those a mention of you may use (mentioned)."""
         return {"id": c.id, "kind": c.kind, "by": plain_name(c.by), "verified": c.verified, "at": c.at, "text": c.text, "quote": c.quote,
-                "mentionsMe": c.mentions(self.mentioned()), "range": self.range_of(c, text), "placed": c.span is not None,
+                "mentionsMe": c.mentions(names), "range": self.range_of(c, text), "placed": c.span is not None,
                 "replies": [{"by": plain_name(rp.by), "verified": rp.verified, "at": rp.at, "text": rp.text} for rp in c.replies]}
 
     # --- requests
@@ -334,10 +361,9 @@ class Lsp:
         c = next((c for c in read(self.replica, include_resolved=True) if c.id == iid), None)
         if c is None:
             raise KeyError(iid)
-        what = "suggested change" if c.kind == "suggestion" else "comment"
         try:
             answer = await self.ask("window/showMessageRequest", {
-                "type": WARNING, "message": f"TeXLoom: delete {plain_name(c.by)}’s {what}, with its replies, for everyone? "
+                "type": WARNING, "message": f"TeXLoom: delete {plain_name(c.by)}’s {what(c)}, with its replies, for everyone? "
                                             "Resolving it instead keeps the discussion in the Review tab.",
                 "actions": [{"title": "Delete for everyone"}, {"title": "Cancel"}]}, timeout=600)
         except TimeoutError:
@@ -386,17 +412,17 @@ class Lsp:
         text = self.buffer(uri, rel) or ""
         lo, hi = offset(text, rng["start"]), offset(text, rng["end"])
         out: list[dict] = []
+        names = self.mentioned()
         for c in self.comments_in(rel):
             a, b = self.place(c, text)
             if not (a <= hi and lo <= max(b, a)):
                 continue
-            diag = self.diagnostic(c, text)
+            diag = self.diagnostic(c, text, names)
             if c.kind == "comment" and self.replica.can_write:
                 out.append({"title": f"TeXLoom: resolve {plain_name(c.by)}’s comment", "kind": "quickfix", "diagnostics": [diag],
                             "command": {"title": "Resolve", "command": "texloom.resolve", "arguments": [c.id]}})
             if self.replica.can_write:
-                what = "suggested change" if c.kind == "suggestion" else "comment"
-                out.append({"title": f"TeXLoom: delete {plain_name(c.by)}’s {what} for everyone…", "kind": "quickfix", "diagnostics": [diag],
+                out.append({"title": f"TeXLoom: delete {plain_name(c.by)}’s {what(c)} for everyone…", "kind": "quickfix", "diagnostics": [diag],
                             "command": {"title": "Delete", "command": "texloom.delete", "arguments": [c.id]}})
             out.append({"title": "TeXLoom: open the Review tab in the browser", "kind": "quickfix", "diagnostics": [diag],
                         "command": {"title": "Open", "command": "texloom.openReview", "arguments": []}})
@@ -440,7 +466,8 @@ class Lsp:
                 return {"comments": [], "name": self.name, "canWrite": False, "canComment": False}
             text = self.buffer(uri, rel)
             writable = bool(self.replica and self.replica.can_write and self.replica.deleted_at is None)
-            return {"comments": [self.describe(c, text) for c in self.comments_in(rel)], "name": self.name,
+            names = self.mentioned()
+            return {"comments": [self.describe(c, text, names) for c in self.comments_in(rel)], "name": self.name,
                     "canWrite": writable, "canComment": writable and rel in self.replica.files}
         if method == "texloom/commentedFiles":  # (the VS Code extension: every file's comments in its Comments panel)
             return {"uris": [self.uri_of(rel) for rel in self.commented()] if self.folder else []}

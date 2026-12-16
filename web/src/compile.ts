@@ -11,6 +11,7 @@ import { digest, hex } from './bytes'
 import { serverInfo } from './servers'
 import { getString, setString } from './store'
 import { epsFigures } from './eps'
+import { metered } from './dom'
 
 const BASE = '/core/busytex'
 let runner: Promise<BusyTexRunner> | null = null
@@ -59,8 +60,6 @@ export async function clearEngineCache() {
 }
 
 let progressCb: ((p: Progress) => void) | undefined
-/** For the compile in progress: the engine couldn't fetch what it needed (its message). */
-let engineError: ((why: string) => void) | null = null
 let fetches = 0 // TeX Live files fetched from the server during this compile
 
 // TeX Live files on demand: when the server offers it (/api/info → texlive), the engine asks
@@ -151,6 +150,11 @@ const ENGINE_NAMES = new Map<string, 'lualatex' | 'xelatex' | 'pdflatex'>([ // (
  *  uses (not another document's in the project: slides with fontspec don't make the paper beside them XeLaTeX).
  *  ctex, xeCJK and fontspec can't work on pdfLaTeX, where they stop with an error that doesn't say what to do;
  *  markdown and luacode need Lua (on pdfLaTeX markdown would run Lua through shell escape, which no engine here has). */
+/** The engine this project compiles with: the one chosen in its settings, else what its main file needs. */
+export function projectEngine(meta: { get(key: string): unknown }, files: Map<string, string | Uint8Array>, main: string): string {
+  return (meta.get('engine') as string | undefined) || defaultEngine(files, main)
+}
+
 export function defaultEngine(files: Map<string, string | Uint8Array>, main: string): 'lualatex' | 'xelatex' | 'pdflatex' {
   const text = files.get(main)
   const named = typeof text === 'string' ? namedEngine(text) : null
@@ -190,9 +194,7 @@ async function getRunner(level: Level | null): Promise<BusyTexRunner> {
     const worker = (r as unknown as { worker?: Worker }).worker
     worker?.addEventListener('message', ({ data }) => {
       if (typeof data?.texlive_fetch === 'string') progressCb?.({ phase: 'fetch', file: data.texlive_fetch, files: ++fetches })
-    })
-    worker?.addEventListener('message', ({ data }) => { // a bundle that couldn't be fetched (deploy/patch-busytex.py, "bundle unreachable")
-      if (typeof data?.texloom_bundle_missing === 'string') engineError?.(`Network Error: ${data.texloom_bundle_missing}`)
+      if (typeof data?.texloom_bundle_missing === 'string') bundleMissing(data.texloom_bundle_missing) // (deploy/patch-busytex.py, "bundle unreachable")
     })
     return r
   })().catch((e) => { runner = null; runnerLevel = null; throw e }))
@@ -224,12 +226,12 @@ async function withTexLog(r: BusyTexRunner, main: string, log: string): Promise<
 }
 
 /** Get the engine ready while a project is open, so the first Compile starts sooner. Not where it
- *  would cost a surprise: a browser asking to save data, a first download (about 125 MB) on a slow
+ *  would cost a surprise: a metered connection (dom.ts), a first download (about 125 MB) on a slow
  *  connection, or a phone, where memory and data are tighter. */
 export async function warmUp(files: Map<string, string | Uint8Array>) {
   try {
-    const net = (navigator as any).connection as { saveData?: boolean; effectiveType?: string } | undefined
-    if (net?.saveData) return
+    const net = (navigator as any).connection as { effectiveType?: string } | undefined
+    if (metered()) return
     if (matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 768) return
     if (!(await browserCompileAvailable())) return
     if (/(^|-)[23]g$/.test(net?.effectiveType ?? '') && !(await engineCached())) return
@@ -263,6 +265,18 @@ export class EngineFailed extends Error {}
 export class BundleUnavailable extends Error {}
 type Job = { stopped: boolean; inEngine: boolean; stop: (e: Error) => void }
 let job: Job | null = null
+
+/** A bundle the engine fetches as TeX needs it (texlive-recommended.data, say) that couldn't be fetched (offline) fails
+ *  in the engine's worker, where nothing catches it: the compile would wait forever. The worker says so (getRunner), and
+ *  the compile in progress ends, saying why. */
+function bundleMissing(name: string) {
+  if (!job) return
+  runner?.then((r) => r.terminate()).catch((e) => quiet('the engine had stopped already', e))
+  runner = null
+  runnerLevel = null
+  job.stopped = true
+  job.stop(new BundleUnavailable(name))
+}
 
 /** Stop the compile in progress. While it's still downloading, the download carries on for next time. */
 export function stopBrowserCompile() {
@@ -305,23 +319,7 @@ export function compileInBrowser(
     job = mine
     return compiling(mine, files, main, opts, onProgress)
   })
-  // A bundle the engine fetches as TeX needs it (texlive-recommended.data, say) that can't be fetched (offline) fails
-  // in the engine's worker, where nothing catches it: the compile would wait forever. The worker says so (getRunner),
-  // and the compile ends here instead.
-  const unavailable = (why: string) => {
-    const m = /Network Error: (\S+\.data)/.exec(why)
-    if (!m || job !== mine) return
-    runner?.then((r) => r.terminate()).catch((err) => quiet('the engine had stopped already', err))
-    runner = null
-    runnerLevel = null
-    mine.stopped = true
-    mine.stop(new BundleUnavailable(m[1]))
-  }
-  engineError = unavailable
-  const done = Promise.race([run, stopped]).finally(() => {
-    if (job === mine) job = null
-    if (engineError === unavailable) engineError = null
-  })
+  const done = Promise.race([run, stopped]).finally(() => { if (job === mine) job = null })
   engineQueue = done.catch((e) => quiet('a stopped compile: it reports itself, the queue only waits for it', e)) // stopped, it ends here at once (its engine is ended too: see stopBrowserCompile)
   return done
 }

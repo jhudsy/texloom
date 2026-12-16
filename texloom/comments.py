@@ -18,6 +18,7 @@ from pycrdt import Array, Assoc, Map, Text
 
 from .anchors import index_in
 from .crypto import b64e, signed_name
+from .listsync import unique_names
 from .paths import replace_file
 from .replica import Replica
 from .textpos import Char, char_of_u16, u16_of
@@ -63,13 +64,9 @@ class Comment:
     replies: list[Reply] = field(default_factory=list)
     span: tuple[int, int] | None = None  # the text it's on, as character offsets into the project's file
 
-    def mentions(self, name: str | list[str]) -> bool:
-        """Whether it or a reply mentions `name` (or any of several: names_of_me)."""
-        return any(mentions(self.text, n) or any(mentions(r.text, n) for r in self.replies) for n in _names(name))
-
-
-def _names(name: str | list[str]) -> list[str]:
-    return [name] if isinstance(name, str) else name
+    def mentions(self, names: list[str]) -> bool:
+        """Whether it or a reply mentions any of `names` (names_of_me)."""
+        return any(mentions(self.text, n) or any(mentions(r.text, n) for r in self.replies) for n in names)
 
 
 def names_of_me(r: Replica, names: list[str]) -> list[str]:
@@ -83,12 +80,7 @@ def names_of_me(r: Replica, names: list[str]) -> list[str]:
             granted = n
         elif n:
             others.add(n.lower())
-    out: list[str] = []
-    for i, n in enumerate([*names[:1], granted, *names[1:]]):
-        n = n.strip()
-        if n and (i < 2 or n.lower() not in others) and all(n.lower() != o.lower() for o in out):
-            out.append(n)
-    return out
+    return unique_names([*names[:1], granted, *(n for n in names[1:] if n.strip().lower() not in others)])
 
 
 def _span(r: Replica, path: str, start, end, quote: str) -> tuple[int, int] | None:
@@ -165,11 +157,11 @@ def md(text: object) -> str:
 _who = author
 
 
-def overview(items: list[Comment], project: str, me: str | list[str] = "") -> str:
+def overview(items: list[Comment], project: str, me: list[str] | None = None) -> str:
     """The open comments as Markdown, for reading in any editor. Kept the same while nothing changes,
-    so a folder shared through Dropbox or the like doesn't see it rewritten. `me`: your name, or your names
+    so a folder shared through Dropbox or the like doesn't see it rewritten. `me`: your names
     (names_of_me), the one you're shown as first."""
-    names = [n for n in _names(me) if n.strip()]
+    names = [n for n in me or [] if n.strip()]
     mine = sum(1 for c in items if names and c.mentions(names))
     head = [f"# Comments on “{project}”", "",
             f"{len(items)} open" + (f" · {mine} mention you (@{names[0]})" if mine else "")
@@ -197,9 +189,9 @@ def overview(items: list[Comment], project: str, me: str | list[str] = "") -> st
     return "\n".join(head + body)
 
 
-def write_overview(folder: Path, r: Replica, me: str | list[str]) -> bool:
+def write_overview(folder: Path, r: Replica, me: list[str]) -> bool:
     """(Re)write the folder's .texloom/comments.md if it changed. True if it was written. `me`: as for counts."""
-    text = overview(read(r), str(r.meta.get("name") or folder.name), names_of_me(r, _names(me)))
+    text = overview(read(r), str(r.meta.get("name") or folder.name), names_of_me(r, me))
     path = folder / ".texloom" / OVERVIEW
     try:
         if path.read_text("utf-8") == text:
@@ -272,12 +264,12 @@ def delete(r: Replica, iid: str) -> None:
     r.local_change(lambda: review.pop(iid))
 
 
-async def counts(r: Replica, me: str | list[str]) -> tuple[int, list[str]]:
-    """How many comments are open, and keys for the ones that mention `me` (a name, or your names: names_of_me is
+async def counts(r: Replica, me: list[str]) -> tuple[int, list[str]]:
+    """How many comments are open, and keys for the ones that mention `me` (your names: names_of_me is
     applied) (an id, with how many of its parts mention them: a new reply that does counts as new). On the sync
     thread, for the app."""
     items = read(r)
-    names = names_of_me(r, _names(me))
+    names = names_of_me(r, me)
     by = lambda text: any(mentions(text, n) for n in names)  # noqa: E731
     keys = []
     for c in items:
