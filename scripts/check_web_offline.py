@@ -6,7 +6,12 @@
 - offline, after a reload: that PDF is still shown, and the file is there;
 - compiling in this browser with the TeX engine never downloaded: "Not ready offline", saying why, and
   marked as a warning when offline too;
-- the browser is asked to keep the site's data (navigator.storage.persist) when a project opens.
+- the browser is asked to keep the site's data (navigator.storage.persist) when a project opens;
+- offline, compiling here with no engine downloaded: Compile greyed out, its tooltip and a click saying why (not "not
+  installed on this server"); online again, usable, and the server asked again rather than the offline answer kept.
+
+The engine itself (the offline note on a package never downloaded, and Ready offline after a compile) is in
+scripts/check_web_offline_compile.py, which needs tex-assets/.
 
     cd web && npm run build && cd ..
     uv run --extra server --with playwright python scripts/check_web_offline.py
@@ -96,8 +101,28 @@ def main() -> None:
         try:
             compiler.wait_for_function("() => document.querySelector('.offline-ready')?.classList.contains('warn')", timeout=20000)
             s.check("  a warning once offline", "Connect to the internet" in badge(compiler)["title"], badge(compiler)["title"])
+
+            # Compile, offline with no engine: greyed out, saying why; a click says why too (not "not installed")
+            btn = compiler.locator("header button", has_text="Compile")
+            compiler.wait_for_function("() => [...document.querySelectorAll('header button')].some((b) => b.textContent === 'Compile' && b.getAttribute('aria-disabled') === 'true')", timeout=10000)
+            s.check("offline, no engine: Compile greyed out", "unavailable" in (btn.get_attribute("class") or ""), btn.get_attribute("class") or "")
+            s.check("  its tooltip says it needs the engine, downloaded when online", "TeX engine" in (btn.get_attribute("title") or ""), btn.get_attribute("title") or "")
+            said: list[str] = []
+            compiler.once("dialog", lambda d: (said.append(d.message), d.dismiss()))
+            btn.click(force=True)  # (aria-disabled: Playwright won't click it otherwise; a person can)
+            compiler.wait_for_timeout(1000)
+            s.check("  a click says the engine hasn't been downloaded (not that compiling isn't installed)",
+                    bool(said) and "hasn’t been downloaded here yet" in said[0] and "not installed" not in said[0], str(said))
         finally:
             compiler.context.set_offline(False)
+        compiler.wait_for_function("() => [...document.querySelectorAll('header button')].some((b) => b.textContent === 'Compile' && b.getAttribute('aria-disabled') === 'false')", timeout=10000)
+        s.check("back online: Compile usable again", True)
+        said.clear()
+        compiler.once("dialog", lambda d: (said.append(d.message), d.dismiss()))
+        compiler.locator("header button", has_text="Compile").click()
+        compiler.wait_for_timeout(1500)
+        s.check("  and the server is asked again, not the offline answer remembered",
+                not said or "hasn’t been downloaded here yet" not in said[0], str(said))
         s.done()
 
 

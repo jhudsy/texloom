@@ -127,7 +127,7 @@ const zh: Catalog = {
   "Your projects on your other devices": "你其他设备上的项目",
   "This browser’s list of {{n}} projects is on your other devices too, encrypted.": {"other": "此浏览器的项目列表（{{n}} 个项目）也在你的其他设备上，已加密。"},
   "On another computer or browser": "在另一台电脑或另一个浏览器上",
-  "Open TeXLoom there ({{site}}), choose “Use on your other devices…”, then “I’ve set it up elsewhere”. Open the list with a passkey or password added below, or with the sync link.": "在那里打开 TeXLoom（{{site}}），选择“在你的其他设备上使用…”，再选择“我已在别处设置”。然后用下面添加的通行密钥或密码，或用同步链接打开列表。",
+  "Open TeXLoom there ({{site}}), choose “Open or sync your project list…”, then “I’ve set it up elsewhere”. Open the list with a passkey or password added below, or with the sync link.": "在那里打开 TeXLoom（{{site}}），选择“打开或同步你的项目列表…”，再选择“我已在别处设置”。然后用下面添加的通行密钥或密码，或用同步链接打开列表。",
   "Keep the sync link in a password manager: it always opens the list, and nobody can recover a lost one.": "把同步链接保存在密码管理器中：它总能打开列表，而丢失的列表任何人都无法恢复。",
   "The list syncs by itself as it changes.": "列表一有变化就会自动同步。",
   "Use your projects on your other devices": "在你的其他设备上使用你的项目",

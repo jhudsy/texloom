@@ -528,6 +528,18 @@ ENV_PK_PATH = """            TEXFONTMAPS: '/tmp/texloom_maps:',
         };
 """
 
+# A bundle the engine fetches only when TeX needs it (texlive-recommended.data) that can't be fetched (offline) throws in
+# the worker's own promise, where nothing catches it and nothing tells the page: the compile waited forever. Say so to
+# the page first (web/src/compile.ts listens), which ends the compile and says why.
+BUNDLE_FETCH = """        } catch (e) {
+          throw new Error(`Network Error: ${packageName}`, {e});
+"""
+BUNDLE_FETCH_TOLD = """        } catch (e) {
+          // texloom patch: bundle unreachable (the page ends the compile, rather than wait forever)
+          if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) postMessage({ texloom_bundle_missing: String(packageName) });
+          throw new Error(`Network Error: ${packageName}`, {e});
+"""
+
 PATCHES = [
     # (file, name, [texts it replaces], new text)
     ("busytex/busytex_biber.js", "bib files in folders v2", [ORIGINAL], V2),
@@ -553,7 +565,8 @@ PATCHES = [
     ("busytex/busytex.js", "bitmap fonts", [LOOKUP], LOOKUP_PK),
     ("busytex/busytex_pipeline.js", "bitmap fonts path", [ENV_PK], ENV_PK_PATH),
     ("busytex/busytex_pipeline.js", "EPS for xdvipdfmx", [DVI_GO_ON], DVI_EPS),
-] + [(f"busytex/texlive-{level}.js", "download size", [TOTAL], TOTAL_PACKAGE) for level in ("basic", "recommended", "extra")]
+] + [(f"busytex/texlive-{level}.js", "download size", [TOTAL], TOTAL_PACKAGE) for level in ("basic", "recommended", "extra")] \
+  + [(f"busytex/texlive-{level}.js", "bundle unreachable", [BUNDLE_FETCH], BUNDLE_FETCH_TOLD) for level in ("basic", "recommended", "extra")]
 
 
 def main() -> int:

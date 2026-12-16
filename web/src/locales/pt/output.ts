@@ -69,6 +69,10 @@ const pt: Catalog = {
   "(comments)": "(comentários)",
   "Couldn’t add the comments to the PDF: {{error}}": "Não foi possível acrescentar os comentários ao PDF: {{error}}",
   "The .eps images ({{files}}) can’t be converted to PDF here, as compiling here runs no other programs. Convert them to PDF and upload those (\\includegraphics finds them without the extension), or compile with your own TeX in the TeXLoom app, with Running programs set to TeX Live’s safe list.": "As imagens .eps ({{files}}) não podem ser convertidas em PDF aqui, porque a compilação aqui não executa outros programas. Converta-as em PDF e carregue essas (\\includegraphics encontra-as sem a extensão), ou compile com o seu próprio TeX na aplicação TeXLoom, com «Executar programas» na lista segura do TeX Live.",
+  'Offline: compiling in this browser needs the TeX engine, which downloads the first time you compile while online.': 'Offline: compilar neste navegador precisa do motor TeX, que é transferido da primeira vez que compila online.',
+  '{{file}} isn’t in this browser yet, and you’re offline. If it’s part of TeX Live, compile once while online: it’s downloaded then, and kept for offline use.': '{{file}} ainda não está neste navegador e está offline. Se fizer parte do TeX Live, compile uma vez online: é transferido nessa altura e guardado para uso offline.',
+  'Compiling in this browser needs the TeX engine, which hasn’t been downloaded here yet. It downloads the first time you compile while online (about 125 MB), and is then kept for offline use.': 'Compilar neste navegador precisa do motor TeX, que ainda não foi transferido aqui. É transferido da primeira vez que compila online (cerca de 125 MB) e depois guardado para uso offline.',
+  'This document needs more of TeX Live than this browser has downloaded, and it can’t be downloaded now (offline?). Compile it once while online: what it needs is then kept for offline use.': 'Este documento precisa de mais do TeX Live do que este navegador transferiu, e não é possível transferi-lo agora (offline?). Compile-o uma vez online: o que precisa fica então guardado para uso offline.',
 }
 
 export default pt

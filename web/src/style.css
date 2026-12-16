@@ -76,6 +76,7 @@ header button { white-space: nowrap; flex-shrink: 0; }
 .status::before { content: "●"; margin-right: 4px; }
 .status.online::before { color: var(--ok); }
 .status.connecting::before { color: var(--warn); }
+button.unavailable { opacity: .5; cursor: not-allowed; }
 .offline-ready { font-size: 12px; padding: 2px 8px; color: var(--muted); background: none; border: 1px solid var(--line); }
 .offline-ready.ready { border-color: transparent; }
 .offline-ready.ready::before { content: "✓ "; color: var(--ok); }

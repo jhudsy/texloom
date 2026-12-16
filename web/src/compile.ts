@@ -14,18 +14,33 @@ import { epsFigures } from './eps'
 
 const BASE = '/core/busytex'
 let runner: Promise<BusyTexRunner> | null = null
-let available: Promise<boolean> | null = null
+let available: Promise<boolean | null> | null = null
 
 export type Progress = { phase: 'download' | 'compile' | 'fetch'; percent?: number; loaded?: number; total?: number; file?: string; files?: number }
 
-/** Does the server (or the offline cache) have this TeX asset? */
-export async function hasAsset(path: string): Promise<boolean> {
-  try { if ('caches' in self && (await caches.match(path))) return true } catch (e) { quiet('the cache can’t be asked: taken as not cached', e) }
-  return fetch(path, { method: 'HEAD' }).then((r) => r.ok).catch(() => false)
+/** Does the server (or the offline cache) have this TeX asset? null: no answer (offline, or the
+ *  server unreachable) and not cached either. */
+async function assetHere(path: string): Promise<boolean | null> {
+  if (await assetCached(path)) return true
+  return fetch(path, { method: 'HEAD' }).then((r) => r.ok).catch(() => null)
 }
+async function assetCached(path: string): Promise<boolean> {
+  try { return 'caches' in self && !!(await caches.match(path)) } catch (e) { return !!quiet('the cache can’t be asked: taken as not cached', e) }
+}
+export const hasAsset = (path: string) => assetHere(path).then((x) => x === true)
 
-export function browserCompileAvailable(): Promise<boolean> {
-  return (available ??= hasAsset(`${BASE}/busytex.wasm`))
+/** Can this browser compile: 'yes', 'no' (the server hasn't in-browser compiling), or 'offline' (the
+ *  engine was never downloaded here and the server can't be asked now). Only a real answer is
+ *  remembered: after 'offline', the next call asks again. */
+export function browserCompileState(): Promise<'yes' | 'no' | 'offline'> {
+  const asked = (available ??= assetHere(`${BASE}/busytex.wasm`))
+  return asked.then((x) => { if (x === null) available = null; return x === null ? 'offline' : x ? 'yes' : 'no' })
+}
+export const browserCompileAvailable = () => browserCompileState().then((x) => x === 'yes')
+
+/** The engine's files are all in this browser: compiling needs no download to start. */
+export async function engineHere(): Promise<boolean> {
+  return (await assetCached(`${BASE}/busytex.wasm`)) && (await engineCached())
 }
 
 export async function engineCached(): Promise<boolean> {
@@ -44,6 +59,8 @@ export async function clearEngineCache() {
 }
 
 let progressCb: ((p: Progress) => void) | undefined
+/** For the compile in progress: the engine couldn't fetch what it needed (its message). */
+let engineError: ((why: string) => void) | null = null
 let fetches = 0 // TeX Live files fetched from the server during this compile
 
 // TeX Live files on demand: when the server offers it (/api/info → texlive), the engine asks
@@ -170,8 +187,12 @@ async function getRunner(level: Level | null): Promise<BusyTexRunner> {
     })
     await r.initialize(true)
     // each TeX Live file the engine fetches from the server as TeX reaches it (deploy/patch-busytex.py, "fetch notice")
-    ;(r as unknown as { worker?: Worker }).worker?.addEventListener('message', ({ data }) => {
+    const worker = (r as unknown as { worker?: Worker }).worker
+    worker?.addEventListener('message', ({ data }) => {
       if (typeof data?.texlive_fetch === 'string') progressCb?.({ phase: 'fetch', file: data.texlive_fetch, files: ++fetches })
+    })
+    worker?.addEventListener('message', ({ data }) => { // a bundle that couldn't be fetched (deploy/patch-busytex.py, "bundle unreachable")
+      if (typeof data?.texloom_bundle_missing === 'string') engineError?.(`Network Error: ${data.texloom_bundle_missing}`)
     })
     return r
   })().catch((e) => { runner = null; runnerLevel = null; throw e }))
@@ -238,6 +259,8 @@ async function auxKey(files: Map<string, string | Uint8Array>, main: string, doc
 export class CompileStopped extends Error {}
 /** TeX's engine itself failed (a WebAssembly abort, as a damaged image causes): it was ended, so the next compile starts a new one. */
 export class EngineFailed extends Error {}
+/** The document needs a TeX Live bundle this browser hasn't downloaded, and it couldn't be fetched now (offline). */
+export class BundleUnavailable extends Error {}
 type Job = { stopped: boolean; inEngine: boolean; stop: (e: Error) => void }
 let job: Job | null = null
 
@@ -282,7 +305,23 @@ export function compileInBrowser(
     job = mine
     return compiling(mine, files, main, opts, onProgress)
   })
-  const done = Promise.race([run, stopped]).finally(() => { if (job === mine) job = null })
+  // A bundle the engine fetches as TeX needs it (texlive-recommended.data, say) that can't be fetched (offline) fails
+  // in the engine's worker, where nothing catches it: the compile would wait forever. The worker says so (getRunner),
+  // and the compile ends here instead.
+  const unavailable = (why: string) => {
+    const m = /Network Error: (\S+\.data)/.exec(why)
+    if (!m || job !== mine) return
+    runner?.then((r) => r.terminate()).catch((err) => quiet('the engine had stopped already', err))
+    runner = null
+    runnerLevel = null
+    mine.stopped = true
+    mine.stop(new BundleUnavailable(m[1]))
+  }
+  engineError = unavailable
+  const done = Promise.race([run, stopped]).finally(() => {
+    if (job === mine) job = null
+    if (engineError === unavailable) engineError = null
+  })
   engineQueue = done.catch((e) => quiet('a stopped compile: it reports itself, the queue only waits for it', e)) // stopped, it ends here at once (its engine is ended too: see stopBrowserCompile)
   return done
 }

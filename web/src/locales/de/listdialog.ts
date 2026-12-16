@@ -127,7 +127,7 @@ const de: Catalog = {
   "Your projects on your other devices": "Ihre Projekte auf Ihren anderen Geräten",
   "This browser’s list of {{n}} projects is on your other devices too, encrypted.": ["Die Liste dieses Browsers mit {{n}} Projekt ist auch auf Ihren anderen Geräten, verschlüsselt.", "Die Liste dieses Browsers mit {{n}} Projekten ist auch auf Ihren anderen Geräten, verschlüsselt."],
   "On another computer or browser": "Auf einem anderen Computer oder Browser",
-  "Open TeXLoom there ({{site}}), choose “Use on your other devices…”, then “I’ve set it up elsewhere”. Open the list with a passkey or password added below, or with the sync link.": "Öffnen Sie dort TeXLoom ({{site}}), wählen Sie „Auf Ihren anderen Geräten verwenden …“ und dann „Schon anderswo eingerichtet“. Öffnen Sie die Liste mit einem unten hinzugefügten Passkey oder Passwort oder mit dem Sync-Link.",
+  "Open TeXLoom there ({{site}}), choose “Open or sync your project list…”, then “I’ve set it up elsewhere”. Open the list with a passkey or password added below, or with the sync link.": "Öffnen Sie dort TeXLoom ({{site}}), wählen Sie „Projektliste öffnen oder synchronisieren …“ und dann „Schon anderswo eingerichtet“. Öffnen Sie die Liste mit einem unten hinzugefügten Passkey oder Passwort oder mit dem Sync-Link.",
   "Keep the sync link in a password manager: it always opens the list, and nobody can recover a lost one.": "Bewahren Sie den Sync-Link in einem Passwort-Manager auf: Er öffnet die Liste immer, und eine verlorene Liste kann niemand wiederherstellen.",
   "The list syncs by itself as it changes.": "Die Liste synchronisiert sich bei jeder Änderung von selbst.",
   "Use your projects on your other devices": "Ihre Projekte auf Ihren anderen Geräten verwenden",

@@ -96,7 +96,7 @@ export function landing() {
         ? t('This list is synced between your devices, encrypted. The server can’t read it.')
         : t('This list is kept only in this browser: clearing this site’s data deletes it.{{safari}} A project stored on the server can always be reopened from its link, so keep your links safe, or sync this list to have it on all your devices.', { safari: SAFARI_NOTE }) },
         synced ? t('This list is on all your devices') : t('This list is only in this browser')),
-      h('button', { class: 'small', onclick: () => listDialog(() => { showSync(); refreshProjects() }) }, t('Use on your other devices…')))
+      h('button', { class: 'small', onclick: () => listDialog(() => { showSync(); refreshProjects() }) }, t('Open or sync your project list…')))
   }
   showSync()
   const safari = h('div', {})

@@ -207,7 +207,7 @@ export function listDialog(onClose?: () => void, fromLink?: { secret: Uint8Array
         : t('Your list is synced, encrypted.')),
       lastProblem() ? h('p', { class: 'err small' }, explain(lastProblem())) : '',
       section(t('On another computer or browser'),
-        h('p', {}, t('Open TeXLoom there ({{site}}), choose “Use on your other devices…”, then “I’ve set it up elsewhere”. Open the list with a passkey or password added below, or with the sync link.', { site: location.host })),
+        h('p', {}, t('Open TeXLoom there ({{site}}), choose “Open or sync your project list…”, then “I’ve set it up elsewhere”. Open the list with a passkey or password added below, or with the sync link.', { site: location.host })),
         h('div', { class: 'row' }, copyBtn,
           h('button', { title: t('Use this list, and your creation code, in the TeXLoom app on this computer'), onclick: () => sendListToApp(linkFor(secret)) }, t('Use in the TeXLoom app'))),
         h('p', { class: 'muted small', title: NO_RECOVERY() }, t('Keep the sync link in a password manager: it always opens the list, and nobody can recover a lost one.'))),

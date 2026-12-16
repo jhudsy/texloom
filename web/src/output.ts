@@ -12,7 +12,7 @@ import type { PdfNote } from './pdfnotes'
 import { openContextMenu } from './contextmenu'
 import * as Y from 'yjs'
 import { pdfWindowLink } from './pdfwindow'
-import { compileInBrowser, defaultEngine, browserCompileAvailable, type Progress, CompileStopped, EngineFailed, stopBrowserCompile } from './compile'
+import { compileInBrowser, defaultEngine, browserCompileState, engineHere, type Progress, BundleUnavailable, CompileStopped, EngineFailed, stopBrowserCompile } from './compile'
 import { compiledHere } from './offline'
 import { allFiles, fileBase, mainFile, isDocument, rootOf } from './projectfiles'
 import { parseLog, type Problem } from './latexlog'
@@ -33,6 +33,8 @@ const english: typeof t = (en, vars) => (vars ? en.replace(/\{\{(\w+)\}\}/g, (m,
 export interface Output {
   pane: HTMLElement
   compileBtn: HTMLButtonElement
+  /** Look again at whether Compile can work here (the device's compile setting changed). */
+  refreshCompile(): void
   compile(interactive?: boolean, fromScratch?: boolean, file?: string): Promise<CompileOut>
   lastLog(): string
   pdfView: PdfView
@@ -124,6 +126,20 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
     compileBtn.classList.toggle('danger', !!stop)
   }
   watchKeys(() => { if (!stopRunning) compileBtn.title = withKey(t('Compile'), 'compile') }) // its key changed in the shortcuts list
+  /** Offline, compiling in this browser, with the engine never downloaded here: Compile is greyed out,
+   *  saying why (a click says so too: aria-disabled, so its tooltip shows in every browser). */
+  let noEngine = false
+  const checkEngine = async () => {
+    const off = device().compile === 'browser' && !navigator.onLine && !(await engineHere())
+    if (off === noEngine) return
+    noEngine = off
+    compileBtn.setAttribute('aria-disabled', String(off))
+    compileBtn.classList.toggle('unavailable', off)
+    if (!stopRunning) compileBtn.title = off ? t('Offline: compiling in this browser needs the TeX engine, which downloads the first time you compile while online.') : withKey(t('Compile'), 'compile')
+  }
+  addEventListener('online', () => { void checkEngine() })
+  addEventListener('offline', () => { void checkEngine() })
+  setTimeout(() => { void checkEngine() })
   const windowBtn = h('button', { class: 'to-window wide-only iconbtn', title: t('Open the PDF in a separate window, for example on another screen. It updates when you compile.'), onclick: () => popOut() }, icon('window'), t('Pop out')) // labelled: as an icon alone, people didn't find it
   const popOut = () => {
     if (!pdfWindow.open()) info.textContent = t('Your browser blocked the new window: allow pop-ups for this site and try again.')
@@ -136,7 +152,7 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
     bytes: (f) => { const b = r.bin.get(f); return b ? r.getBlob(b.h) : Promise.resolve(null) },
   }, (msg) => { info.textContent = msg })
   compileBtn.addEventListener('pointerenter', () => { // says which file, when it isn't the main one
-    if (stopRunning) return
+    if (stopRunning || noEngine) return
     const file = device().compile === 'local' ? null : target()
     compileBtn.title = withKey(file && file !== mainFile(r) ? t('Compile {{file}}', { file }) : t('Compile'), 'compile')
   })
@@ -290,6 +306,20 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
    *  browser, and with "Never" for your own TeX. That's noise unless the project has .eps images, which
    *  then aren't converted to PDF: the warning says so plainly then, and is left out otherwise (the raw
    *  log keeps it). */
+  /** Offline, a TeX Live file this browser never downloaded is "not found": say why, and what to do. Only
+   *  for a compile here (`compiledOffline`), not a collaborator's log. */
+  let compiledOffline = false
+  const isOffline = () => !navigator.onLine || r.status === 'offline' || r.status === 'connecting'
+  function offlineNote(found: Problem[]): Problem[] {
+    if (!compiledOffline) return found
+    return found.map((p) => {
+      const m = /File [`']([^`']+)' not found/.exec(p.message)
+      return m && !allFiles(r).some((f) => f === m[1] || f.endsWith('/' + m[1]))
+        ? { ...p, message: t('{{file}} isn’t in this browser yet, and you’re offline. If it’s part of TeX Live, compile once while online: it’s downloaded then, and kept for offline use.', { file: m[1] }) }
+        : p
+    })
+  }
+
   function epsNote(found: Problem[]): Problem[] {
     const eps = allFiles(r).filter((f) => /\.eps$/i.test(f))
     return found.flatMap((p) => !p.message.startsWith('epstopdf: Shell escape feature is not enabled') ? [p]
@@ -313,7 +343,8 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
     logPre.textContent = log
     lastLog = log
     info.textContent = pdfError ?? text
-    problems = epsNote(parseLog(log, allFiles(r)))
+    problems = offlineNote(epsNote(parseLog(log, allFiles(r))))
+    compiledOffline = false
     const unexplained = !ok && !problems.some((p) => p.severity === 'error')
     if (unexplained) problems.unshift({ severity: 'error', file: null, line: null, message: t('The compile failed without a LaTeX error message: the raw log shows what happened.') })
     renderProblems()
@@ -409,9 +440,10 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
       return compileLocally(fail, fromScratch)
     }
     starting = true
-    let available: boolean
-    try { available = await browserCompileAvailable() } finally { starting = false }
-    if (!available) {
+    let available: 'yes' | 'no' | 'offline'
+    try { available = await browserCompileState() } finally { starting = false }
+    if (available === 'offline') return fail((t) => t('Compiling in this browser needs the TeX engine, which hasn’t been downloaded here yet. It downloads the first time you compile while online (about 125 MB), and is then kept for offline use.'))
+    if (available === 'no') {
       return fail((t) => t('In-browser compilation is not installed on this server.\n\nChoose “With my own TeX installation” in ⚙ Settings → Compiling, and tick “Compile with my own TeX” for this project’s folder in the TeXLoom app.'))
     }
     let stopped = false // before the engine has the job, stopping is noted here
@@ -423,6 +455,7 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
       if (stopped) throw new CompileStopped()
       showProgress({ phase: 'download', percent: 0 })
       const engine = r.meta.get('engine') || defaultEngine(files, main)
+      compiledOffline = isOffline()
       const res = await compileInBrowser(files, main,
         { engine, bib: r.meta.get('bib') || 'auto', fresh: fromScratch, project: r.keys.project }, (p) => showProgress(p))
       const secs = ((performance.now() - t0) / 1000).toFixed(1)
@@ -445,6 +478,7 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
         info.textContent = t('Compile stopped.')
         return { ok: false, log: 'The compile was stopped.' }
       }
+      if (e instanceof BundleUnavailable) return fail((t) => t('This document needs more of TeX Live than this browser has downloaded, and it can’t be downloaded now (offline?). Compile it once while online: what it needs is then kept for offline use.'))
       if (e instanceof EngineFailed) return fail((t) => t('TeX stopped unexpectedly while compiling. A damaged file can cause this, most often an image that won’t open elsewhere either: check the figures you added last. The next compile starts TeX afresh.\n\n({{error}})', { error: e.message }))
       return fail((t) => t('Compile failed: {{error}}', { error: e }))
     } finally {
@@ -516,7 +550,7 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
     return true
   }
   const out: Output = {
-    pane, compileBtn, compile, lastLog: () => lastLog, pdfView, problems: () => problems, onProblems, showInPdf, showInSource, syncRequest: null,
+    pane, compileBtn, refreshCompile: () => { void checkEngine() }, compile, lastLog: () => lastLog, pdfView, problems: () => problems, onProblems, showInPdf, showInSource, syncRequest: null,
     downloadPdf: (from) => { if (!lastPdf) return false; downloadPdf(from).catch(console.error); return true },
     looking(on: boolean) {
       if (on === looking) return

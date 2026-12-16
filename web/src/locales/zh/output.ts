@@ -69,6 +69,10 @@ const zh: Catalog = {
   "(comments)": "（评论）",
   "Couldn’t add the comments to the PDF: {{error}}": "无法将评论加入 PDF：{{error}}",
   "The .eps images ({{files}}) can’t be converted to PDF here, as compiling here runs no other programs. Convert them to PDF and upload those (\\includegraphics finds them without the extension), or compile with your own TeX in the TeXLoom app, with Running programs set to TeX Live’s safe list.": "这些 .eps 图片（{{files}}）无法在此转换为 PDF，因为在此编译时不会运行其他程序。请将它们转换为 PDF 并上传（\\includegraphics 不写扩展名也能找到），或在 TeXLoom 应用中用你自己的 TeX 编译，并将“运行程序”设为 TeX Live 的安全列表。",
+  'Offline: compiling in this browser needs the TeX engine, which downloads the first time you compile while online.': '离线：在此浏览器中编译需要 TeX 引擎，它会在你首次联网编译时下载。',
+  '{{file}} isn’t in this browser yet, and you’re offline. If it’s part of TeX Live, compile once while online: it’s downloaded then, and kept for offline use.': '{{file}} 尚不在此浏览器中，且你处于离线状态。如果它属于 TeX Live，请联网编译一次：届时会下载并保留以供离线使用。',
+  'Compiling in this browser needs the TeX engine, which hasn’t been downloaded here yet. It downloads the first time you compile while online (about 125 MB), and is then kept for offline use.': '在此浏览器中编译需要 TeX 引擎，但此处尚未下载。它会在你首次联网编译时下载（约 125 MB），之后保留以供离线使用。',
+  'This document needs more of TeX Live than this browser has downloaded, and it can’t be downloaded now (offline?). Compile it once while online: what it needs is then kept for offline use.': '此文档需要的 TeX Live 内容超出了此浏览器已下载的部分，而现在无法下载（是否离线？）。请联网编译一次：所需内容随后会保留以供离线使用。',
 }
 
 export default zh

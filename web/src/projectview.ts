@@ -602,6 +602,7 @@ export async function openProject(keys: Keys, server: string) {
     r.setSyncMode(d.sync)
     syncBtn.hidden = d.sync !== 'manual'
     output.compileBtn.hidden = d.compile === 'none'
+    output.refreshCompile()
     offline.render()
     editor.refreshSpell()
     editor.relint()

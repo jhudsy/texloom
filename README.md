@@ -143,7 +143,7 @@ project; links, collaborators and history stay as they are.
 ### Your project list on other devices
 
 The start page lists the projects opened in that browser, and only there. To take the list with
-you, choose **Use on your other devices…**: the list is kept on the server, encrypted, and merged
+you, choose **Open or sync your project list…**: the list is kept on the server, encrypted, and merged
 between every browser and computer you connect. The server can't read it. Removing a project from
 the list on one device removes it on the others.
 
@@ -267,6 +267,8 @@ project's `\newcommand`, `\def` and `\DeclareMathOperator` macros (Settings turn
   TeX engine, a compile with the packages the document now uses); clicking it gets the project
   ready. The app asks the browser to keep its data when the disk runs low (Chrome and Edge
   decide themselves; Firefox asks you, only when you click **Not ready offline**).
+  Offline, before the TeX engine has ever been downloaded in that browser, **Compile** is greyed
+  out and says why; a package never downloaded there is named in the problems, with what to do.
   A tab left open picks up a new version of the app in the background; a notice offers **Reload**
   (it never reloads by itself, and changes not yet sent are kept in the browser).
 - **Keyboard shortcuts:** press **?** (outside a text field), or **Keyboard shortcuts** in ⚙ Settings, for the list.
