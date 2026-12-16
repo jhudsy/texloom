@@ -20,6 +20,7 @@ const zh: Catalog = {
   'Give this version a name (named versions are kept for good)': '为此版本命名（已命名的版本会永久保留）',
   'Rename…': '重命名…',
   'Name…': '命名…',
+  'The project’s files as they were in this version, without changing the project': '下载项目在此版本中的文件，不会改动项目',
   'Restore all files…': '恢复所有文件…',
   'Changed since this version (click a file to compare):': '自此版本以来的更改（点击文件进行比较）：',
   'Nothing has changed since this version.': '自此版本以来没有更改。',

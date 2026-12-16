@@ -2,10 +2,10 @@
 // comparing it with now or with another version, restoring files, and who wrote which line.
 import * as Y from 'yjs'
 import type { Replica } from './replica'
-import { h, askText } from './dom'
+import { h, askText, saveFile } from './dom'
 import { diffLines, diffStats, type Op } from './diff'
 import { wordDiff } from './worddiff'
-import { putText } from './projectfiles'
+import { fileBase, projectZip, putText, safeName } from './projectfiles'
 import { t, tn, locale } from './i18n'
 import { AUTO_GAP, docAt, nameVersion, observeNames, saveVersion, versionLabel, type Version } from './versions'
 
@@ -183,12 +183,25 @@ export function createHistoryPanel(host: HistoryHost): HTMLElement {
       h('div', { class: 'vhead' },
         h('div', {}, h('b', {}, versionLabel(r, v) ?? t('Auto-saved')), h('div', { class: 'muted small' }, `${when(v.at)} · ${v.by}`)),
         host.writable ? h('button', { title: t('Give this version a name (named versions are kept for good)'), onclick: () => rename(v) }, versionLabel(r, v) ? t('Rename…') : t('Name…')) : null,
+        h('button', { title: t('The project’s files as they were in this version, without changing the project'),
+          onclick: (e: Event) => download(v, past, e.currentTarget as HTMLButtonElement) }, t('Download .zip')),
         host.writable ? h('button', { onclick: () => restoreAll(past) }, t('Restore all files…')) : null),
       compareMenu(v),
       h('p', { class: 'muted small' }, !against
         ? (rows.length ? t('Changed since this version (click a file to compare):') : t('Nothing has changed since this version.'))
         : (rows.length ? t('Changed from {{a}} to {{b}} (click a file to compare):', between) : t('The two versions are the same.'))),
       h('ul', { class: 'vfiles' }, ...rows))
+  }
+
+  async function download(v: Version, past: Snap, btn: HTMLButtonElement) {
+    btn.disabled = true
+    try {
+      const { zip, missing } = await projectZip(r, past)
+      const d = new Date(v.at), two = (n: number) => String(n).padStart(2, '0')
+      const stamp = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}`
+      saveFile(`${fileBase(r)}-${safeName(versionLabel(r, v) ?? '', stamp)}.zip`, zip, 'application/zip')
+      if (missing.length) alert(t('These files weren’t included because their content isn’t available yet (offline, and no collaborator online has them):\n\n{{files}}', { files: missing.join('\n') }))
+    } finally { btn.disabled = false }
   }
 
   async function rename(v: Version) {

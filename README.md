@@ -15,7 +15,7 @@ in step with an ordinary folder on your computer.
   same spot in the PDF (the → / ← arrows on the editor/PDF divider, ⌘⌥→ / ⌘⌥←, or double-click / right-click the PDF).
 - History without git: automatic and named versions (name any version later, e.g. the one you
   submitted), compare any two (or one with now; changed words marked), restore a file or everything,
-  and see who wrote each line.
+  download any version as a .zip, and see who wrote each line.
 - Comments and suggested changes (tracked changes) that collaborators accept or reject.
 - Edit the project as an ordinary folder, so Claude Code, vim or VS Code can work on it
   directly; changes flow both ways, live. Chrome and Edge can sync a folder with nothing

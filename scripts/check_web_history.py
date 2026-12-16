@@ -7,12 +7,18 @@ saved a couple of minutes after typing stops, at most one a quarter of an hour.
   second person whose computer's clock is minutes ahead (their page used to save again what the first had saved).
 - Compare with: any two versions, the older one red, the newer green; the list marks the one compared with.
 - Words: a word changed in a long line is marked within the line.
+- Download this version: a .zip of the files as they were (a picture by its content), the project left as it is;
+  Download the source still gives the files as they are now, an empty folder too.
 
     cd web && npm run build && cd ..
     uv run --extra server --with playwright python scripts/check_web_history.py
 """
 
 from __future__ import annotations
+
+import io
+import re
+import zipfile
 
 import webcheck
 
@@ -21,6 +27,12 @@ MIN = 60_000
 MAIN = "\\documentclass{article}\n\\begin{document}\nHello.\n\\end{document}\n"
 LONG = ("We study the problem in some depth, and give an account of what is known so far, and the method is "
         "simple and its cost is low, as the earlier work on the subject would lead one to expect.")
+PICTURE, PICTURE2 = bytes(range(256)) * 3, bytes(range(255, -1, -1)) * 2
+
+
+def put_picture(page, data: bytes) -> None:
+    page.evaluate("""async (bytes) => { const r = __texloom.r
+      const h = await r.putBlob(new Uint8Array(bytes)); r.bin.set('fig.png', { h, size: bytes.length }) }""", list(data))
 
 
 def tick(page, ms: int) -> None:
@@ -132,6 +144,38 @@ def main() -> None:
         page.select_option(".vcompare select", value="-1")
         tick(page, 200)
         s.check("compare with now again", changed(diff_of(page), "add") == ["Edit 4."])
+
+        # download a version: its files as they were, a picture by its content; the project as it is now
+        put_picture(page, PICTURE)
+        tick(page, 17 * MIN)
+        then = page.evaluate("() => __texloom.r.files.get('main.tex').toString()")
+        put_picture(page, PICTURE2)
+        webcheck.set_files(page, {"main.tex": then + "\nAfter.", "new.tex": "Added since."})
+        tick(page, 1000)
+        before = versions(page)
+        pick(page, 0)
+        with page.expect_download() as dl:
+            page.click(".vhead button:has-text('Download .zip')")
+        with zipfile.ZipFile(io.BytesIO(open(dl.value.path(), "rb").read())) as z:
+            got = {n: z.read(n) for n in z.namelist()}
+        s.check("download a version: its files, none added since", sorted(got) == ["fig.png", "main.tex"], f"{sorted(got)}")
+        s.check("download a version: the text as it was", got.get("main.tex", b"").decode() == then)
+        s.check("download a version: the picture as it was", got.get("fig.png") == PICTURE, f"{len(got.get('fig.png', b''))} bytes")
+        name = dl.value.suggested_filename
+        s.check("download a version: named by its date", re.fullmatch(r".+-\d{4}-\d\d-\d\d-\d{4}\.zip", name) is not None, name)
+        now = webcheck.files_of(page)
+        s.check("download a version: the project unchanged, no version saved",
+                now.get("main.tex") == then + "\nAfter." and "new.tex" in now and versions(page) == before, f"{sorted(now)}")
+        page.evaluate("() => __texloom.r.dirs.set('empty', true)")
+        page.click("button:has-text('Download')[aria-haspopup='menu']")
+        with page.expect_download() as dl:
+            page.get_by_role("menuitem", name="Download the source (.zip)").click()
+        with zipfile.ZipFile(io.BytesIO(open(dl.value.path(), "rb").read())) as z:
+            got = {n: z.read(n) for n in z.namelist()}
+        s.check("download the source: the files as they are now, an empty folder too",
+                sorted(got) == ["empty/", "fig.png", "main.tex", "new.tex"] and got["fig.png"] == PICTURE2
+                and got["main.tex"].decode() == then + "\nAfter.", f"{sorted(got)}")
+        page.evaluate("() => __texloom.r.dirs.delete('empty')")
 
         # a word changed in a long line is marked within it
         webcheck.set_files(page, {"main.tex": MAIN.replace("Hello.", LONG)})

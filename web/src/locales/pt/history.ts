@@ -20,6 +20,7 @@ const pt: Catalog = {
   'Give this version a name (named versions are kept for good)': 'Dar um nome a esta versão (versões com nome são mantidas para sempre)',
   'Rename…': 'Renomear…',
   'Name…': 'Dar nome…',
+  'The project’s files as they were in this version, without changing the project': 'Os arquivos do projeto como estavam nesta versão, sem alterar o projeto',
   'Restore all files…': 'Restaurar todos os arquivos…',
   'Changed since this version (click a file to compare):': 'Alterações desde esta versão (clique em um arquivo para comparar):',
   'Nothing has changed since this version.': 'Nada mudou desde esta versão.',

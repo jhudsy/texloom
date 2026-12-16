@@ -231,11 +231,15 @@ export function deletePath(r: Replica, path: string): number {
   return n
 }
 
-/** Zip of the whole project. Files whose content isn't available (offline, no peer) are listed in `missing`. */
 /** How a file goes into a .zip: stored as it is if it's compressed already. */
 export const zipOpts = (path: string) => ({ level: /\.(png|jpe?g|gif|pdf|zip|gz)$/i.test(path) ? 0 as const : 6 as const })
 
-export async function projectZip(r: Replica): Promise<{ zip: Uint8Array; missing: string[] }> {
+/** A project's files as they are in a past version (history.ts): texts, and files by their content's hash. */
+export type FilesAt = { files: Map<string, string>; bin: Map<string, { h: string }> }
+
+/** Zip of the whole project, or of a past version's files. Files whose content isn't available
+ *  (offline, no peer) are listed in `missing`. */
+export async function projectZip(r: Replica, at?: FilesAt): Promise<{ zip: Uint8Array; missing: string[] }> {
   const enc = new TextEncoder()
   const tree: Zippable = {}
   const missing: string[] = []
@@ -244,11 +248,13 @@ export async function projectZip(r: Replica): Promise<{ zip: Uint8Array; missing
     if (p) tree[p] = [data, zipOpts(p)]
     else missing.push(path)
   }
-  r.files.forEach((t, p) => put(p, enc.encode(t.toString())))
-  for (const [p, b] of r.bin.entries()) {
+  if (at) at.files.forEach((text, p) => put(p, enc.encode(text)))
+  else r.files.forEach((t, p) => put(p, enc.encode(t.toString())))
+  for (const [p, b] of at ? at.bin : r.bin.entries()) {
     try { put(p, await r.getBlob(b.h)) } catch { missing.push(p) }
   }
-  for (const d of r.dirs.keys()) {
+  // empty folders: a version keeps only files
+  if (!at) for (const d of r.dirs.keys()) {
     const p = cleanPath(d)
     if (p && !Object.keys(tree).some((k) => k.startsWith(p + '/'))) tree[p + '/'] = new Uint8Array()
   }
@@ -256,5 +262,8 @@ export async function projectZip(r: Replica): Promise<{ zip: Uint8Array; missing
 }
 
 /** A filesystem-friendly version of the project name. */
-export const fileBase = (r: Replica) =>
-  (String(r.meta.get('name') || 'project').normalize('NFKD').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'project').slice(0, 60)
+export const fileBase = (r: Replica) => safeName(String(r.meta.get('name') || ''), 'project')
+
+/** Letters, digits, - and _ only, spaces as -, at most 60 characters. */
+export const safeName = (s: string, otherwise: string) =>
+  (s.normalize('NFKD').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || otherwise).slice(0, 60)
