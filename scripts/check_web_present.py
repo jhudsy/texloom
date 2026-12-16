@@ -25,7 +25,8 @@ after one; CI has no TeX, so they are kept built):
   the presenter's mouse is on the slide;
 - any PDF (scripts/pdfview-fixture/main.pdf, an article) has Full screen, and no Present button: its pages one at a
   time from the page on show, the arrows moving them, Esc or leaving full screen ending it;
-- offline (the page reloaded with no network, through the service worker): presenting still works.
+- offline (the page reloaded with no network, through the service worker): the PDF kept from before is presented,
+  notes and all, with the audience window, keys in it moving both.
 
     cd web && npm run build && cd ..
     uv run --extra server --with playwright python scripts/check_web_present.py
@@ -469,10 +470,29 @@ def main() -> None:
         try:
             page.reload()
             page.wait_for_function("() => window.__texloom?.r", timeout=30000)
-            view = start(s, page, "talk")
+            # the PDF kept from before (nothing compiled or sent again)
+            page.locator("button.tab", has_text="PDF").click()
+            button = page.locator(".pane.output button.present-btn")
+            button.wait_for(timeout=30000)
+            s.check("offline: the PDF kept from before has its Present button", button.is_visible())
+            button.click()
+            view = page.locator(".present")
+            page.wait_for_function("() => document.querySelector('.present')?.dataset.page === '1'", timeout=10000)
             page.wait_for_timeout(300)
-            s.check("offline: presenting works, notes and all", view.locator(".present-notes").inner_text().strip() == "Welcome everyone, and say who you are.",
+            s.check("  presenting works, notes and all", view.locator(".present-notes").inner_text().strip() == "Welcome everyone, and say who you are.",
                     view.locator(".present-notes").inner_text())
+            with page.context.expect_page() as opened:
+                view.locator("button", has_text="Audience window").click()
+            audience = opened.value
+            audience.wait_for_function("() => document.querySelector('#app')?.dataset.page === '1'", timeout=15000)
+            s.check("  the audience window opens and shows the first slide", True)
+            audience.keyboard.press("PageDown")
+            page.wait_for_function("() => document.querySelector('.present')?.dataset.page === '2'", timeout=5000)
+            audience.wait_for_function("() => document.querySelector('#app').dataset.page === '2'", timeout=5000)
+            s.check("  keys in it move both", True)
+            page.keyboard.press("Escape")
+            audience.wait_for_event("close", timeout=5000)
+            s.check("  Esc ends it, closing the audience window", True)
         finally:
             page.context.set_offline(False)
         s.done()
