@@ -106,6 +106,9 @@ jobs:
       - name: "Safari: the start page warns of what deleting the site's data would lose (unsynced list, projects not stored), until hidden"
         if: (success() || failure()) && steps.chromium.outcome == 'success'
         run: uv run --extra server --with playwright python scripts/check_web_safari.py
+      - name: "Offline: a collaborator's new files and PDF fetched in the background, Ready offline, the PDF after an offline reload; Not ready offline and why"
+        if: (success() || failure()) && steps.chromium.outcome == 'success'
+        run: uv run --extra server --with playwright python scripts/check_web_offline.py
       - name: A server that stops answering is noticed (keep-alive), by the web app and the desktop helper
         if: (success() || failure()) && steps.chromium.outcome == 'success'
         run: uv run --extra server --with playwright python scripts/check_keepalive.py

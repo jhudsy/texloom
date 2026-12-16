@@ -13,6 +13,7 @@ import { openContextMenu } from './contextmenu'
 import * as Y from 'yjs'
 import { pdfWindowLink } from './pdfwindow'
 import { compileInBrowser, defaultEngine, browserCompileAvailable, type Progress, CompileStopped, EngineFailed, stopBrowserCompile } from './compile'
+import { compiledHere } from './offline'
 import { allFiles, fileBase, mainFile, isDocument, rootOf } from './projectfiles'
 import { parseLog, type Problem } from './latexlog'
 import { SyncTex } from './synctex'
@@ -421,13 +422,15 @@ export function createOutput(r: Replica, writable: boolean, device: () => Device
       const files = await r.snapshotFiles()
       if (stopped) throw new CompileStopped()
       showProgress({ phase: 'download', percent: 0 })
+      const engine = r.meta.get('engine') || defaultEngine(files, main)
       const res = await compileInBrowser(files, main,
-        { engine: r.meta.get('engine') || defaultEngine(files, main), bib: r.meta.get('bib') || 'auto', fresh: fromScratch, project: r.keys.project }, (p) => showProgress(p))
+        { engine, bib: r.meta.get('bib') || 'auto', fresh: fromScratch, project: r.keys.project }, (p) => showProgress(p))
       const secs = ((performance.now() - t0) / 1000).toFixed(1)
       const another = main !== mainFile(r) // shown here only: collaborators keep the main document
       pdfName = another ? main.slice(main.lastIndexOf('/') + 1).replace(/\.[^.]+$/, '') : null
       showingOther = another ? main : null
       if (!another) newer.hidden = true
+      if (res.pdf && !another) compiledHere(r.keys.project, files, engine) // its engine and packages are here now (offline.ts)
       const ok = !!res.pdf && !res.errors // a PDF made despite errors is shown, marked as having them
       show(res.pdf, res.log, `${ok ? '✓' : t('✗ errors')} · ${another ? `${main} · ` : ''}${t('in browser')} · ${t('{{secs}}s', { secs })}`, ok, res.synctex)
       if (writable && res.pdf && !another) { // publish so collaborators see it without compiling

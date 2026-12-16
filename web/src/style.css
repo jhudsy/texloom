@@ -76,6 +76,11 @@ header button { white-space: nowrap; flex-shrink: 0; }
 .status::before { content: "●"; margin-right: 4px; }
 .status.online::before { color: var(--ok); }
 .status.connecting::before { color: var(--warn); }
+.offline-ready { font-size: 12px; padding: 2px 8px; color: var(--muted); background: none; border: 1px solid var(--line); }
+.offline-ready.ready { border-color: transparent; }
+.offline-ready.ready::before { content: "✓ "; color: var(--ok); }
+.offline-ready.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 50%, var(--line)); }
+html.narrow .offline-ready.ready { display: none; }
 .status.offline::before { color: var(--err); }
 .peers { display: flex; gap: 3px; }
 .peer { width: 24px; height: 24px; border-radius: 50%; color: #fff; font-size: 11px; display: grid; place-items: center; text-transform: uppercase; padding: 0; border: 2px solid transparent; cursor: pointer; }

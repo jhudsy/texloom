@@ -71,6 +71,7 @@ const idbGet = <T>(db: IDBDatabase, s: Store, k: string) => tx<T>(db, s, 'readon
 const idbPut = (db: IDBDatabase, s: Store, k: string, v: unknown) => tx(db, s, 'readwrite', (o) => o.put(v, k))
 const idbDel = (db: IDBDatabase, s: Store, k: string) => tx(db, s, 'readwrite', (o) => o.delete(k))
 const idbKeys = (db: IDBDatabase, s: Store) => tx<IDBValidKey[]>(db, s, 'readonly', (o) => o.getAllKeys())
+const idbHas = (db: IDBDatabase, s: Store, k: string) => tx<number>(db, s, 'readonly', (o) => o.count(k)).then((n) => n > 0)
 
 
 /** Delete this browser's copy of a project (document, outbox, cached files).
@@ -1242,6 +1243,18 @@ export class Replica {
       await idbDel(this.db, 'pending', id)
       if (this.refusal) { this.refusal = null; this.onStatus() } // stored again (as in texloom/replica.py)
     }
+  }
+
+  /** What working on the project offline needs and this browser hasn't got (offline.ts): its files'
+   *  contents, and the latest compile's PDF, SyncTeX and log. Ids, each once. */
+  async notHere(): Promise<string[]> {
+    const ids = new Set<string>()
+    this.bin.forEach((b) => { if (typeof b?.h === 'string' && BLOB_ID.test(b.h)) ids.add(b.h) })
+    const o = this.out.get('latest')
+    for (const id of [o?.pdf, o?.synctex, o?.log]) if (typeof id === 'string' && BLOB_ID.test(id)) ids.add(id)
+    const out: string[] = []
+    for (const id of ids) if (!(await idbHas(this.db, 'blobs', id))) out.push(id)
+    return out
   }
 
   async getBlob(id: string): Promise<Uint8Array> {

@@ -491,8 +491,11 @@ def main() -> None:
             audience.wait_for_function("() => document.querySelector('#app').dataset.page === '2'", timeout=5000)
             s.check("  keys in it move both", True)
             page.keyboard.press("Escape")
-            audience.wait_for_event("close", timeout=5000)
-            s.check("  Esc ends it, closing the audience window", True)
+            for _ in range(50):  # (polled: it may close before a wait for its "close" event begins)
+                if audience.is_closed():
+                    break
+                page.wait_for_timeout(100)
+            s.check("  Esc ends it, closing the audience window", audience.is_closed())
         finally:
             page.context.set_offline(False)
         s.done()

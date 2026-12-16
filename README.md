@@ -261,7 +261,12 @@ project's `\newcommand`, `\def` and `\DeclareMathOperator` macros (Settings turn
   **Detailed count…** there runs [TeXCount](https://ctan.org/pkg/texcount) on your device for a breakdown of
   text, headers, captions and maths (the desktop app's **Word count…** uses your own TeX installation's copy).
 - **Offline:** after the first visit the app (and, after one compile, the TeX engine) works
-  offline; browsers offer to install it as an app.
+  offline; browsers offer to install it as an app. While a project is open and online, every
+  file and the latest PDF are downloaded in the background, including ones collaborators add.
+  The top bar says **Ready offline**, or **Not ready offline** with what's missing (files, the
+  TeX engine, a compile with the packages the document now uses); clicking it gets the project
+  ready. The app asks the browser to keep its data when the disk runs low (Chrome and Edge
+  decide themselves; Firefox asks you, only when you click **Not ready offline**).
   A tab left open picks up a new version of the app in the background; a notice offers **Reload**
   (it never reloads by itself, and changes not yet sent are kept in the browser).
 - **Keyboard shortcuts:** press **?** (outside a text field), or **Keyboard shortcuts** in ⚙ Settings, for the list.

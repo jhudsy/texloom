@@ -31,6 +31,7 @@ import { pickTags } from './tagdialogs'
 import { links as zoteroLinks, refresh as zoteroRefresh, zoteroAccount } from './zotero'
 import { COLORS, createEditorPane } from './editor'
 import { createOutput } from './output'
+import { offlineBadge } from './offline'
 import { pdfjs } from './pdfview'
 import { SyncTex } from './synctex'
 import type { ProgramLine } from './texscan'
@@ -428,6 +429,7 @@ export async function openProject(keys: Keys, server: string) {
 
   // ---- header ----
   const status = h('span', { class: 'status', role: 'status' })
+  const offline = offlineBadge(r, () => device.compile === 'browser', () => output.compile())
   const peers = h('span', { class: 'peers' })
   const title = h('input', { class: 'title', readonly: !writable, 'aria-label': t('Project name'), onchange: (e: any) => r.meta.set('name', e.target.value) })
   const syncNow = async () => { syncBtn.setAttribute('disabled', ''); await r.syncNow(); syncBtn.removeAttribute('disabled') }
@@ -515,7 +517,7 @@ export async function openProject(keys: Keys, server: string) {
       leftBtn,
       h('a', { href: '/', class: 'brand', title: t('All projects'), onclick: (e: Event) => { e.preventDefault(); location.href = '/' } }, brand()),
       title, writable ? null : h('span', { class: 'badge' }, t('read-only')),
-      h('span', { class: 'spacer' }), peers, status,
+      h('span', { class: 'spacer' }), peers, status, offline.el,
       ...headerActions.map((a) => a.btn),
       output.compileBtn,
       rightBtn,
@@ -600,6 +602,7 @@ export async function openProject(keys: Keys, server: string) {
     r.setSyncMode(d.sync)
     syncBtn.hidden = d.sync !== 'manual'
     output.compileBtn.hidden = d.compile === 'none'
+    offline.render()
     editor.refreshSpell()
     editor.relint()
   }
@@ -652,6 +655,7 @@ export async function openProject(keys: Keys, server: string) {
       status.title = t('The owner deleted this project for everyone. This browser keeps a read-only copy.')
     }
     risk.render()
+    offline.statusChanged()
     const atRisk = !!r.storeProblem || r.storage === 'relay'
     if (!removing && atRisk !== lastRisk) { lastRisk = atRisk; projects.update(keys.project, { atRisk }) }
   }
