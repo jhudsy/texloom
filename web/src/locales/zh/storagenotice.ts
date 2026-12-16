@@ -1,6 +1,11 @@
 import type { Catalog } from '../../i18n'
 
 const zh: Catalog = {
+  'Safari deletes a site’s data after about 7 days without a visit.': 'Safari 会在网站约 7 天未被访问后删除其数据。',
+  'Your project list is kept only in this browser: without it, a project can be reopened only from a link you saved.': '你的项目列表仅保存在此浏览器中：一旦丢失，只能通过你保存的链接重新打开项目。',
+  '{{n}} projects have no copy on a server or in the TeXLoom app, so only collaborators could restore them.': { other: '有 {{n}} 个项目在服务器和 TeXLoom 应用中都没有副本，只有协作者能够恢复它们。' },
+  'Opening TeXLoom from your Home Screen (Share → Add to Home Screen) avoids this.': '从主屏幕打开 TeXLoom（共享 → 添加到主屏幕）可避免此问题。',
+  'Sync the list…': '同步列表…',
   'Safari may also delete a site’s data after about 7 days without a visit.': '如果约 7 天未访问，Safari 也可能删除网站数据。',
   'e.g. 3PYW-WTHZ-PRCF': '例如 3PYW-WTHZ-PRCF',
   'Creation code': '创建码',

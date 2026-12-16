@@ -5,7 +5,7 @@ import { Replica } from './replica'
 import { projects, projectCode, whenOpened, whoIn, type Recent } from './projects'
 import { bulkRemoveDialog, removeDialog, type RemoveScope } from './remove'
 import { prefs, languagePicker } from './settings'
-import { askCode, chooseNewProject, chooseServer, codeBox, SAFARI_NOTE } from './storagenotice'
+import { askCode, chooseNewProject, chooseServer, codeBox, SAFARI_NOTE, safariWarning } from './storagenotice'
 import { $, dialog, h, askText } from './dom'
 import { brandIcon, icon } from './icons'
 import { t, tn, locale } from './i18n'
@@ -99,7 +99,13 @@ export function landing() {
       h('button', { class: 'small', onclick: () => listDialog(() => { showSync(); refreshProjects() }) }, t('Use on your other devices…')))
   }
   showSync()
+  const safari = h('div', {})
+  const showSafari = () => safari.replaceChildren(safariWarning(!!savedSecret(),
+    projects.list().filter((r) => !r.deleted && !hasServerCopy(r) && !keptByApp(r.project)).map((r) => r.project),
+    () => listDialog(() => { showSync(); refreshProjects() }), showSafari) ?? '')
+  showSafari()
   app.append(
+    safari,
     h('div', { class: 'masthead' },
       h('div', {}, h('h1', {}, brand()), tagline),
       h('button', { class: 'icon gear', title: t('Settings'), 'aria-label': t('Settings'), onclick: startSettings }, icon('gear'))),
@@ -119,6 +125,7 @@ export function landing() {
     finderRow.hidden = !projects.list().length
     tagline.hidden = !!projects.list().length
     list.replaceChildren(projectList())
+    showSafari()
   })
   watchMentions()
 }

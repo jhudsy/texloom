@@ -68,7 +68,10 @@ opens a link, they're asked:
 the site's data (or history and site data) deletes it, and Safari may delete a site's
 data after about 7 days without a visit. A project stored on the server can be reopened
 from its link. One that isn't (marked **not on server**, with a warning in the editor)
-survives only on devices, so keep a folder copy or download a `.zip`.
+survives only on devices, so keep a folder copy or download a `.zip`. In Safari, the start page
+says what losing its data would lose (a project list that isn't synced, projects with no server
+copy) until you hide it; on an iPhone or iPad, opening TeXLoom from the Home Screen avoids the
+7-day deletion.
 
 A project's **⚙ Settings** has tabs: **Project** (main file, engine, bibliography, spelling
 language, and removing it: shared with everyone in it), **Compiling** and **Editor** (this device),

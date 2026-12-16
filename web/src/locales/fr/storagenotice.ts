@@ -1,6 +1,11 @@
 import type { Catalog } from '../../i18n'
 
 const fr: Catalog = {
+  'Safari deletes a site’s data after about 7 days without a visit.': 'Safari supprime les données d’un site après environ 7 jours sans visite.',
+  'Your project list is kept only in this browser: without it, a project can be reopened only from a link you saved.': 'Votre liste de projets n’est conservée que dans ce navigateur : sans elle, un projet ne peut être rouvert qu’à partir d’un lien que vous avez enregistré.',
+  '{{n}} projects have no copy on a server or in the TeXLoom app, so only collaborators could restore them.': ['{{n}} projet n’a de copie ni sur un serveur ni dans l’application TeXLoom : seul un collaborateur pourrait le restaurer.', '{{n}} projets n’ont de copie ni sur un serveur ni dans l’application TeXLoom : seuls des collaborateurs pourraient les restaurer.'],
+  'Opening TeXLoom from your Home Screen (Share → Add to Home Screen) avoids this.': 'Ouvrir TeXLoom depuis l’écran d’accueil (Partager → Sur l’écran d’accueil) l’évite.',
+  'Sync the list…': 'Synchroniser la liste…',
   'Safari may also delete a site’s data after about 7 days without a visit.':
     'Safari peut aussi supprimer les données d’un site au bout d’environ 7 jours sans visite.',
 

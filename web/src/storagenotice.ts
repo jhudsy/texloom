@@ -9,6 +9,31 @@ import { getString, setString } from './store'
 
 const isSafari = /^((?!chrome|android|crios|fxios).)*safari/i.test(navigator.userAgent)
 export const SAFARI_NOTE = isSafari ? ' ' + t('Safari may also delete a site’s data after about 7 days without a visit.') : ''
+/** iPhone and iPad (an iPad's Safari says it's a Mac, but has a touch screen). */
+const onIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (/macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
+/** Opened from the Home Screen: WebKit counts days of use of the app itself there, so it isn't cleared. */
+const fromHomeScreen = () => (navigator as Navigator & { standalone?: boolean }).standalone === true || matchMedia('(display-mode: standalone)').matches
+const SAFARI_HIDDEN = 'texloom.safariWarningHidden'
+
+/** The start page's warning in Safari, which deletes a site's data after about 7 days without a
+ *  visit: shown while losing this browser's data would lose something (the list of links, if it isn't
+ *  synced; projects with no copy on a server or in the desktop app). Hiding it lasts until something
+ *  new is at risk. Null when there's nothing to say. */
+export function safariWarning(listSynced: boolean, unsafe: string[], syncList: () => void, rerender: () => void): HTMLElement | null {
+  if (!isSafari || fromHomeScreen()) return null
+  const risks = [...(listSynced ? [] : ['list']), ...unsafe]
+  const hidden = new Set(getString(SAFARI_HIDDEN)?.split(' ') ?? [])
+  if (!risks.some((x) => !hidden.has(x))) return null
+  const parts = [t('Safari deletes a site’s data after about 7 days without a visit.')]
+  if (!listSynced) parts.push(t('Your project list is kept only in this browser: without it, a project can be reopened only from a link you saved.'))
+  if (unsafe.length) parts.push(tn(unsafe.length, '{{n}} project has no copy on a server or in the TeXLoom app, so only a collaborator could restore it.', '{{n}} projects have no copy on a server or in the TeXLoom app, so only collaborators could restore them.'))
+  if (onIOS) parts.push(t('Opening TeXLoom from your Home Screen (Share → Add to Home Screen) avoids this.'))
+  return h('div', { class: 'risk safari', role: 'status' },
+    h('span', {}, h('b', {}, '⚠ '), parts.join(' ')),
+    h('span', { class: 'actions' },
+      listSynced ? '' : h('button', { class: 'primary', onclick: syncList }, t('Sync the list…')),
+      h('button', { title: t('Hide this warning'), 'aria-label': t('Hide this warning'), onclick: () => { setString(SAFARI_HIDDEN, risks.join(' ')); rerender() } }, '✕')))
+}
 
 const checkCode = (server: string, code: string) => fetch(`${server}/api/code`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) })
   .then((x) => x.json()).catch(() => null)

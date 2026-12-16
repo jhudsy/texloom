@@ -459,6 +459,8 @@ dialog.dlg .taglist label { display: flex; flex-direction: row; align-items: cen
   background: color-mix(in srgb, var(--warn) 16%, var(--bg)); border-bottom: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line)); }
 .risk[hidden] { display: none; }
 .risk .actions { display: flex; gap: 6px; flex: none; }
+.risk.safari { margin-bottom: 18px; padding: 10px 14px; border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line)); border-radius: 8px; line-height: 1.45; }
+@media (max-width: 600px) { .risk.safari { flex-wrap: wrap; } .risk.safari .actions { width: 100%; justify-content: flex-end; } }
 .status.warn::before { color: var(--warn); }
 .status.warn { color: var(--warn); }
 .recent .tag.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 50%, var(--line)); }

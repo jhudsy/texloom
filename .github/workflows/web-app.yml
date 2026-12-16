@@ -103,6 +103,9 @@ jobs:
       - name: "Find in the editor: the first match from the cursor selected as you type, Enter to the next"
         if: (success() || failure()) && steps.chromium.outcome == 'success'
         run: uv run --extra server --with playwright python scripts/check_web_find.py
+      - name: "Safari: the start page warns of what deleting the site's data would lose (unsynced list, projects not stored), until hidden"
+        if: (success() || failure()) && steps.chromium.outcome == 'success'
+        run: uv run --extra server --with playwright python scripts/check_web_safari.py
       - name: A server that stops answering is noticed (keep-alive), by the web app and the desktop helper
         if: (success() || failure()) && steps.chromium.outcome == 'success'
         run: uv run --extra server --with playwright python scripts/check_keepalive.py
