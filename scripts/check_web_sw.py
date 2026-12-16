@@ -55,7 +55,7 @@ def old_texlive(s: webcheck.Session) -> None:
     for _ in range(40):
         p.wait_for_timeout(250)
         left = p.evaluate("""async () => (await (await caches.open('texloom-texlive')).keys()).map((r) => new URL(r.url).pathname).sort()""")
-        if len(left) < len(paths):
+        if left == sorted(paths[2:]):  # (the old ones go one at a time: wait for all of them, not the first)
             break
     s.check("TeX Live files cached from an old address are deleted, the current ones kept", left == sorted(paths[2:]), str(left))
     p.close()
