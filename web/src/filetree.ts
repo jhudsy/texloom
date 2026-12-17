@@ -36,6 +36,10 @@ export interface FileTreeMenu {
 export function createFileTree(r: Replica, writable: boolean, onOpen: (path: string | null) => void, menu: FileTreeMenu): FileTree {
   let current: string | null = null // open file
   let folder = '' // folder new things go into (selected folder, or the open file's folder)
+  const picked = new Set<string>() // files and folders selected together (Ctrl/⌘-click, Shift-click)
+  let anchor: string | null = null // where a Shift-click range starts
+  let shown: string[] = [] // the rows, in the order they're drawn
+  let moving = false // while files move: the open one isn't gone, it follows
   const KEY = `texloom.tree.${r.keys.project}`
   const collapsed = new Set<string>(readJson<string[]>(KEY, []))
   const saveCollapsed = () => writeJson(KEY, [...collapsed])
@@ -59,7 +63,7 @@ export function createFileTree(r: Replica, writable: boolean, onOpen: (path: str
       uploadIn) : null,
     where,
     list,
-    h('div', { class: 'hint muted' }, writable ? t('Drag to move · drop files or folders from your computer onto a folder to upload · ★ = main file') : ''),
+    h('div', { class: 'hint muted' }, writable ? t('Drag to move · Ctrl/⌘-click or Shift-click to select several · drop files or folders from your computer onto a folder to upload · ★ = main file') : ''),
   )
 
   // ---- rendering ------------------------------------------------------------
@@ -83,9 +87,12 @@ export function createFileTree(r: Replica, writable: boolean, onOpen: (path: str
       for (const f of c.files) rows.push(row(f, depth, false, false, f === main))
     }
     walk('', 0)
+    shown = rows.map((li) => li.title)
+    for (const p of picked) if (!shown.includes(p) && !files.includes(p) && !folders.includes(p)) picked.delete(p)
     list.replaceChildren(...rows)
-    where.textContent = writable && folder ? t('Adding to: {{folder}}/', { folder }) : ''
-    if (started && (!current || !files.includes(current))) {
+    where.textContent = picked.size > 1 ? tn(picked.size, '{{n}} selected', '{{n}} selected')
+      : writable && folder ? t('Adding to: {{folder}}/', { folder }) : ''
+    if (started && !moving && (!current || !files.includes(current))) {
       const pick = main ?? files[0] ?? null
       if (pick !== current) openFile(pick)
     }
@@ -97,7 +104,20 @@ export function createFileTree(r: Replica, writable: boolean, onOpen: (path: str
     saveFile(base(path), data)
   }
 
+  /** The selection, without what's inside a selected folder (it goes with the folder). */
+  const pickedTop = () => [...picked].filter((p) => ![...picked].some((q) => q !== p && p.startsWith(q + '/')))
+
+  function pickedMenu(): MenuItem[] {
+    const n = pickedTop().length
+    return menuItems(
+      writable && [tn(n, 'Move {{n}} item to…', 'Move {{n}} items to…'), () => { moveTo().catch((e) => alert(String(e))) }],
+      writable && [tn(n, 'Delete {{n}} item…', 'Delete {{n}} items…'), () => removePicked()],
+      [t('Clear selection'), () => { picked.clear(); render() }],
+    )
+  }
+
   function rowMenu(path: string, isDir: boolean, isBin: boolean): MenuItem[] {
+    if (picked.size > 1 && picked.has(path)) return pickedMenu()
     if (isDir) return menuItems(writable && [t('New file here'), () => newFile(path)], writable && [t('Rename or move'), () => rename(path, true)], writable && [t('Delete'), () => remove(path, true)])
     const insert = writable ? menu.insert() : null
     const latex = /\.tex$/i.test(path) ? `\\input{${path.replace(/\.tex$/i, '')}}` : IMAGE_RE.test(path) ? `\\includegraphics{${path}}` : null
@@ -118,11 +138,14 @@ export function createFileTree(r: Replica, writable: boolean, onOpen: (path: str
     const isBin = r.bin.has(path)
     const icon = isDir ? '' : isMain ? '★' : isBin ? '▣' : '¶' // a folder's triangle is drawn in style.css
     const li = h('li', {
-      class: `${!isDir && path === current ? 'active' : ''} ${isDir && path === folder ? 'folder-sel' : ''} ${isDir ? 'dir' : ''}`,
-      role: 'treeitem', 'aria-expanded': isDir ? String(open) : null, title: path,
+      class: `${!isDir && path === current ? 'active' : ''} ${isDir && path === folder ? 'folder-sel' : ''} ${isDir ? 'dir' : ''} ${picked.has(path) ? 'picked' : ''}`,
+      role: 'treeitem', 'aria-expanded': isDir ? String(open) : null, 'aria-selected': picked.size ? String(picked.has(path)) : null, title: path,
       style: `padding-left:${10 + depth * 14}px`,
       draggable: writable ? 'true' : null,
-      onclick: () => {
+      onclick: (e: MouseEvent) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey) { pick(path, e.shiftKey); return }
+        if (picked.size) picked.clear()
+        anchor = path
         if (isDir) {
           folder = path
           if (open) collapsed.add(path); else collapsed.delete(path)
@@ -146,7 +169,11 @@ export function createFileTree(r: Replica, writable: boolean, onOpen: (path: str
         act(t('Rename or move'), '✎', () => rename(path, isDir)),
         act(t('Delete'), '✕', () => remove(path, isDir))))
       // drag to move; drop files from the computer onto folders
-      li.addEventListener('dragstart', (e) => { e.dataTransfer?.setData('application/x-texloom-path', path); e.stopPropagation() })
+      li.addEventListener('dragstart', (e) => {
+        const paths = picked.size > 1 && picked.has(path) ? pickedTop() : [path]
+        e.dataTransfer?.setData('application/x-texloom-paths', JSON.stringify(paths))
+        e.stopPropagation()
+      })
       if (isDir) {
         li.addEventListener('dragover', (e) => { e.preventDefault(); e.stopPropagation(); li.classList.add('drop') })
         li.addEventListener('dragleave', () => li.classList.remove('drop'))
@@ -156,20 +183,35 @@ export function createFileTree(r: Replica, writable: boolean, onOpen: (path: str
     return li
   }
 
-  // dropping on empty space in the list = project root
+  /** Ctrl/⌘-click: add or take away one (the row last clicked, or the open file, is where a selection starts);
+   *  Shift-click: everything shown from the row last clicked. */
+  function pick(path: string, range: boolean) {
+    if (range) {
+      const a = shown.indexOf(anchor && shown.includes(anchor) ? anchor : current ?? path), b = shown.indexOf(path)
+      picked.clear()
+      for (const p of a < 0 ? [path] : shown.slice(Math.min(a, b), Math.max(a, b) + 1)) picked.add(p)
+    } else {
+      const from = anchor && shown.includes(anchor) ? anchor : current // a selection starts at the row last clicked
+      if (!picked.size && from && from !== path) picked.add(from)
+      if (picked.has(path)) picked.delete(path); else picked.add(path)
+      anchor = path
+    }
+    render()
+  }
+
+  // a click on the list's empty space clears the selection; dropping there = project root
+  list.addEventListener('click', (e) => { if (e.target === list && picked.size) { picked.clear(); render() } })
   if (writable) {
     list.addEventListener('dragover', (e) => e.preventDefault())
     list.addEventListener('drop', (e) => { e.preventDefault(); e.stopPropagation(); dropOn(e, '') })
   }
 
   function dropOn(e: DragEvent, dir: string) {
-    const moved = e.dataTransfer?.getData('application/x-texloom-path')
+    const moved = e.dataTransfer?.getData('application/x-texloom-paths')
     if (moved) {
-      if (moved === dir || dir.startsWith(moved + '/') || parent(moved) === dir) return
-      const to = join(dir, base(moved))
-      if (exists(r, to)) return alert(t('{{path}} already exists.', { path: to }))
-      movePath(r, moved, to)
-      if (current === moved) current = to
+      let paths: unknown
+      try { paths = JSON.parse(moved) } catch { return }
+      if (Array.isArray(paths)) moveInto(paths.filter((p): p is string => typeof p === 'string'), dir)
       return
     }
     // directories can only be read from these, and only during the drop event itself
@@ -241,10 +283,58 @@ export function createFileTree(r: Replica, writable: boolean, onOpen: (path: str
     if (!q || q === path) return
     if (isDir && q.startsWith(path + '/')) return alert(t('A folder can’t be moved into itself.'))
     if (exists(r, q)) return alert(t('{{path}} already exists.', { path: q }))
-    movePath(r, path, q)
-    if (current === path) current = q
-    else if (current?.startsWith(path + '/')) current = q + current.slice(path.length)
-    if (folder === path) folder = q
+    move([[path, q]])
+  }
+
+  /** Move files and folders; the open file and the folder new things go into follow them. */
+  function move(pairs: [string, string][]) {
+    const was = current
+    let now = current
+    moving = true
+    try {
+      for (const [a, b] of pairs) {
+        movePath(r, a, b)
+        if (now === a) now = b
+        else if (now?.startsWith(a + '/')) now = b + now.slice(a.length)
+        if (folder === a || folder.startsWith(a + '/')) folder = b + folder.slice(a.length)
+      }
+    } finally { moving = false }
+    if (now !== was) openFile(now); else render()
+  }
+
+  /** Move these into `dir`, keeping their names. Ones already there, or a folder into itself, stay where they are. */
+  function moveInto(paths: string[], dir: string) {
+    const pairs: [string, string][] = [], clash: string[] = []
+    for (const p of paths) {
+      if (!exists(r, p) || parent(p) === dir || p === dir || dir.startsWith(p + '/')) continue
+      const to = join(dir, base(p))
+      if (exists(r, to) || pairs.some(([, b]) => b === to)) clash.push(to)
+      else pairs.push([p, to])
+    }
+    picked.clear()
+    move(pairs)
+    if (clash.length === 1) alert(t('{{path}} already exists.', { path: clash[0] }))
+    else if (clash.length) alert(t('These weren’t moved, because something of the same name is already there:\n\n{{paths}}', { paths: clash.join('\n') }))
+  }
+
+  async function moveTo() {
+    const top = pickedTop()
+    const dir = await askText(tn(top.length, 'Move {{n}} item to the folder (empty for the top of the project):', 'Move {{n}} items to the folder (empty for the top of the project):'), folder)
+    if (dir === null) return
+    const p = dir.trim() ? cleanPath(dir) : '' // empty: the top of the project
+    if (p === null) { alert(t('That isn’t a valid path. Use letters, numbers, - _ . and / between folders.')); return }
+    if (p && (r.files.has(p) || r.bin.has(p))) { alert(t('{{path}} is a file, not a folder.', { path: p })); return }
+    if (p && !exists(r, p)) newFolder(r, p)
+    moveInto(top, p)
+  }
+
+  function removePicked() {
+    const top = pickedTop()
+    if (!confirm(tn(top.length, 'Delete {{n}} item? (It stays in history.)', 'Delete {{n}} items? (They stay in history.)'))) return
+    r.doc.transact(() => { for (const p of top) deletePath(r, p) })
+    if (top.some((p) => folder === p || folder.startsWith(p + '/'))) folder = ''
+    picked.clear()
+    render()
   }
 
   function remove(path: string, isDir: boolean) {

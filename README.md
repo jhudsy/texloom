@@ -247,8 +247,9 @@ project's `\newcommand`, `\def` and `\DeclareMathOperator` macros (Settings turn
   and suggestions: reply, resolve, accept, reject) and **History** (versions, compare, restore, "who wrote this").
   A project always opens on the PDF.
 - **Files:** the tree has folders. **New** (file, folder, reference, import) and **Upload** work in the selected folder,
-  you can drag to move, and dropping files or whole folders from your computer onto a folder uploads them
-  there (you're asked first if files would be replaced, or if it's a very large amount).
+  you can drag to move (Ctrl/⌘-click or Shift-click selects several, to drag, move or delete together), and dropping
+  files or whole folders from your computer onto a folder uploads them there (you're asked first if files would be
+  replaced, or if it's a very large amount).
 - **Panes:** drag the dividers between the file list, the editor and the PDF/assistant
   panel; ☰ and ▥ hide the side panes.
 - **Symbols:** the **Ω** tab beside Files, Search and Outline (⌘⌥S / Ctrl+Alt+S from the editor) holds mathematical

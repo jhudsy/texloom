@@ -106,6 +106,7 @@ aside .tools button { flex: 1; justify-content: center; white-space: nowrap; }
 .files li { display: flex; align-items: center; gap: 6px; padding: 3px 10px; cursor: pointer; white-space: nowrap; }
 .files li:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); }
 .files li.active { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.files li.picked { background: color-mix(in srgb, var(--accent) 30%, transparent); }
 .files .icon { width: 1.3em; flex: none; color: var(--muted); text-align: center; line-height: 1; }
 .files li.dir .icon { width: 18px; }
 .files .icon.tri::before { content: ''; display: inline-block; border-style: solid; border-width: 6px 0 6px 10px; border-color: transparent transparent transparent currentColor; vertical-align: middle; }

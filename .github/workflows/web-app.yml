@@ -91,6 +91,9 @@ jobs:
       - name: "History: automatic versions open to what they held, none saved the same as the newest (typed and deleted; two people's clocks apart), any two compared, changed words marked"
         if: (success() || failure()) && steps.chromium.outcome == 'success'
         run: uv run --extra server --with playwright python scripts/check_web_history.py
+      - name: "The file list: several files and folders selected (Ctrl/⌘-click, Shift-click), dragged into a folder together, moved and deleted from the menu"
+        if: (success() || failure()) && steps.chromium.outcome == 'success'
+        run: uv run --extra server --with playwright python scripts/check_web_filetree.py
       - name: The arXiv / journal download's dialog and the keyboard shortcuts list
         if: (success() || failure()) && steps.chromium.outcome == 'success'
         run: uv run --extra server --with playwright python scripts/check_web_dialogs.py
