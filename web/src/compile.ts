@@ -151,6 +151,10 @@ export function projectEngine(meta: { get(key: string): unknown }, files: Map<st
   return (meta.get('engine') as string | undefined) || defaultEngine(files, main)
 }
 
+/** A test of which engine is running: \ifxetex, \ifluatex, \iftutex, \ifPDFTeX and the like, iftex's \RequireXeTeX
+ *  and so on, LaTeX3's \sys_if_engine_…, \ifdefined\XeTeXversion or \directlua. */
+const ENGINE_TEST = /\\(?:if(?:xetex|luatex|tutex|pdftex|XeTeX|LuaTeX|PDFTeX|TUTeX)\b|Require(?:XeTeX|LuaTeX|TUTeX|PDFTeX)\b|sys_if_engine_|ifdefined\s*\\(?:XeTeXversion|directlua|luatexversion)\b|IfXeTeX|IfLuaTeX)/
+
 /** The engine for `main` when the project hasn't chosen one: the one its magic comment names, else from the files it
  *  uses (not another document's in the project: slides with fontspec don't make the paper beside them XeLaTeX).
  *  ctex, xeCJK, fontspec, polyglossia and unicode-math can't work on pdfLaTeX, where they stop with an error that
@@ -160,7 +164,12 @@ export function defaultEngine(files: Map<string, string | Uint8Array>, main: str
   const text = files.get(main)
   const named = typeof text === 'string' ? namedEngine(text) : null
   if (named) return named
-  const asked = requestedFiles(new Map(usedFiles(files, main).flatMap((p) => { const v = files.get(p); return v === undefined ? [] : [[p, v] as const] })))
+  // a file that tests the engine works on any of them: what it loads for one (acmart.cls: unicode-math on XeTeX and
+  // LuaTeX only) doesn't choose
+  const asked = requestedFiles(new Map(usedFiles(files, main).flatMap((p) => {
+    const v = files.get(p)
+    return v === undefined || (typeof v === 'string' && ENGINE_TEST.test(stripComments(v))) ? [] : [[p, v] as const]
+  })))
   if (asked.some((n) => /^(?:markdown|luacode|luatexja(?:-fontspec)?|ltj(?:s?article|book|report))\.(?:cls|sty)$/.test(n))) return 'lualatex'
   return asked.some((n) => /^(?:ctex(?:art|rep|book|beamer)?|xeCJK|fontspec|polyglossia|unicode-math)\.(?:cls|sty)$/.test(n)) ? 'xelatex' : 'pdflatex'
 }

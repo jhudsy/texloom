@@ -123,6 +123,11 @@ eq('blank lines stay (paragraphs)', strip('a\n\n% c\n\nb'), 'a\n\n\nb')
   eq('engine: unicode-math', one('\\usepackage{amsmath,unicode-math}'), 'xelatex')
   eq('engine: luatexja', one('\\usepackage{luatexja-fontspec}'), 'lualatex')
   eq('engine: babel alone stays pdfLaTeX', one('\\usepackage[english]{babel}'), 'pdflatex')
+  const acm = new Map([['m.tex', '\\documentclass{acmart}\n\\begin{document}\nx\n\\end{document}\n'],
+    ['acmart.cls', '\\ifxetex\n  \\RequirePackage{unicode-math}\n\\else\n  \\RequirePackage{libertine}\n\\fi\n']])
+  eq('engine: a class that loads unicode-math only on XeTeX (acmart) stays pdfLaTeX', defaultEngine(acm, 'm.tex'), 'pdflatex')
+  eq('engine: a .sty that tests for LuaTeX doesn’t choose it', defaultEngine(new Map([['m.tex', doc('\\usepackage{mine}')],
+    ['mine.sty', '\\RequirePackage{iftex}\\ifluatex\\RequirePackage{luacode}\\fi']]), 'm.tex'), 'pdflatex')
   // `% !TeX program = …`: an engine by name, nothing more; the project's own choice (r.meta) is checked before this.
   const named = (first, body = '') => defaultEngine(new Map([['m.tex', first + '\n' + doc(body)]]), 'm.tex')
   eq('engine: named in a magic comment', named('% !TeX program = xelatex'), 'xelatex')
