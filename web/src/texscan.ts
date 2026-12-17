@@ -14,6 +14,90 @@ export const COMMENT = /(?<=(?:^|[^\\])(?:\\\\)*)%[^\n]*/gm
 /** The text without comments (offsets change). */
 export const stripComments = (t: string) => t.replace(COMMENT, '')
 
+/** The inside of the balanced {…} that starts at `s[i]`, and where it ends; null if there's none (or it's huge). */
+function braced(s: string, i: number): [string, number] | null {
+  if (s[i] !== '{') return null
+  let depth = 0
+  for (let j = i; j < s.length && j < i + 20000; j++) {
+    if (s[j] === '\\') { j++; continue }
+    if (s[j] === '{') depth++
+    else if (s[j] === '}' && --depth === 0) return [s.slice(i + 1, j), j + 1]
+  }
+  return null
+}
+
+const DEFINE = /\\(newcommand|renewcommand|providecommand|DeclareRobustCommand|newrobustcmd|renewrobustcmd|NewDocumentCommand|RenewDocumentCommand|ProvideDocumentCommand|DeclareDocumentCommand|NewExpandableDocumentCommand|def|gdef|edef|xdef)\*?\s*(?:\{\s*\\([a-zA-Z@]+)\s*\}|\\([a-zA-Z@]+))\s*/g
+
+/** The macros these texts define that take no arguments (\newcommand{\tool}{TeXLoom}, \def\tool{…},
+ *  \NewDocumentCommand{\tool}{}{…}), by name: what a title can be written with. Later definitions win,
+ *  except \providecommand's. */
+export function simpleMacros(texts: string[]): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const text of texts) {
+    const s = stripComments(text)
+    for (const m of s.matchAll(DEFINE)) {
+      const kind = m[1], name = m[2] ?? m[3]
+      let i = m.index + m[0].length
+      if (kind.endsWith('DocumentCommand')) { // \NewDocumentCommand{\x}{<argument spec>}{<body>}: none
+        const spec = braced(s, i)
+        if (!spec || spec[0].trim()) continue
+        i = spec[1]
+        while (/\s/.test(s[i] ?? '')) i++
+      } else if (s[i] === '[') { // [n]: arguments, unless it's [0]
+        const n = /^\[\s*0\s*\]\s*/.exec(s.slice(i, i + 20))
+        if (!n) continue
+        i += n[0].length
+      }
+      const body = braced(s, i) // (\def\x#1{…}: no brace here, so not taken)
+      if (!body || (kind === 'providecommand' && out.has(name))) continue
+      out.set(name, body[0])
+    }
+  }
+  return out
+}
+
+/** The document's title as plain text, from \title{…}: its own macros (from `more`, the other files it uses,
+ *  asked for only if needed) written out, other commands left out. */
+export function latexTitle(src: string, more: () => string[] = () => []): string | undefined {
+  const text = stripComments(src)
+  const m = /\\title\s*(?:\[[^\]]*\]\s*)?(?=\{)/.exec(text)
+  const got = m && braced(text, m.index + m[0].length)
+  if (!got) return undefined
+  let t = got[0]
+  const used = [...t.matchAll(/\\([a-zA-Z@]+)/g)].map((x) => x[1])
+  if (used.some((n) => !TEXT_COMMANDS.has(n))) {
+    const defs = simpleMacros([...more(), src])
+    for (let round = 0; round < 10 && t.length < 4000; round++) { // macros in macros, never for ever
+      let changed = false
+      t = t.replace(/\\([a-zA-Z@]+)(?:\s*\{\s*\})?/g, (all, name: string) => {
+        const body = defs.get(name)
+        if (body === undefined) return all
+        changed = true
+        return body
+      })
+      if (!changed) break
+    }
+  }
+  for (let d; (d = /\\(?:thanks|footnote)\s*(?=\{)/.exec(t));) { // a note on the title isn't part of it
+    const note = braced(t, d.index + d[0].length)
+    t = t.slice(0, d.index) + (note ? t.slice(note[1]) : t.slice(d.index + d[0].length + 1))
+  }
+  t = t
+    .replace(/\\xspace\b/g, '')
+    .replace(/\\\\/g, ' ')
+    .replace(/\\([&%#$_])/g, '$1')
+    .replace(/\\(La)?TeX\b\s*(\{\s*\})?/g, (_all, la) => (la ? 'LaTeX' : 'TeX'))
+    .replace(/\\[ ,;:!]/g, ' ')
+    .replace(/\\[a-zA-Z@]+\*?\s*/g, '')
+    .replace(/[{}~]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return t ? t.slice(0, 120) : undefined
+}
+/** Commands a title uses for their text alone: no need to look for the document's macros. */
+const TEXT_COMMANDS = new Set(['textbf', 'textit', 'emph', 'textsc', 'texttt', 'textsf', 'textrm', 'textsl', 'mbox',
+  'thanks', 'footnote', 'and', 'xspace', 'LaTeX', 'TeX', 'newline', 'linebreak'])
+
 /** Whether the text loads biblatex: by \usepackage or \RequirePackage, with options or in a list
  *  of packages (biblatex-chicago and the like load it too). Not in a comment. */
 export const usesBiblatex = (t: string) =>

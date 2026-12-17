@@ -1,10 +1,10 @@
 // Checks web/src/submission.ts, the arXiv / journal .zip: which files go in, comment stripping,
 // merging into one .tex, and the main file's folder becoming the top level. And the engine a document compiles with
 // when none is chosen (src/compile.ts defaultEngine), from the files it uses. And which documents load biblatex
-// (src/texscan.ts usesBiblatex: compiling runs biber for them).
+// (src/texscan.ts usesBiblatex: compiling runs biber for them). And the title the project list shows (latexTitle).
 import { load, report } from './lib.mjs'
 
-const [{ submission, needsBbl, stripTexComments }, { defaultEngine }, { usesBiblatex }] = await load('src/submission.ts', 'src/compile.ts', 'src/texscan.ts')
+const [{ submission, needsBbl, stripTexComments }, { defaultEngine }, { usesBiblatex, latexTitle }] = await load('src/submission.ts', 'src/compile.ts', 'src/texscan.ts')
 
 const bad = []
 const eq = (what, got, want) => { if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(`${what}:\n  got  ${JSON.stringify(got)}\n  want ${JSON.stringify(want)}`) }
@@ -26,6 +26,26 @@ const zipped = (files, main, bbl = null, opts = keep) => submission(new Map(Obje
     ['\\usepackage{biblatexx}', false],
   ]
   for (const [text, want] of cases) eq(`biblatex in ${JSON.stringify(text)}`, usesBiblatex(text), want)
+}
+
+// ---- the title the project list shows ----
+{
+  const macros = '\\newcommand{\\benchmark}{RelBench\\xspace}\n\\newcommand{\\relationmining}{Relation Mining}\n\\newcommand{\\taskname}{Incremental \\relationmining}\n'
+  const title = (src, more = []) => latexTitle(src, () => more)
+  eq('title: the document’s macros, in another file, one inside another',
+    title('\\input{macros}\n\\title{\\benchmark{}: A benchmark for \\taskname{}}', [macros]), 'RelBench: A benchmark for Incremental Relation Mining')
+  eq('title: macros in the main file', title(macros + '\\title{\\benchmark: A benchmark}'), 'RelBench: A benchmark')
+  eq('title: \\def and \\NewDocumentCommand', title('\\def\\tool{TeXLoom}\\NewDocumentCommand{\\web}{}{in the browser}\n\\title{\\tool{} \\web}'), 'TeXLoom in the browser')
+  eq('title: [0] is no arguments', title('\\newcommand\\x[0]{Ex}\\title{\\x}'), 'Ex')
+  eq('title: a macro with arguments isn’t written out', title('\\newcommand{\\f}[1]{F#1}\\title{\\f{x} Study}'), 'x Study')
+  eq('title: \\providecommand doesn’t replace', title('\\newcommand{\\n}{One}\\providecommand{\\n}{Two}\\title{\\n}'), 'One')
+  eq('title: one that names itself stops', typeof title('\\newcommand{\\loop}{a \\loop}\\title{\\loop}'), 'string')
+  eq('title: a note on it left out', title('\\title{A Study\\thanks{Funded by {X}.}}'), 'A Study')
+  eq('title: a commented-out one skipped', title('% \\title{Old}\n\\title{New}'), 'New')
+  eq('title: braces inside braces', title('\\title{\\textbf{\\emph{Deep}} title}'), 'Deep title')
+  eq('title: escaped characters', title('\\title{Cats \\& Dogs: 50\\% of \\LaTeX{} users}'), 'Cats & Dogs: 50% of LaTeX users')
+  eq('title: a short title in brackets', title('\\title[Short]{The Long One}'), 'The Long One')
+  eq('title: none', title('\\begin{document}'), undefined)
 }
 
 // ---- which files go in ----

@@ -253,7 +253,7 @@ export async function importEntries(r: Replica, entries: Record<string, Uint8Arr
     r.meta.set('seeded', true)
     // name an unnamed project after the document's title
     const main = r.meta.get('main'), name = r.meta.get('name')
-    const title = main && texts.has(main) ? latexTitle(texts.get(main)!) : undefined
+    const title = main && texts.has(main) ? latexTitle(texts.get(main)!, () => [...texts.values()]) : undefined
     if (title && (!name || name === 'Untitled project')) r.meta.set('name', title.slice(0, 120))
   })
   return { added: files.length, skipped }

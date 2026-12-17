@@ -187,17 +187,7 @@ export function whoIn(createdBy: string | undefined, people: string[] | undefine
   return { owner: createdBy && createdBy !== me ? createdBy : undefined, shared: (people ?? []).filter((p) => p !== me && p !== createdBy) }
 }
 
-export function latexTitle(src: string): string | undefined {
-  const m = /\\title\s*(?:\[[^\]]*\])?\s*\{((?:[^{}]|\{[^{}]*\})*)\}/.exec(src)
-  if (!m) return undefined
-  const t = m[1]
-    .replace(/\\\\/g, ' ')
-    .replace(/\\[a-zA-Z]+\*?\s*/g, '')
-    .replace(/[{}~]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-  return t ? t.slice(0, 120) : undefined
-}
+export { latexTitle } from './texscan'
 
 export function whenOpened(at: number): string {
   const d = new Date(at), now = new Date()

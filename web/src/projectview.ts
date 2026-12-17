@@ -18,6 +18,7 @@ import { icon } from './icons'
 import { t, tn, tNodes, locale } from './i18n'
 import { fileBase, mainFile, projectZip } from './projectfiles'
 import { submissionDialog } from './submitdialog'
+import { usedFiles } from './submission'
 import { keepLF } from './lineends'
 import { createFileTree } from './filetree'
 import { menuItems, openContextMenu, type MenuItem } from './contextmenu'
@@ -757,7 +758,11 @@ export async function openProject(keys: Keys, server: string) {
     summaryTimer = setTimeout(() => {
       if (removing) return
       const main = mainFile(r)
-      projects.update(keys.project, { docTitle: main ? latexTitle(r.files.get(main)!.toString()) : undefined, files: r.files.size + r.bin.size })
+      const others = () => { // the files it uses, for macros the title is written with (only if it has some)
+        const texts = new Map([...r.files.entries()].map(([p, t]) => [p, t.toString()]))
+        return usedFiles(texts, main!).filter((p) => p !== main).map((p) => texts.get(p) ?? '')
+      }
+      projects.update(keys.project, { docTitle: main ? latexTitle(r.files.get(main)!.toString(), others) : undefined, files: r.files.size + r.bin.size })
     }, 1500)
   }
   r.files.observeDeep(summarize); r.bin.observe(summarize); summarize()
