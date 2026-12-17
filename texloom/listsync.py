@@ -135,11 +135,25 @@ def empty() -> dict:
     return {"v": 1, "projects": {}, "gone": {}}
 
 
+def _link_params(f: str) -> dict:
+    return parse_qs(f.lstrip("#"))
+
+
+def _owner_link(f: str) -> bool:
+    """The owner's link (w=, its signing key), from the fragment alone."""
+    return bool(_link_params(f).get("w"))
+
+
+def _link_key(f: str) -> str | None:
+    return (_link_params(f).get("k") or [None])[0]
+
+
 def merge(a: dict, b: dict) -> dict:
     """Two lists as one, the same whichever way round. The most recently opened copy of an entry
-    wins, except that an edit link is never replaced by a read-only one, and the dates keep the
-    earliest creation and the latest change; removed projects stay removed unless they were opened
-    again afterwards."""
+    wins, except that a link is never replaced by one giving less (an edit link by a read-only one,
+    the owner's by another of the same project's keys) unless the project was removed in between,
+    and the dates keep the earliest creation and the latest change; removed projects stay removed
+    unless they were opened again afterwards."""
     out = empty()
     for doc in (a, b):
         for p, when in doc.get("gone", {}).items():
@@ -149,7 +163,10 @@ def merge(a: dict, b: dict) -> dict:
         if x and y:
             new, old = (x, y) if (x.get("at", 0), _canon(x)) >= (y.get("at", 0), _canon(y)) else (y, x)
             e = {**old, **{k: v for k, v in new.items() if v not in (None, "")}}
-            if old.get("w") and not new.get("w"):
+            kept = old.get("at", 0) > out["gone"].get(p, 0)  # (keys from before a removal stay forgotten)
+            if kept and old.get("w") and not new.get("w"):
+                e["f"], e["w"] = old["f"], True
+            if kept and _owner_link(old.get("f", "")) and not _owner_link(e["f"]) and _link_key(old.get("f", "")) == _link_key(e["f"]):
                 e["f"], e["w"] = old["f"], True
             if x.get("c") and y.get("c"):
                 e["c"] = min(x["c"], y["c"])

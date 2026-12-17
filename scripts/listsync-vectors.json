@@ -6,7 +6,7 @@
    "seq": 7,
    "data": "ZW5jcnlwdGVkIGJ5dGVzIAD_",
    "signature": "Mhfffj9ymKBqLLIzkjxjtIGGqqGJle_Jc-3UxpOX2E4eJ44Nnu6JLkyeaomiT5wz6B6sOCQQXx-7XIvhqZe2DQ",
-   "ciphertext": "kcKl2az-18yLaNHa7BrmhIipPqBVTSntCtcZyXI8UdQlQyjm_ymqU-_WAf7OJNIonH9AkJG-",
+   "ciphertext": "-2xkBuk_TawmdRyjGr9LOrqLkRFqsD10gIftrX82uxRiJvlE9q7wT06G5DyAaYj2bXbfMdfU",
    "plain": "{\"v\":1,\"note\":\"déjà vu\"}",
    "link": "https://example.org/#sync=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
   },
@@ -16,7 +16,7 @@
    "seq": 7,
    "data": "ZW5jcnlwdGVkIGJ5dGVzIAD_",
    "signature": "J1ku7E7WW-gFQlwPeTbinTvWFngJW8f7u-ALt7kwrOVgvOdlB0voBr60YGxv6P9xg_TtFvLUsJkJdwWvbgsvBg",
-   "ciphertext": "ALJfS3I0eW_xSG1U0-sV_NLstFYhD0610e-cM8Mhky8kd156kDIWZn5mrmqNrJCVlCn3YCVb",
+   "ciphertext": "1xC8KOn4NRfoDzk7wLw2j9p3GJG12RTsrRRMrTgl24TEawbpYukTY9Rlsg23JoQSqoXeX6PF",
    "plain": "{\"v\":1,\"note\":\"déjà vu\"}",
    "link": "https://example.org/#sync=__________________________________________8"
   }
@@ -162,6 +162,120 @@
     "gone": {}
    },
    "merged": "{\"gone\":{},\"projects\":{\"a\":{\"at\":9,\"f\":\"p=a&k=1&w=x\",\"n\":\"A\",\"w\":true}},\"v\":1}"
+  },
+  {
+   "what": "the owner's link is kept over a newer edit link to the same keys",
+   "a": {
+    "v": 1,
+    "projects": {
+     "a": {
+      "f": "p=a&k=1&w=S",
+      "n": "A",
+      "at": 5,
+      "w": true
+     }
+    },
+    "gone": {}
+   },
+   "b": {
+    "v": 1,
+    "projects": {
+     "a": {
+      "f": "p=a&k=1&m=M&g=G&n=Bo",
+      "n": "A",
+      "at": 9,
+      "w": true
+     }
+    },
+    "gone": {}
+   },
+   "merged": "{\"gone\":{},\"projects\":{\"a\":{\"at\":9,\"f\":\"p=a&k=1&w=S\",\"n\":\"A\",\"w\":true}},\"v\":1}"
+  },
+  {
+   "what": "a newer owner's link replaces an edit link",
+   "a": {
+    "v": 1,
+    "projects": {
+     "a": {
+      "f": "p=a&k=1&m=M&g=G&n=Bo",
+      "n": "A",
+      "at": 5,
+      "w": true
+     }
+    },
+    "gone": {}
+   },
+   "b": {
+    "v": 1,
+    "projects": {
+     "a": {
+      "f": "p=a&k=1&w=S",
+      "n": "A",
+      "at": 9,
+      "w": true
+     }
+    },
+    "gone": {}
+   },
+   "merged": "{\"gone\":{},\"projects\":{\"a\":{\"at\":9,\"f\":\"p=a&k=1&w=S\",\"n\":\"A\",\"w\":true}},\"v\":1}"
+  },
+  {
+   "what": "the owner's link isn't kept over other keys for the project",
+   "a": {
+    "v": 1,
+    "projects": {
+     "a": {
+      "f": "p=a&k=1&w=S",
+      "n": "A",
+      "at": 5,
+      "w": true
+     }
+    },
+    "gone": {}
+   },
+   "b": {
+    "v": 1,
+    "projects": {
+     "a": {
+      "f": "p=a&k=2&m=M&g=G&n=Bo",
+      "n": "A",
+      "at": 9,
+      "w": true
+     }
+    },
+    "gone": {}
+   },
+   "merged": "{\"gone\":{},\"projects\":{\"a\":{\"at\":9,\"f\":\"p=a&k=2&m=M&g=G&n=Bo\",\"n\":\"A\",\"w\":true}},\"v\":1}"
+  },
+  {
+   "what": "keys from before a removal aren't brought back by an older copy",
+   "a": {
+    "v": 1,
+    "projects": {
+     "a": {
+      "f": "p=a&k=1&w=S",
+      "n": "A",
+      "at": 5,
+      "w": true
+     }
+    },
+    "gone": {}
+   },
+   "b": {
+    "v": 1,
+    "projects": {
+     "a": {
+      "f": "p=a&k=1",
+      "n": "A",
+      "at": 9,
+      "w": false
+     }
+    },
+    "gone": {
+     "a": 6
+    }
+   },
+   "merged": "{\"gone\":{\"a\":6},\"projects\":{\"a\":{\"at\":9,\"f\":\"p=a&k=1\",\"n\":\"A\",\"w\":false}},\"v\":1}"
   },
   {
    "what": "empty values don't replace real ones",
