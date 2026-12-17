@@ -3,7 +3,7 @@
 // tex-assets/ directory). The browser caches them in IndexedDB per site, so they
 // are downloaded once and shared by every project.
 import type { BusyTexRunner } from 'texlyre-busytex'
-import { stripComments } from './texscan'
+import { stripComments, usesBiblatex } from './texscan'
 import { compileOrder, externalDocuments } from './xr'
 import { usedFiles } from './submission'
 import { quiet } from './quiet'
@@ -146,22 +146,23 @@ const ENGINE_NAMES = new Map<string, 'lualatex' | 'xelatex' | 'pdflatex'>([ // (
   ['lualatex', 'lualatex'], ['luatex', 'lualatex'], ['luahblatex', 'lualatex'],
 ])
 
-/** The engine for `main` when the project hasn't chosen one: the one its magic comment names, else from the files it
- *  uses (not another document's in the project: slides with fontspec don't make the paper beside them XeLaTeX).
- *  ctex, xeCJK and fontspec can't work on pdfLaTeX, where they stop with an error that doesn't say what to do;
- *  markdown and luacode need Lua (on pdfLaTeX markdown would run Lua through shell escape, which no engine here has). */
 /** The engine this project compiles with: the one chosen in its settings, else what its main file needs. */
 export function projectEngine(meta: { get(key: string): unknown }, files: Map<string, string | Uint8Array>, main: string): string {
   return (meta.get('engine') as string | undefined) || defaultEngine(files, main)
 }
 
+/** The engine for `main` when the project hasn't chosen one: the one its magic comment names, else from the files it
+ *  uses (not another document's in the project: slides with fontspec don't make the paper beside them XeLaTeX).
+ *  ctex, xeCJK, fontspec, polyglossia and unicode-math can't work on pdfLaTeX, where they stop with an error that
+ *  doesn't say what to do; markdown, luacode and luatexja need Lua (on pdfLaTeX markdown would run Lua through shell
+ *  escape, which no engine here has). */
 export function defaultEngine(files: Map<string, string | Uint8Array>, main: string): 'lualatex' | 'xelatex' | 'pdflatex' {
   const text = files.get(main)
   const named = typeof text === 'string' ? namedEngine(text) : null
   if (named) return named
   const asked = requestedFiles(new Map(usedFiles(files, main).flatMap((p) => { const v = files.get(p); return v === undefined ? [] : [[p, v] as const] })))
-  if (asked.some((n) => /^(?:markdown|luacode)\.sty$/.test(n))) return 'lualatex'
-  return asked.some((n) => /^(?:ctex(?:art|rep|book|beamer)?|xeCJK|fontspec)\.(?:cls|sty)$/.test(n)) ? 'xelatex' : 'pdflatex'
+  if (asked.some((n) => /^(?:markdown|luacode|luatexja(?:-fontspec)?|ltj(?:s?article|book|report))\.(?:cls|sty)$/.test(n))) return 'lualatex'
+  return asked.some((n) => /^(?:ctex(?:art|rep|book|beamer)?|xeCJK|fontspec|polyglossia|unicode-math)\.(?:cls|sty)$/.test(n)) ? 'xelatex' : 'pdflatex'
 }
 
 /** The one optional bundle this project needs. */
@@ -349,9 +350,9 @@ async function compiling(
     let biber = false, bibtex = false
     const bib = opts.bib ?? 'auto'
     if (bib === 'auto') {
-      const usesBiblatex = /\\usepackage(\[[^\]]{0,300}\])?\{biblatex\}/.test(all)
-      biber = usesBiblatex && !/backend\s*=\s*bibtex/.test(all)
-      bibtex = !biber && /\\bibliography\{/.test(all)
+      const biblatex = usesBiblatex(all), text = stripComments(all)
+      biber = biblatex && !/backend\s*=\s*bibtex/.test(text)
+      bibtex = !biber && (biblatex || /\\bibliography\s*\{/.test(text)) // biblatex's backend=bibtex: \addbibresource
     } else {
       biber = bib === 'biber'
       bibtex = bib === 'bibtex'

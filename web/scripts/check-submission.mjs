@@ -1,15 +1,32 @@
 // Checks web/src/submission.ts, the arXiv / journal .zip: which files go in, comment stripping,
 // merging into one .tex, and the main file's folder becoming the top level. And the engine a document compiles with
-// when none is chosen (src/compile.ts defaultEngine), from the files it uses.
+// when none is chosen (src/compile.ts defaultEngine), from the files it uses. And which documents load biblatex
+// (src/texscan.ts usesBiblatex: compiling runs biber for them).
 import { load, report } from './lib.mjs'
 
-const [{ submission, needsBbl, stripTexComments }, { defaultEngine }] = await load('src/submission.ts', 'src/compile.ts')
+const [{ submission, needsBbl, stripTexComments }, { defaultEngine }, { usesBiblatex }] = await load('src/submission.ts', 'src/compile.ts', 'src/texscan.ts')
 
 const bad = []
 const eq = (what, got, want) => { if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(`${what}:\n  got  ${JSON.stringify(got)}\n  want ${JSON.stringify(want)}`) }
 const bin = new Uint8Array([1])
 const keep = { stripComments: false, oneFile: false }
 const zipped = (files, main, bbl = null, opts = keep) => submission(new Map(Object.entries(files)), main, bbl, opts)
+
+// ---- which documents load biblatex ----
+{
+  const cases = [
+    ['\\usepackage{biblatex}', true],
+    ['\\usepackage[style=authoryear]{biblatex}', true],
+    ['\\RequirePackage[\n  datamodel=acmdatamodel,\n  style=acmauthoryear,\n  backend=biber\n  ]{biblatex}', true], // a JAIR / ACM preamble
+    ['\\usepackage [backend=biber] {biblatex}', true],
+    ['\\usepackage{csquotes,biblatex}', true],
+    ['\\usepackage{biblatex-chicago}', true],
+    ['% \\usepackage{biblatex}\n\\usepackage{natbib}', false],
+    ['\\usepackage{natbib}\n\\bibliography{refs}', false],
+    ['\\usepackage{biblatexx}', false],
+  ]
+  for (const [text, want] of cases) eq(`biblatex in ${JSON.stringify(text)}`, usesBiblatex(text), want)
+}
 
 // ---- which files go in ----
 {
@@ -101,6 +118,11 @@ eq('blank lines stay (paragraphs)', strip('a\n\n% c\n\nb'), 'a\n\n\nb')
   eq('engine: a package the document loads through its own .sty', defaultEngine(files, 'paper.tex'), 'lualatex')
   eq('engine: fontspec', defaultEngine(files, 'slides.tex'), 'xelatex')
   eq('engine: not from another document in the project', defaultEngine(files, 'plain.tex'), 'pdflatex')
+  const one = (pre) => defaultEngine(new Map([['m.tex', doc(pre)]]), 'm.tex')
+  eq('engine: polyglossia', one('\\usepackage{polyglossia}'), 'xelatex')
+  eq('engine: unicode-math', one('\\usepackage{amsmath,unicode-math}'), 'xelatex')
+  eq('engine: luatexja', one('\\usepackage{luatexja-fontspec}'), 'lualatex')
+  eq('engine: babel alone stays pdfLaTeX', one('\\usepackage[english]{babel}'), 'pdflatex')
   // `% !TeX program = …`: an engine by name, nothing more; the project's own choice (r.meta) is checked before this.
   const named = (first, body = '') => defaultEngine(new Map([['m.tex', first + '\n' + doc(body)]]), 'm.tex')
   eq('engine: named in a magic comment', named('% !TeX program = xelatex'), 'xelatex')

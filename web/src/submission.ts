@@ -2,7 +2,7 @@
 // its own commands), the compiled bibliography (.bbl) instead of the .bib, optionally without
 // comments and optionally merged into one .tex. Pure functions, checked by
 // scripts/check-submission.mjs; the dialog is in submitdialog.ts.
-import { latexOutput, stripComments } from './texscan'
+import { latexOutput, stripComments, usesBiblatex } from './texscan'
 
 export type Files = Map<string, string | Uint8Array>
 export interface Options { stripComments: boolean; oneFile: boolean }
@@ -199,7 +199,7 @@ export function submission(files: Files, main: string, bbl: string | null, opts:
   const used = new Set(usedList)
   const mainDir = dirOf(main)
   const bblPath = stem(main) + '.bbl'
-  const biblatex = usedList.some((p) => { const v = files.get(p); return typeof v === 'string' && /\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]{0,300}\]\s*)?\{[^}]*\bbiblatex\b/.test(stripComments(v)) })
+  const biblatex = usedList.some((p) => { const v = files.get(p); return typeof v === 'string' && usesBiblatex(v) })
   const into = new Set<string>()
   const out = new Map<string, string | Uint8Array>()
   for (const p of usedList) {

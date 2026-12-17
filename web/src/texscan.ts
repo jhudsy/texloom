@@ -14,6 +14,11 @@ export const COMMENT = /(?<=(?:^|[^\\])(?:\\\\)*)%[^\n]*/gm
 /** The text without comments (offsets change). */
 export const stripComments = (t: string) => t.replace(COMMENT, '')
 
+/** Whether the text loads biblatex: by \usepackage or \RequirePackage, with options or in a list
+ *  of packages (biblatex-chicago and the like load it too). Not in a comment. */
+export const usesBiblatex = (t: string) =>
+  /\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]{0,2000}\])?\s*\{[^}]{0,2000}\bbiblatex\b/.test(stripComments(t))
+
 /** Spans from each match of `open` to the next `close(match)`, in linear time: each closer is
  *  looked up once with indexOf, and when one is missing, later openers of that kind are
  *  skipped instead of rescanning to the end (crafted files full of unclosed "\\[" stay fast). */

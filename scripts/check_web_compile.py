@@ -5,7 +5,7 @@ the real engine (tex-assets/, deploy/patch-busytex.py "earlier files").
 After an ordinary edit one TeX run is enough. After edits that move numbers, citations and pages about, or that leave a
 kept file out of date (a package taken out that wrote to the .aux), the PDF reads exactly as one compiled from scratch,
 with nothing unresolved. An error still makes the PDF (TeX goes on, as on a computer), marked as having errors, and
-the compile after it is right again.
+the compile after it is right again. A bibliography is made however biblatex is loaded, with biber or BibTeX.
 
     cd web && npm run build && cd ..
     uv run --extra server --with playwright --with pypdf python scripts/check_web_compile.py
@@ -122,6 +122,16 @@ def main() -> None:
         same_as_fresh("biblatex: an ordinary edit, one TeX run, biber not run again", ["Edited."], runs=1)
         edit("A paper on topic 3", "Another title", "refs.bib")
         same_as_fresh("biblatex: an entry changed in the .bib", ["Another title"])
+
+        # biblatex however it's loaded (a journal's template: \RequirePackage, its options over several lines), and with
+        # BibTeX as its backend; \bibliography with a space before its brace
+        use(page, "pdflatex", {"main.tex": doc("\\RequirePackage[\n  style=authoryear,\n  backend=biber\n  ]{biblatex}\n\\addbibresource{refs.bib}",
+                                               BIBLATEX_BODY), "refs.bib": BIB})
+        same_as_fresh("biblatex by \\RequirePackage, options over several lines: biber makes the bibliography", ["A paper on topic 1"])
+        use(page, "pdflatex", {"main.tex": doc("\\usepackage[backend=bibtex]{biblatex}\n\\addbibresource{refs.bib}", BIBLATEX_BODY), "refs.bib": BIB})
+        same_as_fresh("biblatex with backend=bibtex: BibTeX makes the bibliography", ["A paper on topic 1"])
+        use(page, "pdflatex", {"main.tex": doc(NATBIB, BIBTEX_BODY.replace("\\bibliography{refs}", "\\bibliography {refs}")), "refs.bib": BIB})
+        same_as_fresh("\\bibliography {refs}, a space before the brace: BibTeX runs", ["A paper on topic 1"])
 
         # a bibliography that can't be made (biber finds no .bib): TeX runs on, so references settle, and its log is kept
         use(page, "pdflatex", {"main.tex": doc("\\usepackage{biblatex}\n\\addbibresource{missing.bib}", sections(4, " \\cite{ref1}") + "\\printbibliography")})

@@ -6,6 +6,7 @@ import { t, tn } from './i18n'
 import type { Status } from './integrationcard'
 import { approve, collections, connect, libraries, links, refresh, setLink, validLink, zoteroAccount, type Collection, type Library, type Link } from './zotero'
 import { cleanPath } from './projectfiles'
+import { usesBiblatex } from './texscan'
 
 const NEW_KEY = 'https://www.zotero.org/settings/keys/new'
 
@@ -101,9 +102,9 @@ function linkDialog(r: Replica, me: () => string, done: () => void) {
   if (!a) return
   const lib = h('select', { 'aria-label': t('Library') }) as HTMLSelectElement
   const coll = h('select', { 'aria-label': t('Collection'), disabled: true }) as HTMLSelectElement
-  const usesBiblatex = [...r.files.entries()].some(([p, f]) => p.endsWith('.tex') && /\\usepackage\s*(\[[^\]]{0,300}\])?\s*\{[^}]{0,200}\bbiblatex\b/.test(f.toString()))
+  const biblatex = [...r.files.entries()].some(([p, f]) => p.endsWith('.tex') && usesBiblatex(f.toString()))
   const format = h('select', { 'aria-label': t('Format') },
-    h('option', { value: 'biblatex', selected: usesBiblatex }, 'BibLaTeX'), h('option', { value: 'bibtex', selected: !usesBiblatex }, 'BibTeX')) as HTMLSelectElement
+    h('option', { value: 'biblatex', selected: biblatex }, 'BibLaTeX'), h('option', { value: 'bibtex', selected: !biblatex }, 'BibTeX')) as HTMLSelectElement
   const bibs = [...r.files.keys()].filter((p) => p.endsWith('.bib') && !links(r)[p]).sort()
   const file = h('input', { value: 'zotero.bib', list: 'zotero-bibs', 'aria-label': t('File') }) as HTMLInputElement
   const msg = h('p', { class: 'small', role: 'status' })
