@@ -146,12 +146,16 @@ def run(s: webcheck.Session, kind: str) -> None:
         p2.wait_for_selector("dialog.zlinkdlg", state="detached", timeout=15000)
         p2.wait_for_timeout(2500)
         d2.locator("button:has-text('Sync now')").click()
-        p2.wait_for_timeout(2500)
-        rf2 = r2.files(branch)
+        head = lambda: p2.evaluate("() => __texloom.r.meta.get('github')?.head")  # noqa: E731
+        for _ in range(150):  # until the push has landed and the project knows it (a slow machine takes more than seconds)
+            if branch in r2.branches and r2.files(branch).get("main.tex") == b"second project\n" and head() == r2.branches[branch]:
+                break
+            p2.wait_for_timeout(200)
+        rf2 = r2.files(branch) if branch in r2.branches else {}
         s.check(f"{kind}: {which}: the project goes up", rf2.get("main.tex") == b"second project\n" and rf2.get("b.tex") == b"bee\n"
                 and (which == "empty" or (rf2.get("extra.tex") == b"extra\n" and r2.files("main")["main.tex"] == b"on main\n")),
                 f"{rf2} | {d2.locator('.github').inner_text()}")
-        s.check(f"{kind}: {which}: in step", p2.evaluate("() => __texloom.r.meta.get('github').head") == r2.branches[branch])
+        s.check(f"{kind}: {which}: in step", head() == r2.branches.get(branch), f"{head()} {r2.branches}")
         p2.close()
     page.close()
 
