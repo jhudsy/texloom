@@ -470,7 +470,8 @@ How a folder copy (browser or app) takes in an edit made on disk:
   the sync, saying so. (Add `.texloom-browser/` to `.gitignore`, as `.texloom/`.)
 
 **With the TeXLoom app** (macOS, Windows, Linux): download it from the
-[releases page](https://github.com/jhudsy/texloom/releases/latest), or install it with
+[releases page](https://github.com/jhudsy/texloom/releases/latest) (on Windows also from the Microsoft Store, as
+[TeXLoom Desktop](https://apps.microsoft.com/detail/9p2f8cvp0p98), signed and kept up to date by the Store), or install it with
 `uv tool install 'texloom[app] @ git+https://github.com/jhudsy/texloom'` and run `texloom app`. It keeps all
 your project folders in sync from the menu bar or tray. It opens your project list if you already use one in a
 browser, turns a folder you have into a project (**New project from a folder…**), or joins one from a link
