@@ -1,7 +1,9 @@
 # Publishes the VS Code extension (editors/vscode) to the Visual Studio Marketplace and Open VSX
 # when a tag like vscode-v0.1.0 is pushed; the tag must match the version in its package.json.
-# Needs the repository secrets VSCE_PAT (a Marketplace token, scope Marketplace → Manage, for all
-# accessible organizations) and OVSX_PAT (an Open VSX token). The .vsix is attached to the run.
+# The Marketplace trusts this workflow (Trusted Publishing on the texloom publisher's page: repository
+# jhudsy/texloom, workflow vscode-extension.yml, no environment), so it signs in with GitHub's OIDC token
+# and no Marketplace token is stored; renaming this file breaks that. Open VSX needs the repository
+# secret OVSX_PAT (an Open VSX token). The .vsix is attached to the run.
 # Run by hand (Actions → VS Code extension → Run workflow) it only builds, unless "publish" is ticked;
 # a version a store already has is skipped there, so publishing again finishes what failed.
 name: VS Code extension
@@ -19,6 +21,9 @@ on:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write  # the OIDC token the Marketplace takes in place of a stored one
     env:
       PUBLISH: ${{ startsWith(github.ref, 'refs/tags/') || inputs.publish }}
     defaults:
@@ -28,7 +33,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
-          node-version: 20
+          node-version: 22  # vsce 4, for --oidc
       - run: npm ci
       - name: The tag matches the version
         if: startsWith(github.ref, 'refs/tags/')
@@ -42,9 +47,7 @@ jobs:
           path: editors/vscode/texloom.vsix
       - name: Visual Studio Marketplace
         if: env.PUBLISH == 'true'
-        run: npx vsce publish --packagePath texloom.vsix --skip-duplicate
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: npx vsce publish --oidc --packagePath texloom.vsix --skip-duplicate
       - name: Open VSX
         if: env.PUBLISH == 'true'
         run: |
