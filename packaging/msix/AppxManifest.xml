@@ -6,9 +6,8 @@
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
   xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
-  xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap uap3 desktop desktop6 rescap">
+  IgnorableNamespaces="uap uap3 desktop rescap">
 
   <Identity Name="NirOren.TeXLoomDesktop" Publisher="CN=B2F53252-3E19-4102-9A2E-F9B1BD2B9E4C"
             Version="{version}" ProcessorArchitecture="x64" />
@@ -17,11 +16,6 @@
     <DisplayName>TeXLoom Desktop</DisplayName>
     <PublisherDisplayName>Nir Oren</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
-    <!-- Writes go where the downloaded app's go (its settings in AppData, the login item in the
-         Startup folder, the texloom:// link in the registry): someone moving between the two keeps
-         them, and the command-line texloom sees the same settings (texloom/packaged.py). -->
-    <desktop6:FileSystemWriteVirtualization>disabled</desktop6:FileSystemWriteVirtualization>
-    <desktop6:RegistryWriteVirtualization>disabled</desktop6:RegistryWriteVirtualization>
   </Properties>
 
   <Dependencies>
@@ -47,12 +41,23 @@
             <desktop:ExecutionAlias Alias="texloom-desktop.exe" />
           </uap3:AppExecutionAlias>
         </uap3:Extension>
+        <!-- texloom:// links from the web app open this app, with the link as its argument -->
+        <uap3:Extension Category="windows.protocol">
+          <uap3:Protocol Name="texloom" Parameters="&quot;%1&quot;">
+            <uap:DisplayName>TeXLoom project link</uap:DisplayName>
+          </uap3:Protocol>
+        </uap3:Extension>
+        <!-- Starting at login, off until the person turns it on (Settings > Apps > Startup). Windows
+             passes it no arguments, so it runs a copy of TeXLoom.exe whose name tells the app to
+             start in the tray (packaging/make_msix.py, texloom/packaged.py). -->
+        <desktop:Extension Category="windows.startupTask" Executable="TeXLoom-startup.exe" EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask TaskId="TeXLoomAtLogin" Enabled="false" DisplayName="TeXLoom Desktop" />
+        </desktop:Extension>
       </Extensions>
     </Application>
   </Applications>
 
   <Capabilities>
     <rescap:Capability Name="runFullTrust" />
-    <rescap:Capability Name="unvirtualizedResources" />
   </Capabilities>
 </Package>

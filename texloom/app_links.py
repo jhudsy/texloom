@@ -14,7 +14,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from . import registry
-from .packaged import app_executable
+from .packaged import app_executable, from_store
 from .ui import ICON
 
 log = logging.getLogger("texloom")
@@ -50,7 +50,10 @@ def parse_url(url: str) -> tuple[str, ...] | None:
 
 
 def register_url_scheme() -> None:
-    """Make texloom:// links open this app (Windows and Linux; macOS uses the app bundle)."""
+    """Make texloom:// links open this app (Windows and Linux; macOS uses the app bundle, the Store's
+    TeXLoom Desktop its package)."""
+    if from_store():
+        return
     if getattr(sys, "frozen", False):
         cmd = [app_executable()]
     else:

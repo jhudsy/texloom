@@ -40,6 +40,7 @@ from .dialogs_share import JoinDialog, LinksDialog, ShareFolderDialog
 from .dialogs_tools import ConnectToolDialog, EditorDialog
 from .i18n import _, app_pref, ngettext, set_app_pref
 from .mac import DockFollowsWindows, menu_opens_where_clicked, nsapp
+from .packaged import started_at_login
 from .paths import use_tex_on_path
 from .ui import ICON, MAC, RED, TAGS_ROLE, Engine, Tints, attach, default_parent, describe, dot, in_background, open_path, project_name, shade, theme_icon, warn
 
@@ -586,7 +587,7 @@ class App(QtWidgets.QApplication):
 def main(argv: list[str] | None = None) -> None:
     use_tex_on_path()  # opened from the Finder, Dock or Start menu: TeX isn't on PATH otherwise
     argv = list(sys.argv[1:] if argv is None else argv)
-    hidden = "--hidden" in argv
+    hidden = "--hidden" in argv or started_at_login()  # (the Store's startup task passes no arguments)
     urls = [a for a in argv if a.startswith(f"{SCHEME}:")]
 
     # the name in the menu bar, and in "About TeXLoom": set before the application object, whose menus are made from it

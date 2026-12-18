@@ -8,7 +8,7 @@ import asyncio
 from pathlib import Path
 from urllib.parse import urlparse
 
-from PySide6 import QtGui, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import autostart, listsync
 from .cli import new_project
@@ -17,7 +17,7 @@ from .crypto import Keys
 from .folder import copy_project_files
 from .i18n import _, app_pref, lang_pref, set_app_pref, set_lang_pref
 from .locales import NAMES
-from .packaged import from_store
+from .packaged import STARTUP_SETTINGS, from_store
 from .paths import state_dir
 from .dialogs_share import CodeField, NameBox
 from .ui import AMBER, GREY, MAC, Dialog, Engine, known_server, note, program_what, project_name, red, server_choices, shade, slug, tint
@@ -212,7 +212,16 @@ class SettingsDialog(QtWidgets.QDialog):
         self.login.setChecked(autostart.status() != "off")
         self.login.setToolTip(_("Folders sync only while TeXLoom is running"))
         self.login.toggled.connect(self.set_autostart)
-        lay.addRow(_("Startup"), self.login)
+        if from_store():  # (its startup task is turned on in Windows' Settings, not by the app)
+            login = QtWidgets.QPushButton(_("Choose in Windows Settings…"))
+            login.clicked.connect(lambda: QtGui.QDesktopServices.openUrl(QtCore.QUrl(STARTUP_SETTINGS)))
+            login.setToolTip(_("Folders sync only while TeXLoom is running"))
+            box = QtWidgets.QVBoxLayout()
+            box.addWidget(note(_("To keep folders in sync, turn on TeXLoom Desktop in Settings › Apps › Startup: Windows then starts it when you log in.")))
+            box.addWidget(login, 0, QtCore.Qt.AlignLeft)
+            lay.addRow(_("Startup"), box)
+        else:
+            lay.addRow(_("Startup"), self.login)
         self.ask_quit = QtWidgets.QCheckBox(_("Ask before quitting, since folders then stop syncing"))
         self.ask_quit.setChecked(bool(app_pref("ask_before_quit", True)))
         self.ask_quit.setToolTip(_("Once TeXLoom quits, changes in your folders reach no one until it starts again"))

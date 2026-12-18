@@ -232,6 +232,8 @@ CATALOG: dict[str, str | tuple[str, str] | dict[str, str]] = {
     'Copy sync link': 'Copiar el enlace de sincronización',
     'Settings': 'Ajustes',
     'Start TeXLoom when I log in, so folders keep syncing': 'Iniciar TeXLoom al iniciar sesión, para que las carpetas sigan sincronizándose',
+    'Choose in Windows Settings…': 'Elegir en Configuración de Windows…',
+    'To keep folders in sync, turn on TeXLoom Desktop in Settings › Apps › Startup: Windows then starts it when you log in.': 'Para mantener las carpetas sincronizadas, activa TeXLoom Desktop en Configuración › Aplicaciones › Inicio: Windows lo abrirá al iniciar sesión.',
     'Startup': 'Inicio',
     'Automatic (the system’s language)': 'Automático (idioma del sistema)',
     'New project from a folder…': 'Nuevo proyecto a partir de una carpeta…',

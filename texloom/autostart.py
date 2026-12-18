@@ -1,5 +1,6 @@
 """Start `texloom start` at login: a launchd agent (macOS), a systemd user service (Linux),
-or a hidden script in the Startup folder (Windows). Output goes to a log file."""
+or a hidden script in the Startup folder (Windows). Output goes to a log file. The Store's
+TeXLoom Desktop has a startup task of its own instead, turned on in Windows' Settings."""
 
 from __future__ import annotations
 
@@ -9,6 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from . import packaged
 from .packaged import app_executable
 from .registry import config_dir
 
@@ -47,7 +49,7 @@ def refresh() -> None:
     """Windows: point an app's login item at this app when another copy made it (one since moved,
     or the downloaded app before the Store's), so the next login starts this one."""
     p = _win_script()
-    if sys.platform != "win32" or not getattr(sys, "frozen", False) or not p.exists():
+    if sys.platform != "win32" or not getattr(sys, "frozen", False) or packaged.from_store() or not p.exists():
         return
     old, new = p.read_text(errors="replace"), vbs(command(True)[0], log_file())
     if "--hidden" in old and old != new:  # (`texloom start`'s login item is left alone)
@@ -130,6 +132,8 @@ def vbs(cmd: list[str], log: Path) -> str:
 
 def enable(app: bool = False) -> str:
     """Start `texloom start` (or, with app=True, the TeXLoom app in the tray) at login."""
+    if packaged.from_store():
+        return store_settings()
     (cmd, keep), log = command(app), private_log()
     if sys.platform == "darwin":
         p = _mac_plist()
@@ -152,7 +156,15 @@ def enable(app: bool = False) -> str:
     return f"Starts at login (systemd user service {p}); running now. Log: journalctl --user -u texloom"
 
 
+def store_settings() -> str:
+    """The Store's TeXLoom Desktop: its startup task is turned on or off in Windows' Settings."""
+    os.startfile(packaged.STARTUP_SETTINGS)
+    return "Turn TeXLoom Desktop on or off in Settings › Apps › Startup."
+
+
 def disable() -> str:
+    if packaged.from_store():
+        return store_settings()
     if sys.platform == "darwin":
         p = _mac_plist()
         subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}", str(p)], capture_output=True)
@@ -167,5 +179,7 @@ def disable() -> str:
 
 
 def status() -> str:
+    if packaged.from_store():
+        return "on (Settings › Apps › Startup)" if packaged.starts_at_login() else "off"
     p = {"darwin": _mac_plist(), "win32": _win_script()}.get(sys.platform, _linux_unit())
     return f"on ({p})" if p.exists() else "off"

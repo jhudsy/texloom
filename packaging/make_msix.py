@@ -69,6 +69,7 @@ def main() -> None:
     layout = a.out.with_suffix(".layout")
     shutil.rmtree(layout, ignore_errors=True)
     shutil.copytree(a.app, layout)
+    shutil.copy2(layout / "TeXLoom.exe", layout / "TeXLoom-startup.exe")  # the startup task's (texloom/packaged.py)
     version = store_version()
     manifest = (ROOT / "packaging" / "msix" / "AppxManifest.xml").read_text(encoding="utf-8")
     (layout / "AppxManifest.xml").write_text(manifest.replace("{version}", version), encoding="utf-8")
