@@ -91,6 +91,18 @@ export async function connect(kind: Kind, host: string, token: string): Promise<
   return { token: tok, login, ...where }
 }
 
+/** The origin of what bringing commits in writes into the project: nobody's edit (see editorsOf). */
+export const FROM_REPO = Symbol('from the repository')
+
+/** Who has edited the project's files since the last commit went up (name -> when noted, by their own clock),
+ *  for that commit's Co-authored-by lines. Each browser notes its own user, at most every NOTE_EVERY; a map
+ *  of its own, so that names noted at once by several browsers are all kept. */
+const editorsOf = (r: Replica) => r.doc.getMap<number>('gitEditors')
+const NOTE_EVERY = 30_000
+const MAX_EDITORS = 20 // named in one commit
+/** A name on one line, as a commit message shows it. */
+const oneLine = (name: string) => name.replace(/\s+/g, ' ').trim().slice(0, 60)
+
 const trees = new Map<string, Tree>() // commit -> its files (commits don't change)
 
 /** A commit's tree and its files (path -> blob), every folder down. */
@@ -220,7 +232,7 @@ export async function pull(r: Replica, a: Account, by: string, oursWins = false,
     if (linkOf(r)?.head !== link.head) return // someone else brought it in meanwhile
     files = applySteps(r, steps, ids, oursWins)
     if (files) setLink(r, { ...linkOf(r)!, head: c, blocked: null, clash: [], by, at: Date.now() })
-  })
+  }, FROM_REPO)
   return files ? { commit: c, files, clash: [] } : { commit: null, files: [], clash: [] }
 }
 
@@ -264,8 +276,16 @@ export async function push(r: Replica, a: Account, by: string, still: () => bool
   }
   if (!changes.length || !still()) return null
   const shown = names.sort().slice(0, 3).join(', ') + (names.length > 3 ? ` (+${names.length - 3})` : '')
-  const who = by.replace(/\s+/g, ' ').trim().slice(0, 60) // (a name on one line)
-  const c = await f.commit(link.repo, link.branch, { ...base, sha: link.head }, changes, `TeXLoom${who ? ` (${who})` : ''}: ${shown}\n\nSent from the TeXLoom project by ${who || 'someone'}.`)
+  const who = oneLine(by)
+  // everyone else who edited since the last commit, as trailers (no email: TeXLoom doesn't know it)
+  const noted = new Map(editorsOf(r))
+  const others = [...noted.keys()].map(oneLine).filter((n) => n && n !== who).sort().slice(0, MAX_EDITORS)
+  const trailers = [...new Set(others)].map((n) => `Co-authored-by: ${n}`).join('\n')
+  const c = await f.commit(link.repo, link.branch, { ...base, sha: link.head }, changes,
+    `TeXLoom${who ? ` (${who})` : ''}: ${shown}\n\nSent from the TeXLoom project by ${who || 'someone'}.${trailers ? `\n\n${trailers}` : ''}`)
+  // those edits have gone up: forget their names, unless noted again meanwhile
+  const eds = editorsOf(r)
+  r.doc.transact(() => { for (const [n, at] of noted) if (eds.get(n) === at) eds.delete(n) })
   if (c.onTop && linkOf(r)?.head === link.head) setLink(r, { ...linkOf(r)!, head: c.sha, blocked: null, clash: [], by, at: Date.now() })
   return { commit: c.sha, files: names, onTop: c.onTop }
 }
@@ -301,7 +321,7 @@ export async function linkRepo(r: Replica, a: Account, by: string, repo: string,
   r.doc.transact(() => {
     for (const [rel, d] of take) putFile(r, rel, d, ids)
     setLink(r, { ...l, head: c })
-  })
+  }, FROM_REPO)
   return take.length
 }
 
@@ -327,6 +347,13 @@ export function startGitHub(r: Replica, me: () => string, onChange: () => void) 
   })
   const touched = (_e: unknown, tx: Y.Transaction) => { if (!tx.origin || r.isLocal(tx.origin) || r.isRemote(tx.origin)) { changedAt = Date.now(); dirty = true; count() } }
   r.files.observeDeep(touched as any); r.bin.observe(touched as any)
+  // this person's own edits (typing, the assistant, uploads), for the next commit's Co-authored-by lines
+  const noteMe = (_e: unknown, tx: Y.Transaction) => {
+    if (!tx.local || tx.origin === FROM_REPO || !r.isLocal(tx.origin) || !linkOf(r) || !r.keys.writable) return
+    const name = oneLine(me()), eds = editorsOf(r), was = eds.get(name)
+    if (name && (typeof was !== 'number' || Date.now() - was >= NOTE_EVERY)) setTimeout(() => eds.set(name, Date.now())) // (not inside the edit's own transaction)
+  }
+  r.files.observeDeep(noteMe as any); r.bin.observe(noteMe as any)
   const set = (patch: Partial<SyncState>) => {
     if (Object.entries(patch).every(([k, v]) => (state as any)[k] === v)) return // only real changes
     Object.assign(state, patch); onChange()

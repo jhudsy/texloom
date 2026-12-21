@@ -8,7 +8,7 @@ with the project's own edit to the same file; a clash is reported and "Keep the 
 sends it; someone pushing just as a change goes up loses nothing; an empty repository and a branch
 that doesn't exist yet get the project. A commit's message names who sent it; a longer wait before
 sending is chosen in Settings and kept in the link; Commit now, in the header only once the project is
-linked, sends at once. Also: an approval saved before there were other hosts (no
+linked, sends at once; a commit names everyone else who edited since the last as Co-authored-by. Also: an approval saved before there were other hosts (no
 host in it) still counts. GitLab's and Gitea's tree listings come in pages. And Create project ▸
 From a git repository… ("new"): one folder of a larger repository, nothing else of it.
 
@@ -96,15 +96,25 @@ def run(s: webcheck.Session, kind: str) -> None:
     page.wait_for_timeout(1500)
     s.check(f"{kind}: Commit now is in the header, disabled with nothing to commit", commit_now.is_visible() and commit_now.is_disabled())
     page.evaluate("() => __texloom.r.files.get('new.tex').insert(0, 'Sent at once. ')")
+    page.evaluate("() => __texloom.r.doc.getMap('gitEditors').set('Jonas Weber', 1)")  # as a co-author's browser notes them
     page.wait_for_timeout(1500)
+    eds = page.evaluate("() => [...__texloom.r.doc.getMap('gitEditors').keys()].sort()")
+    s.check(f"{kind}: whoever edits is noted, here and in a co-author's browser", len(eds) == 2 and "Jonas Weber" in eds, str(eds))
     s.check(f"{kind}: and enabled once something is", commit_now.is_enabled())
     commit_now.click()
     page.wait_for_timeout(2500)
     s.check(f"{kind}: Commit now sends the changes", repo.files("main").get("new.tex", b"").startswith(b"Sent at once.") and head() == repo.branches["main"])
+    msg = repo.commits[repo.branches["main"]]["msg"]
+    s.check(f"{kind}: the commit names the co-author, not the sender again", msg.rstrip().endswith("\n\nCo-authored-by: Jonas Weber") and msg.count("Co-authored-by:") == 1, msg)
+    s.check(f"{kind}: and then forgets who edited", page.evaluate("() => __texloom.r.doc.getMap('gitEditors').size") == 0)
     page.wait_for_timeout(1500)
     s.check(f"{kind}: then nothing is left to commit", commit_now.is_disabled())
     page.click("button.gearbtn")
     webcheck.open_card(page, "Git repositories")
+    repo.push("main", {"outside.tex": b"brought in\n"})
+    sync()
+    s.check(f"{kind}: what comes in from the repository is nobody's edit", files_of(page).get("outside.tex") == "brought in\n"
+            and page.evaluate("() => __texloom.r.doc.getMap('gitEditors').size") == 0)
 
     # a commit from outside, while the project changes the same file elsewhere
     repo.push("main", {"main.tex": rf["main.tex"].replace(b"Repo line one.", b"Repo line one, changed outside."), "sec/intro.tex": None, "sec/new.tex": b"outside file\n"})
