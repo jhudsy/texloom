@@ -38,7 +38,7 @@ import texloom.replica as replica_mod  # noqa: E402
 from server.app import Settings, make_app  # noqa: E402
 from server.store import Store  # noqa: E402
 from texloom.crypto import Keys, b64e  # noqa: E402
-from texloom.replica import Replica  # noqa: E402
+from texloom.replica import RETRY_ANSWERED, Replica  # noqa: E402
 
 away = False  # the database is unreachable while this is set
 slow = 0.0  # seconds each change's check waits on the database (a primary cut off: statements hang, then fail)
@@ -147,6 +147,16 @@ async def relay_side(c: TestClient) -> None:
             await ws.close()
 
 
+def most_tries(seconds: float) -> int:
+    """The most tries the helper's wait allows in `seconds`: it doubles from 1 s up to RETRY_ANSWERED (the server
+    answers, asking it to try again), and each wait is at random between half of it and all of it. Waiting a
+    steady 1 s, or not at all, would be at least twice as many."""
+    n, at, wait = 0, 0.0, 1.0
+    while at <= seconds:
+        n, at, wait = n + 1, at + wait / 2, min(wait * 2, RETRY_ANSWERED)
+    return n
+
+
 async def desktop(c: TestClient, tmp: Path) -> None:
     global away
     url = str(c.make_url("")).rstrip("/")
@@ -169,7 +179,8 @@ async def desktop(c: TestClient, tmp: Path) -> None:
         tries = 0
         add_line(r, "while away")
         await asyncio.sleep(12)
-        check("desktop: while the database is away it tries less and less often (its wait grows)", 2 <= tries <= 5, f"{tries} tries in 12 s")
+        check("desktop: while the database is away it tries less and less often (its wait grows)", 2 <= tries <= most_tries(12),
+              f"{tries} tries in 12 s (at most {most_tries(12)})")
         away = False
         stored = await until(lambda: not r.outbox, 40)
         newcomer = Replica(tmp / "bob", keys, url)
