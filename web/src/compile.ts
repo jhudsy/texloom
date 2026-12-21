@@ -3,7 +3,7 @@
 // tex-assets/ directory). The browser caches them in IndexedDB per site, so they
 // are downloaded once and shared by every project.
 import type { BusyTexRunner } from 'texlyre-busytex'
-import { stripComments, usesBiblatex } from './texscan'
+import { bibCopies, stripComments, usesBiblatex } from './texscan'
 import { compileOrder, externalDocuments } from './xr'
 import { usedFiles } from './submission'
 import { quiet } from './quiet'
@@ -365,6 +365,10 @@ async function compiling(
     } else {
       biber = bib === 'biber'
       bibtex = bib === 'bibtex'
+    }
+    if (bibtex) { // \bibliography{refs.bib}, which bibtex8 reads as refs.bib.bib (texscan.ts)
+      const copies = bibCopies(all, files.keys())
+      if (copies.size) files = new Map([...files, ...[...copies].map(([copy, of]) => [copy, files.get(of)!] as const)])
     }
     const makeindex = /\\makeindex\b/.test(all)
     const remote = (await texliveEndpoint()) ?? undefined

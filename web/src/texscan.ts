@@ -103,6 +103,20 @@ const TEXT_COMMANDS = new Set(['textbf', 'textit', 'emph', 'textsc', 'texttt', '
 export const usesBiblatex = (t: string) =>
   /\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]{0,2000}\])?\s*\{[^}]{0,2000}\bbiblatex\b/.test(stripComments(t))
 
+/** Databases named with their extension, \bibliography{refs.bib}: TeX Live's bibtex finds refs.bib, but bibtex8,
+ *  which compiles in the browser, always adds .bib and looks for refs.bib.bib. For each project file such a
+ *  name can mean (refs.bib, or paper/refs.bib when the document is in paper/), a copy's path -> the file's. */
+export function bibCopies(text: string, paths: Iterable<string>): Map<string, string> {
+  const names = new Set<string>()
+  for (const m of stripComments(text).matchAll(/\\bibliography\s*\{([^}]{0,4000})\}/g))
+    for (const n of m[1].split(',')) { const v = n.trim().replace(/^\.\//, ''); if (/\.bib$/i.test(v)) names.add(v) }
+  const out = new Map<string, string>()
+  if (!names.size) return out
+  const all = new Set(paths)
+  for (const p of all) for (const n of names) if ((p === n || p.endsWith('/' + n)) && !all.has(p + '.bib')) out.set(p + '.bib', p)
+  return out
+}
+
 /** Spans from each match of `open` to the next `close(match)`, in linear time: each closer is
  *  looked up once with indexOf, and when one is missing, later openers of that kind are
  *  skipped instead of rescanning to the end (crafted files full of unclosed "\\[" stay fast). */

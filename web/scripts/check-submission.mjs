@@ -4,7 +4,7 @@
 // (src/texscan.ts usesBiblatex: compiling runs biber for them). And the title the project list shows (latexTitle).
 import { load, report } from './lib.mjs'
 
-const [{ submission, needsBbl, stripTexComments }, { defaultEngine }, { usesBiblatex, latexTitle }] = await load('src/submission.ts', 'src/compile.ts', 'src/texscan.ts')
+const [{ submission, needsBbl, stripTexComments }, { defaultEngine }, { usesBiblatex, latexTitle, bibCopies }] = await load('src/submission.ts', 'src/compile.ts', 'src/texscan.ts')
 
 const bad = []
 const eq = (what, got, want) => { if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(`${what}:\n  got  ${JSON.stringify(got)}\n  want ${JSON.stringify(want)}`) }
@@ -26,6 +26,18 @@ const zipped = (files, main, bbl = null, opts = keep) => submission(new Map(Obje
     ['\\usepackage{biblatexx}', false],
   ]
   for (const [text, want] of cases) eq(`biblatex in ${JSON.stringify(text)}`, usesBiblatex(text), want)
+}
+
+// ---- \bibliography{refs.bib}: bibtex8 looks for refs.bib.bib, so it's given a copy there ----
+{
+  const copies = (text, paths) => Object.fromEntries(bibCopies(text, paths))
+  eq('refs.bib', copies('\\bibliography{refs.bib}', ['main.tex', 'refs.bib']), { 'refs.bib.bib': 'refs.bib' })
+  eq('several, one with .bib, in a folder', copies('\\bibliography{ more , ./bib/own.BIB}', ['paper/main.tex', 'paper/bib/own.BIB', 'more.bib']), { 'paper/bib/own.BIB.bib': 'paper/bib/own.BIB' })
+  eq('without .bib: none', copies('\\bibliography{refs}', ['refs.bib']), {})
+  eq('in a comment: none', copies('% \\bibliography{refs.bib}', ['refs.bib']), {})
+  eq('not over a file of that name', copies('\\bibliography{refs.bib}', ['refs.bib', 'refs.bib.bib']), {})
+  eq('no such file: none', copies('\\bibliography{refs.bib}', ['main.tex']), {})
+  eq('only whole names', copies('\\bibliography{refs.bib}', ['myrefs.bib']), {})
 }
 
 // ---- the title the project list shows ----
