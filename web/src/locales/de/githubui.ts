@@ -4,7 +4,6 @@ const de: Catalog = {
   "The token stays in this browser. With a project list, it travels with the list, encrypted, so anyone with your sync link could use it.": "Das Token bleibt in diesem Browser. Mit einer Projektliste reist es verschlüsselt mit der Liste mit, sodass jeder mit Ihrem Sync-Link es verwenden könnte.",
   "Link a repository…": "Repository verknüpfen…",
   "Read-only link: this browser doesn’t sync it.": "Nur-Lesen-Link: Dieser Browser gleicht nicht ab.",
-  "This browser keeps it in step: it brings commits in every minute, and sends changes once the project has been quiet for two minutes.": "Dieser Browser gleicht ab: Er holt jede Minute neue Commits und sendet Änderungen, sobald das Projekt zwei Minuten lang ruhig war.",
   "{{name}} keeps it in step now (another browser, or the TeXLoom app). This browser takes over if they stop.": "{{name}} gleicht gerade ab (ein anderer Browser oder die TeXLoom-App). Dieser Browser übernimmt, wenn dort aufgehört wird.",
   "Waiting to sync (offline, or catching up).": "Wartet auf den Abgleich (offline oder holt auf).",
   "Syncing…": "Wird abgeglichen…",
@@ -56,6 +55,19 @@ const de: Catalog = {
   "Connect another account…": "Weiteres Konto verbinden…",
   "You haven’t connected an account on {{server}} yet. Connect one to bring this repository in:": "Sie haben noch kein Konto auf {{server}} verbunden. Verbinden Sie eines, um dieses Repository zu übernehmen:",
   "Connect an account on another service or server:": "Ein Konto bei einem anderen Dienst oder Server verbinden:",
+  "1 hour": "1 Stunde",
+  "15 minutes": "15 Minuten",
+  "2 minutes": "2 Minuten",
+  "This browser keeps it in step: it brings commits in every minute, and sends changes once the project has been quiet for {{wait}}.": "Dieser Browser gleicht ab: Er holt jede Minute neue Commits und sendet Änderungen, sobald das Projekt {{wait}} lang ruhig war.",
+  "Send changes once the project has been quiet for": "Änderungen senden, sobald das Projekt so lange ruhig war",
+  "Each send is one commit. A longer wait makes fewer, larger commits, which suits a repository people also work on with git. It applies to everyone who syncs this project, and to the TeXLoom app where it keeps a clone of this repository in step.": "Jedes Senden ist ein Commit. Eine längere Wartezeit ergibt weniger, größere Commits; das passt zu einem Repository, mit dem auch per git gearbeitet wird. Sie gilt für alle, die dieses Projekt abgleichen, und für die TeXLoom-App, wo sie einen Klon dieses Repositorys abgleicht.",
+  "Commit now": "Jetzt committen",
+  "{{name}} keeps {{repo}} in step now (another browser, or the TeXLoom app): changes go up from there.": "{{name}} gleicht {{repo}} gerade ab (ein anderer Browser oder die TeXLoom-App): Änderungen gehen von dort aus.",
+  "Send the project’s changes to {{repo}} on {{service}} now, as one commit, without waiting {{wait}} for a quiet moment.": "Die Änderungen des Projekts jetzt als einen Commit an {{repo}} auf {{service}} senden, ohne {{wait}} auf eine ruhige Phase zu warten.",
+  "Committing…": "Wird committet…",
+  "The repository has changes that clash with the project’s: see Settings ▸ Git repositories.": "Das Repository hat Änderungen, die mit denen des Projekts kollidieren: siehe Einstellungen ▸ Git-Repositorys.",
+  "Committed": "Committet",
+  "Nothing new to send": "Nichts Neues zu senden",
 }
 
 export default de

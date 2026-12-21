@@ -33,7 +33,7 @@ import { approval as approvalOf, applySteps, bytesOf, clashing, hashOf, MAX, pro
 import { errorText } from './dom'
 
 export const RENEW = 30_000, EXPIRE = 100_000 // ms
-const PULL_EVERY = 60_000, QUIET = 120_000, TICK = 5000 // ms
+const PULL_EVERY = 60_000, TICK = 5000 // ms
 
 export type { Account } from './forges'
 export { GitError } from './forges'
@@ -47,7 +47,13 @@ export interface Link {
   by: string; at: number // who synced last, and when
   blocked?: string | null // a commit whose changes clash with the project's (not brought in)
   clash?: string[] // the files that clash
+  quiet?: number // seconds the project must be quiet before its changes go up as a commit (QUIET_CHOICES; 120 if unset)
 }
+
+/** How long the project must be quiet before its changes go up: the longer, the fewer commits. The TeXLoom
+ *  app's git bridge waits as long for a folder that is a clone of the linked repository (texloom/gitsync.py). */
+export const QUIET_CHOICES = [120, 900, 3600] as const
+export const quietOf = (l: Link | null | undefined): number => (QUIET_CHOICES as readonly number[]).includes(l?.quiet as number) ? l!.quiet! : QUIET_CHOICES[0]
 export interface Lease { id: string; by: string; n: number }
 
 /** This browser's GitHub account (kept apart from the others, as it was before there were others), and when it was set (so the latest follows the project list). */
@@ -248,7 +254,8 @@ export async function push(r: Replica, a: Account, by: string, still: () => bool
   }
   if (!changes.length || !still()) return null
   const shown = names.sort().slice(0, 3).join(', ') + (names.length > 3 ? ` (+${names.length - 3})` : '')
-  const c = await f.commit(link.repo, link.branch, { ...base, sha: link.head }, changes, `TeXLoom: ${shown}\n\nSent from the TeXLoom project by ${by}.`)
+  const who = by.replace(/\s+/g, ' ').trim().slice(0, 60) // (a name on one line)
+  const c = await f.commit(link.repo, link.branch, { ...base, sha: link.head }, changes, `TeXLoom${who ? ` (${who})` : ''}: ${shown}\n\nSent from the TeXLoom project by ${who || 'someone'}.`)
   if (c.onTop && linkOf(r)?.head === link.head) setLink(r, { ...linkOf(r)!, head: c.sha, blocked: null, clash: [], by, at: Date.now() })
   return { commit: c.sha, files: names, onTop: c.onTop }
 }
@@ -293,7 +300,7 @@ export async function linkRepo(r: Replica, a: Account, by: string, repo: string,
 export interface SyncState { role: 'off' | 'syncing' | 'standby' | 'waiting'; holder: string | null; error: string | null; busy: boolean; lastPull: number; lastPush: number }
 
 /** Run the link while the project is open: hold the lease when nobody else does, bring commits
- *  in every minute, send changes after QUIET. `onChange` hears about every state change. */
+ *  in every minute, send changes once the project has been quiet for the link's wait (quietOf). `onChange` hears about every state change. */
 export function startGitHub(r: Replica, me: () => string, onChange: () => void) {
   const id = tabId()
   const state: SyncState = { role: 'off', holder: null, error: null, busy: false, lastPull: 0, lastPush: 0 }
@@ -341,7 +348,7 @@ export function startGitHub(r: Replica, me: () => string, onChange: () => void) 
         if (p.clash.length) dirty = false // a clash waits for someone: look again when something changes, not every few seconds
       }
       const cur = linkOf(r)
-      if (cur && !cur.blocked && (force || (dirty && Date.now() - changedAt >= QUIET))) {
+      if (cur && !cur.blocked && (force || (dirty && Date.now() - changedAt >= quietOf(cur) * 1000))) {
         dirty = false
         try {
           const sent = await push(r, a, me(), mine)

@@ -4,7 +4,6 @@ const zh: Catalog = {
   "The token stays in this browser. With a project list, it travels with the list, encrypted, so anyone with your sync link could use it.": "令牌保存在此浏览器中。如果使用项目列表，它会加密后随列表同步，因此任何拥有你的同步链接的人都能使用它。",
   "Link a repository…": "关联仓库…",
   "Read-only link: this browser doesn’t sync it.": "只读链接：此浏览器不会同步。",
-  "This browser keeps it in step: it brings commits in every minute, and sends changes once the project has been quiet for two minutes.": "由此浏览器保持同步：每分钟拉取新提交，项目静止两分钟后发送更改。",
   "{{name}} keeps it in step now (another browser, or the TeXLoom app). This browser takes over if they stop.": "{{name}} 正在保持同步（另一个浏览器或 TeXLoom 应用）。如果它停止，此浏览器会接手。",
   "Waiting to sync (offline, or catching up).": "等待同步（离线，或正在追上进度）。",
   "Syncing…": "正在同步…",
@@ -56,6 +55,19 @@ const zh: Catalog = {
   "Connect another account…": "连接另一个账户…",
   "You haven’t connected an account on {{server}} yet. Connect one to bring this repository in:": "你还没有连接 {{server}} 上的账户。连接一个账户即可导入此仓库：",
   "Connect an account on another service or server:": "连接其他服务或服务器上的账户：",
+  "1 hour": "1 小时",
+  "15 minutes": "15 分钟",
+  "2 minutes": "2 分钟",
+  "This browser keeps it in step: it brings commits in every minute, and sends changes once the project has been quiet for {{wait}}.": "此浏览器负责同步：每分钟拉取新的提交，并在项目 {{wait}}内没有改动后发送更改。",
+  "Send changes once the project has been quiet for": "项目在这段时间内没有改动后发送更改",
+  "Each send is one commit. A longer wait makes fewer, larger commits, which suits a repository people also work on with git. It applies to everyone who syncs this project, and to the TeXLoom app where it keeps a clone of this repository in step.": "每次发送就是一个提交。等待越久，提交越少、越大，适合同时有人用 git 工作的仓库。此设置适用于同步此项目的所有人，以及在本机同步此仓库克隆的 TeXLoom 应用。",
+  "Commit now": "立即提交",
+  "{{name}} keeps {{repo}} in step now (another browser, or the TeXLoom app): changes go up from there.": "{{name}} 正在同步 {{repo}}（另一个浏览器或 TeXLoom 应用）：更改会从那里发送。",
+  "Send the project’s changes to {{repo}} on {{service}} now, as one commit, without waiting {{wait}} for a quiet moment.": "现在就把项目的更改作为一个提交发送到 {{service}} 上的 {{repo}}，不必等待 {{wait}} 的空闲时间。",
+  "Committing…": "正在提交…",
+  "The repository has changes that clash with the project’s: see Settings ▸ Git repositories.": "仓库中的更改与项目的更改冲突：请查看 设置 ▸ Git 仓库。",
+  "Committed": "已提交",
+  "Nothing new to send": "没有新的更改可发送",
 }
 
 export default zh

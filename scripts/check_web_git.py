@@ -6,7 +6,9 @@ For each host: connect an account and link a repository (its files come in, the 
 in); the project's edits, a new file and a deletion go up as a commit; a commit made outside merges
 with the project's own edit to the same file; a clash is reported and "Keep the project's version"
 sends it; someone pushing just as a change goes up loses nothing; an empty repository and a branch
-that doesn't exist yet get the project. Also: an approval saved before there were other hosts (no
+that doesn't exist yet get the project. A commit's message names who sent it; a longer wait before
+sending is chosen in Settings and kept in the link; Commit now, in the header only once the project is
+linked, sends at once. Also: an approval saved before there were other hosts (no
 host in it) still counts. GitLab's and Gitea's tree listings come in pages. And Create project ▸
 From a git repository… ("new"): one folder of a larger repository, nothing else of it.
 
@@ -38,6 +40,8 @@ def run(s: webcheck.Session, kind: str) -> None:
     page = s.project({"main.tex": "local main\n"}, storage)
     head = lambda p=page: p.evaluate("() => __texloom.r.meta.get('github').head")  # noqa: E731
 
+    commit_now = page.locator("header button:has-text('Commit now')")
+    s.check(f"{kind}: no Commit now before the project is linked", commit_now.is_hidden())
     # connect and link
     page.click("button.gearbtn")
     webcheck.open_card(page, "Git repositories")
@@ -78,6 +82,25 @@ def run(s: webcheck.Session, kind: str) -> None:
     s.check(f"{kind}: edits, a new file and a deletion go up", b"Edited in TeXLoom." in rf["main.tex"] and "notes.tex" not in rf
             and rf.get("new.tex") == b"brand new\n" and rf["fig.png"] == PNG, str(list(rf)))
     s.check(f"{kind}: the link moves on to that commit", head() == repo.branches["main"])
+    msg = repo.commits[repo.branches["main"]]["msg"]
+    s.check(f"{kind}: its message names who sent it, and the files", msg.split("\n")[0].startswith("TeXLoom (") and "): main.tex" in msg.split("\n")[0], msg)
+
+    # how long the project must be quiet before its changes go up: chosen for everyone, in the link
+    dlg.locator("select:near(:text('Send changes once the project has been quiet for'))").first.select_option("900")
+    page.wait_for_timeout(300)
+    s.check(f"{kind}: a longer wait is kept in the link", page.evaluate("() => __texloom.r.meta.get('github').quiet") == 900)
+    s.check(f"{kind}: and said where it syncs", dlg.locator("text=quiet for 15 minutes").count() == 1)
+
+    # Commit now, in the header once it's linked: the project's changes go up at once
+    page.keyboard.press("Escape")
+    page.evaluate("() => __texloom.r.files.get('new.tex').insert(0, 'Sent at once. ')")
+    page.wait_for_timeout(300)
+    s.check(f"{kind}: Commit now is in the header", commit_now.is_visible())
+    commit_now.click()
+    page.wait_for_timeout(2500)
+    s.check(f"{kind}: Commit now sends the changes", repo.files("main").get("new.tex", b"").startswith(b"Sent at once.") and head() == repo.branches["main"])
+    page.click("button.gearbtn")
+    webcheck.open_card(page, "Git repositories")
 
     # a commit from outside, while the project changes the same file elsewhere
     repo.push("main", {"main.tex": rf["main.tex"].replace(b"Repo line one.", b"Repo line one, changed outside."), "sec/intro.tex": None, "sec/new.tex": b"outside file\n"})

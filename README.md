@@ -724,7 +724,9 @@ texloom run ~/papers/demo --git
 - **Credentials:** git uses your own setup (SSH key or credential helper). The TeXLoom
   server isn't involved, so the project stays end-to-end encrypted.
 - **Options:** `texloom settings <dir> 'git={"interval": 60, "quiet": 120, "push": true}'`.
-  `texloom sync <dir> --git` does one round and exits (e.g. from cron).
+  `texloom sync <dir> --git` does one round and exits (e.g. from cron). When the folder is a clone of
+  the repository the project is linked to in the browser, it waits as long as that link says (2 minutes,
+  15 minutes or an hour, chosen in the project's Settings), so the browser and the app make commits alike.
 - **Not with a read-only link:** such a folder can't take commits into the project, so its repository isn't
   kept in step (the app's option is off, and `--git` says why). In the browser, a read-only link doesn't sync
   a linked repository or Dropbox folder either.

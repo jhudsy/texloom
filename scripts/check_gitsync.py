@@ -11,7 +11,9 @@ the whole repository or one folder in it (a paper in a repository that holds muc
 - what mustn't come in doesn't: a change to .texloom in the project, or conflict markers, leave
   the project as it was (in a folder, a .texloom elsewhere in the repository isn't the project's);
 - cloning just a folder (New project from a git repository): only it is checked out, and it syncs
-  both ways as any other.
+  both ways as any other;
+- how long it waits before committing: the project's link's choice for a clone of the linked
+  repository, else the folder's own setting.
 
     uv run python scripts/check_gitsync.py
 """
@@ -219,6 +221,17 @@ async def cloned_folder(tmp: Path) -> None:
     check("still only the folder on disk", not (tmp / "paper" / "code").exists())
 
 
+async def waits(tmp: Path) -> None:
+    print("how long it waits before committing:")
+    d = tmp / "w"
+    d.mkdir()
+    b, _fs = bridge(d)
+    b.quiet = 120.0
+    check("its own setting when the folder isn't the linked repository's clone", b.wait(None) == 120.0)
+    check("the link's choice when it is", b.wait({"repo": "a/b", "quiet": 900}) == 900.0 and b.wait({"quiet": 3600.0}) == 3600.0)
+    check("its own when the link has none, or one not offered", [b.wait({}), b.wait({"quiet": 5}), b.wait({"quiet": True}), b.wait({"quiet": "900"})] == [120.0] * 4)
+
+
 async def nowhere(tmp: Path) -> None:
     print("not in a repository:")
     d = tmp / "plain"
@@ -230,7 +243,7 @@ async def nowhere(tmp: Path) -> None:
 
 
 async def main() -> int:
-    for case in (in_a_folder, whole, cloned_folder, nowhere):
+    for case in (in_a_folder, whole, cloned_folder, waits, nowhere):
         with tempfile.TemporaryDirectory() as tmp:
             await case(Path(tmp).resolve())
     return summary("git bridge")

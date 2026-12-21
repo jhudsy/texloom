@@ -22,7 +22,8 @@ GitLab, Gitea or Forgejo) and this folder is a clone of that repository and bran
 browsers through the project's `githubLease` (web/src/github.ts), so one commit is never
 brought in twice: it brings in, commits and pushes only while it holds the lease, renews it
 every RENEW seconds, and takes it over only when no renewal has been seen for EXPIRE. It
-records the commit it has brought in or pushed as the link's `head`, for whoever syncs next.
+records the commit it has brought in or pushed as the link's `head`, for whoever syncs next. It also
+waits as long as the link says (`quiet`, chosen in the project's Settings) before committing.
 """
 
 from __future__ import annotations
@@ -45,6 +46,13 @@ log = logging.getLogger("texloom.git")
 MARKER = re.compile(r"^(<{7}|>{7})( |$)", re.M)  # an unresolved merge conflict
 
 DEFAULTS = {"interval": 60, "quiet": 120, "push": True}
+QUIET_CHOICES = (120, 900, 3600)  # seconds a linked project waits before committing, as in web/src/github.ts
+
+
+def link_quiet(link: object) -> float | None:
+    """How long a project's repository link says to wait before committing (chosen in its Settings), if it says."""
+    q = link.get("quiet") if isinstance(link, dict) else None
+    return float(q) if isinstance(q, (int, float)) and not isinstance(q, bool) and q in QUIET_CHOICES else None
 RENEW, EXPIRE = 30.0, 100.0  # seconds, as in web/src/github.ts
 REMOTE = re.compile(r"^(?:(?:https?|ssh|git)://(?:[^@/]+@)?(?P<h1>[^/:]+)(?::\d+)?/|(?:[^@/]+@)?(?P<h2>[^/:]+):)(?P<path>[^:]+?)(?:\.git)?/?$", re.IGNORECASE)
 
@@ -356,6 +364,11 @@ class GitBridge:
                 log.warning("⚠ %s (from git) — if you compile with your own LaTeX tools, check it first.", f.describe())
 
     # --- taking turns with browsers ---------------------------------------------------
+    def wait(self, shared: dict | None) -> float:
+        """Seconds of quiet before committing: the link's choice when this folder is a clone of the linked
+        repository (so the app and browsers make commits alike), else this folder's own setting."""
+        return (link_quiet(shared) if shared is not None else None) or self.quiet
+
     async def shared_link(self, upstream: str | None) -> dict | None:
         """The project's repository link, if this folder is a clone of that repository and branch."""
         link = self.r.meta.get("github")
@@ -433,7 +446,7 @@ class GitBridge:
             if upstream:
                 ahead_s, behind_s = (await self.git("rev-list", "--left-right", "--count", f"HEAD...{upstream}")).split()
                 behind = int(behind_s)
-            quiet = time.monotonic() - self._status_since >= self.quiet
+            quiet = time.monotonic() - self._status_since >= self.wait(shared)
             if paths and (force or quiet or behind):  # before merging, always: the merge needs a clean base
                 await self.commit(paths, "edits from collaborators:" if not behind else "edits before merging:")
                 self._last_status = ""

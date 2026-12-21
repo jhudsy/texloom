@@ -43,7 +43,7 @@ import { watchClashes, type Clash } from './clashes'
 import { watchMerges } from './merges'
 import { checking, wellFormed } from './invariants'
 import { sharedPos, type SharedPos } from './positions'
-import { repositoryDialog, runGitHub } from './githubui'
+import { commitNowButton, repositoryDialog, runGitHub } from './githubui'
 import { runDropbox } from './dropboxui'
 import { shareDialog } from './sharing'
 import { awayServer } from './servers'
@@ -435,6 +435,7 @@ export async function openProject(keys: Keys, server: string) {
   const title = h('input', { class: 'title', readonly: !writable, 'aria-label': t('Project name'), onchange: (e: any) => r.meta.set('name', e.target.value) })
   const syncNow = async () => { syncBtn.setAttribute('disabled', ''); await r.syncNow(); syncBtn.removeAttribute('disabled') }
   const syncBtn = h('button', { class: 'wide-only', onclick: syncNow }, t('Sync now'))
+  const commitNow = commitNowButton(r, writable) // only for a project kept in step with a git repository from here
   // Every download in one menu, the PDF first, so that whoever looks up here for it finds it
   // (the PDF pane has its own button too). With no PDF yet, it compiles first.
   const downloadItems = (): MenuItem[] => [
@@ -465,6 +466,7 @@ export async function openProject(keys: Keys, server: string) {
   // Each is a button in wide windows and an item under ⋯ in small ones.
   const headerActions: { btn: HTMLElement; label: () => string; run: () => void }[] = [
     { btn: syncBtn, label: () => t('Sync now'), run: syncNow },
+    { btn: commitNow.btn, label: commitNow.label, run: () => commitNow.run() },
     ...downloadItems().map(([label, run]) => ({ btn: downloadBtn, label: () => label, run })),
     { btn: copyBtn, label: () => t('Make a copy'), run: copyProject },
     { btn: tagsBtn, label: tagsLabel, run: editTags },

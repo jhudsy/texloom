@@ -4,7 +4,7 @@
 import type { Replica } from './replica'
 import { dialog, errorText, h, shortTime } from './dom'
 import { t, tn } from './i18n'
-import { accountFor, accounts, approve, approved, connect, GitError, linkOf, linkRepo, pull, push, setAccount, setLink, startGitHub } from './github'
+import { accountFor, accounts, approve, approved, connect, GitError, linkOf, linkRepo, pull, push, QUIET_CHOICES, quietOf, setAccount, setLink, startGitHub } from './github'
 import { forge, hostOf, isOn, kindGuess, kindOf, normalHost, placeOf, repoPath, serverOf, serviceName, tokenPage, type Account, type Kind } from './forges'
 import type { Status } from './integrationcard'
 import { UNTITLED } from './appinfo'
@@ -19,6 +19,41 @@ const listeners = new Set<() => void>()
 export function runGitHub(r: Replica, me: () => string) {
   engine = startGitHub(r, me, () => listeners.forEach((f) => f()))
   r.meta.observe((ev) => { if (ev.keysChanged.has('github') || ev.keysChanged.has('githubLease')) listeners.forEach((f) => f()) })
+}
+
+/** "Commit now", in the project's header: shown only while the project is linked to a repository this browser
+ *  syncs. It brings in new commits and sends the project's changes as one commit straight away, rather than
+ *  after the link's quiet time. */
+export function commitNowButton(r: Replica, writable: boolean) {
+  const label = () => t('Commit now')
+  const btn = h('button', { class: 'wide-only', hidden: true, onclick: () => run() }, label()) as HTMLButtonElement
+  let flashing = false
+  const update = () => {
+    const l = linkOf(r), st = engine?.state
+    btn.hidden = !(l && writable && accountFor(l) && approved(r, l))
+    if (btn.hidden || !l) return
+    btn.disabled = !!st?.busy || st?.role === 'standby'
+    btn.title = st?.role === 'standby'
+      ? t('{{name}} keeps {{repo}} in step now (another browser, or the TeXLoom app): changes go up from there.', { name: st.holder ?? '?', repo: l.repo })
+      : t('Send the project’s changes to {{repo}} on {{service}} now, as one commit, without waiting {{wait}} for a quiet moment.', { repo: l.repo, service: serviceName(l), wait: waitName(quietOf(l)) })
+  }
+  const flash = (text: string) => {
+    flashing = true; btn.textContent = text
+    setTimeout(() => { flashing = false; btn.textContent = label() }, 2500)
+  }
+  async function run() {
+    if (!engine || btn.disabled || flashing) return
+    const before = engine.state.lastPush
+    btn.textContent = t('Committing…')
+    await engine.now() // (its errors go in its state, as for Sync now in Settings)
+    const st = engine.state
+    if (st.error) { btn.textContent = label(); alert(st.error) }
+    else if (linkOf(r)?.blocked) { btn.textContent = label(); alert(t('The repository has changes that clash with the project’s: see Settings ▸ Git repositories.')) }
+    else flash(st.lastPush > before ? t('Committed') : t('Nothing new to send'))
+  }
+  listeners.add(update)
+  update()
+  return { btn, label, run }
 }
 
 /** The accounts this browser has, in a line (the start page's card). */
@@ -109,6 +144,9 @@ export function githubAccountBox(changed: (a?: Account) => void = () => {}, only
   return box
 }
 
+/** A wait (QUIET_CHOICES) in words. */
+const waitName = (seconds: number) => seconds === 3600 ? t('1 hour') : seconds === 900 ? t('15 minutes') : t('2 minutes')
+
 /** Project Settings: the link and what's happening, Sync now and Unlink; or linking one. */
 export function githubSection(r: Replica, me: () => string, writable: boolean): HTMLElement {
   const box = h('div', { class: 'github' })
@@ -134,7 +172,7 @@ export function githubSection(r: Replica, me: () => string, writable: boolean): 
     const role = !a ? t('Connect your {{service}} account to sync it from this browser.', { service: svc })
       : !writable ? t('Read-only link: this browser doesn’t sync it.')
       : !ok ? t('A collaborator linked this project to {{repo}} on {{service}}. This browser doesn’t sync it until you approve: syncing uses your token, so it brings that repository’s files into the project and sends the project’s changes to it.', { repo: l.repo, service: svc })
-      : st?.role === 'syncing' ? t('This browser keeps it in step: it brings commits in every minute, and sends changes once the project has been quiet for two minutes.')
+      : st?.role === 'syncing' ? t('This browser keeps it in step: it brings commits in every minute, and sends changes once the project has been quiet for {{wait}}.', { wait: waitName(quietOf(l)) })
       : st?.role === 'standby' ? t('{{name}} keeps it in step now (another browser, or the TeXLoom app). This browser takes over if they stop.', { name: st.holder ?? '?' })
       : t('Waiting to sync (offline, or catching up).')
     const blocked = l.blocked ? h('div', { class: 'risk' },
@@ -149,6 +187,10 @@ export function githubSection(r: Replica, me: () => string, writable: boolean): 
       where,
       h('p', { class: 'muted small' }, role),
       l.head ? h('p', { class: 'muted small' }, t('Last synced {{when}} by {{name}}, at commit {{commit}}.', { when: shortTime(l.at), name: l.by || '?', commit: l.head.slice(0, 7) })) : null,
+      writable ? h('label', { class: 'field' }, t('Send changes once the project has been quiet for'),
+        h('select', { onchange: (e: Event) => { const cur = linkOf(r); if (cur) setLink(r, { ...cur, quiet: Number((e.target as HTMLSelectElement).value) }) } },
+          ...QUIET_CHOICES.map((q) => h('option', { value: String(q), selected: q === quietOf(l) }, waitName(q))))) : null,
+      writable ? h('p', { class: 'muted small' }, t('Each send is one commit. A longer wait makes fewer, larger commits, which suits a repository people also work on with git. It applies to everyone who syncs this project, and to the TeXLoom app where it keeps a clone of this repository in step.')) : null,
       blocked,
       st?.error ? h('p', { class: 'small err' }, st.error) : null,
       msg,
