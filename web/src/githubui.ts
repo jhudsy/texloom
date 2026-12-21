@@ -22,8 +22,8 @@ export function runGitHub(r: Replica, me: () => string) {
 }
 
 /** "Commit now", in the project's header: shown only while the project is linked to a repository this browser
- *  syncs. It brings in new commits and sends the project's changes as one commit straight away, rather than
- *  after the link's quiet time. */
+ *  syncs, and enabled only when the project's files differ from the last commit. It brings in new commits and
+ *  sends the project's changes as one commit straight away, rather than after the link's quiet time. */
 export function commitNowButton(r: Replica, writable: boolean) {
   const label = () => t('Commit now')
   const btn = h('button', { class: 'wide-only', hidden: true, onclick: () => run() }, label()) as HTMLButtonElement
@@ -32,9 +32,10 @@ export function commitNowButton(r: Replica, writable: boolean) {
     const l = linkOf(r), st = engine?.state
     btn.hidden = !(l && writable && accountFor(l) && approved(r, l))
     if (btn.hidden || !l) return
-    btn.disabled = !!st?.busy || st?.role === 'standby'
+    btn.disabled = !!st?.busy || st?.role === 'standby' || st?.unsent === 0
     btn.title = st?.role === 'standby'
       ? t('{{name}} keeps {{repo}} in step now (another browser, or the TeXLoom app): changes go up from there.', { name: st.holder ?? '?', repo: l.repo })
+      : st?.unsent === 0 ? t('Nothing to commit: the project’s files are as in the last commit.')
       : t('Send the project’s changes to {{repo}} on {{service}} now, as one commit, without waiting {{wait}} for a quiet moment.', { repo: l.repo, service: serviceName(l), wait: waitName(quietOf(l)) })
   }
   const flash = (text: string) => {

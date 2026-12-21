@@ -93,12 +93,16 @@ def run(s: webcheck.Session, kind: str) -> None:
 
     # Commit now, in the header once it's linked: the project's changes go up at once
     page.keyboard.press("Escape")
+    page.wait_for_timeout(1500)
+    s.check(f"{kind}: Commit now is in the header, disabled with nothing to commit", commit_now.is_visible() and commit_now.is_disabled())
     page.evaluate("() => __texloom.r.files.get('new.tex').insert(0, 'Sent at once. ')")
-    page.wait_for_timeout(300)
-    s.check(f"{kind}: Commit now is in the header", commit_now.is_visible())
+    page.wait_for_timeout(1500)
+    s.check(f"{kind}: and enabled once something is", commit_now.is_enabled())
     commit_now.click()
     page.wait_for_timeout(2500)
     s.check(f"{kind}: Commit now sends the changes", repo.files("main").get("new.tex", b"").startswith(b"Sent at once.") and head() == repo.branches["main"])
+    page.wait_for_timeout(1500)
+    s.check(f"{kind}: then nothing is left to commit", commit_now.is_disabled())
     page.click("button.gearbtn")
     webcheck.open_card(page, "Git repositories")
 

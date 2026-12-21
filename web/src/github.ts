@@ -226,6 +226,26 @@ export async function pull(r: Replica, a: Account, by: string, oursWins = false,
 
 // ---- sending changes out ---------------------------------------------------------------
 
+/** The files at the commit last brought in or sent (none for an empty repository). */
+const baseOf = (f: Forge, l: Link): Promise<Tree> => l.head ? filesAt(f, l, l.head) : Promise.resolve({ tree: '', files: new Map<string, Entry>() })
+
+/** The project's files that differ from `base` (m: the project's; null, deleted), by repository path. */
+async function unsent(r: Replica, link: Link, base: Tree): Promise<{ path: string; m: Mine | null; was: Entry | undefined }[]> {
+  const cache = shaCache(r), mine = filesOf(r, link), out: { path: string; m: Mine | null; was: Entry | undefined }[] = []
+  for (const [path, m] of mine) {
+    const was = base.files.get(path)
+    if (was?.sha !== await shaOfMine(r, m, cache)) out.push({ path, m, was })
+  }
+  for (const [path, e] of base.files) if (!mine.has(path) && kept(link, path, e.size)) out.push({ path, m: null, was: e })
+  return out
+}
+
+/** How many of the project's files differ from the commit last brought in or sent: what the next send would commit. */
+export async function unsentCount(r: Replica, a: Account): Promise<number> {
+  const link = linkOf(r)
+  return link ? (await unsent(r, link, await baseOf(forge(a), link))).length : 0
+}
+
 /** Send the project's changes since `head` as one commit. Null if nothing changed; throws a
  *  GitError with status MOVED if the branch moved meanwhile (bring that in first). `onTop` false:
  *  someone pushed just as it went up, so it landed on top of theirs; `head` stays, and bringing in
@@ -235,21 +255,11 @@ export async function push(r: Replica, a: Account, by: string, still: () => bool
   if (!link) throw notLinked()
   if (!approved(r, link)) throw notApproved()
   const f = forge(a)
-  const base: Tree = link.head ? await filesAt(f, link, link.head) : { tree: '', files: new Map<string, Entry>() }
-  const cache = shaCache(r)
-  const mine = filesOf(r, link)
+  const base = await baseOf(f, link)
   const changes: Change[] = []
   const names: string[] = []
-  for (const [path, m] of mine) {
-    const sha = await shaOfMine(r, m, cache)
-    const was = base.files.get(path)
-    if (was?.sha === sha) continue
-    changes.push({ path, was, data: await bytesOf(r, m) })
-    names.push(inDir(link, path)!)
-  }
-  for (const [path, e] of base.files) {
-    if (mine.has(path) || !kept(link, path, e.size)) continue
-    changes.push({ path, was: e, data: null })
+  for (const { path, m, was } of await unsent(r, link, base)) {
+    changes.push({ path, was, data: m ? await bytesOf(r, m) : null })
     names.push(inDir(link, path)!)
   }
   if (!changes.length || !still()) return null
@@ -297,28 +307,41 @@ export async function linkRepo(r: Replica, a: Account, by: string, repo: string,
 
 // ---- who syncs: the lease ---------------------------------------------------------------
 
-export interface SyncState { role: 'off' | 'syncing' | 'standby' | 'waiting'; holder: string | null; error: string | null; busy: boolean; lastPull: number; lastPush: number }
+export interface SyncState {
+  role: 'off' | 'syncing' | 'standby' | 'waiting'; holder: string | null; error: string | null; busy: boolean; lastPull: number; lastPush: number
+  unsent: number | null // files that differ from the last commit, while this browser syncs (null: not known)
+}
 
 /** Run the link while the project is open: hold the lease when nobody else does, bring commits
  *  in every minute, send changes once the project has been quiet for the link's wait (quietOf). `onChange` hears about every state change. */
 export function startGitHub(r: Replica, me: () => string, onChange: () => void) {
   const id = tabId()
-  const state: SyncState = { role: 'off', holder: null, error: null, busy: false, lastPull: 0, lastPush: 0 }
+  const state: SyncState = { role: 'off', holder: null, error: null, busy: false, lastPull: 0, lastPush: 0, unsent: null }
   let seen = Date.now() // when the lease last changed, by this tab's clock
   // a send is due at the start, when the link changes, and after edits (a send that finds nothing makes no commit)
   let renewed = 0, claimed = 0, changedAt = 0, dirty = true, nextPull = 0, moved = 0
   const lease = () => { const l = r.meta.get('githubLease') as Lease | undefined; return l && typeof l.id === 'string' ? l : null }
   r.meta.observe((ev) => {
     if (ev.keysChanged.has('githubLease')) seen = Date.now()
-    if (ev.keysChanged.has('github')) dirty = true
+    if (ev.keysChanged.has('github')) { dirty = true; count() }
   })
-  const touched = (_e: unknown, tx: Y.Transaction) => { if (!tx.origin || r.isLocal(tx.origin) || r.isRemote(tx.origin)) { changedAt = Date.now(); dirty = true } }
+  const touched = (_e: unknown, tx: Y.Transaction) => { if (!tx.origin || r.isLocal(tx.origin) || r.isRemote(tx.origin)) { changedAt = Date.now(); dirty = true; count() } }
   r.files.observeDeep(touched as any); r.bin.observe(touched as any)
   const set = (patch: Partial<SyncState>) => {
     if (Object.entries(patch).every(([k, v]) => (state as any)[k] === v)) return // only real changes
     Object.assign(state, patch); onChange()
   }
   const mine = () => lease()?.id === id
+  // what a send would commit now, for Commit now: worked out a moment after edits and after each round
+  let counting: ReturnType<typeof setTimeout> | undefined
+  function count() {
+    clearTimeout(counting)
+    counting = setTimeout(async () => {
+      const link = linkOf(r), a = accountFor(link)
+      if (!a || !link || !mine() || !approved(r, link)) { set({ unsent: null }); return }
+      try { set({ unsent: await unsentCount(r, a) }) } catch { set({ unsent: null }) } // (the next round says what's wrong)
+    }, 1000)
+  }
 
   async function round(force = false) {
     const link = linkOf(r), a = accountFor(link)
@@ -364,7 +387,7 @@ export function startGitHub(r: Replica, me: () => string, onChange: () => void) 
       set({ error: null })
     } catch (e) {
       set({ error: errorText(e) })
-    } finally { set({ busy: false }) }
+    } finally { set({ busy: false }); count() }
   }
   const timer = setInterval(() => { round().catch((e) => console.error('git sync:', e)) }, TICK)
   const release = () => { if (mine()) r.meta.delete('githubLease') }
@@ -374,6 +397,6 @@ export function startGitHub(r: Replica, me: () => string, onChange: () => void) 
     state,
     /** Bring in and send now (Sync now), taking the lease if it's free. */
     now: () => round(true),
-    stop() { clearInterval(timer); window.removeEventListener('pagehide', release); release() },
+    stop() { clearInterval(timer); clearTimeout(counting); window.removeEventListener('pagehide', release); release() },
   }
 }

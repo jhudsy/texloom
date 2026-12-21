@@ -68,6 +68,7 @@ const fr: Catalog = {
   "The repository has changes that clash with the project’s: see Settings ▸ Git repositories.": "Le dépôt a des modifications qui entrent en conflit avec celles du projet : voir Paramètres ▸ Dépôts git.",
   "Committed": "Commit fait",
   "Nothing new to send": "Rien de nouveau à envoyer",
+  "Nothing to commit: the project’s files are as in the last commit.": "Rien à committer : les fichiers du projet sont comme dans le dernier commit.",
 }
 
 export default fr

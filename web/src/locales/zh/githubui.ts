@@ -68,6 +68,7 @@ const zh: Catalog = {
   "The repository has changes that clash with the project’s: see Settings ▸ Git repositories.": "仓库中的更改与项目的更改冲突：请查看 设置 ▸ Git 仓库。",
   "Committed": "已提交",
   "Nothing new to send": "没有新的更改可发送",
+  "Nothing to commit: the project’s files are as in the last commit.": "没有可提交的内容：项目的文件与上一次提交相同。",
 }
 
 export default zh

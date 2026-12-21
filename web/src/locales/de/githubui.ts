@@ -68,6 +68,7 @@ const de: Catalog = {
   "The repository has changes that clash with the project’s: see Settings ▸ Git repositories.": "Das Repository hat Änderungen, die mit denen des Projekts kollidieren: siehe Einstellungen ▸ Git-Repositorys.",
   "Committed": "Committet",
   "Nothing new to send": "Nichts Neues zu senden",
+  "Nothing to commit: the project’s files are as in the last commit.": "Nichts zu committen: Die Dateien des Projekts sind wie im letzten Commit.",
 }
 
 export default de
