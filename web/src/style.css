@@ -736,6 +736,8 @@ p.ok { color: var(--ok); }
 /* Zotero links in project Settings */
 .zotero .zlink { padding: 6px 0; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
 .zotero .zlink .spacer, .zotero-account .spacer { flex: 1; }
+.git-more { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin: 4px 0 10px; }
+.git-more[hidden] { display: none; }
 .zotero code { font-size: 12px; }
 
 /* project Settings, in tabs: a list on the left, a row across the top on narrow screens */

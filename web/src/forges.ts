@@ -60,14 +60,58 @@ export function normalHost(s: string): string | null {
   } catch { return null }
 }
 
+/** What was typed without its query (GitLab's ?ref_type=heads), fragment, trailing / or .git. */
+const tidy = (s: string) => s.trim().replace(/[?#].*$/, '').replace(/\/+$/, '').replace(/\.git$/, '')
+
+/** The rest of a web or clone address on `host` (with or without https://); null if it isn't one. */
+function afterHost(host: string, v: string): string | null {
+  const bare = host.replace(/^https?:\/\//, ''), site = bare.split('/')[0]
+  for (const p of [`https://${bare}/`, `http://${bare}/`, `${bare}/`, `git@${site}:`, `ssh://git@${site}/`]) {
+    if (v.toLowerCase().startsWith(p.toLowerCase())) return v.slice(p.length)
+  }
+  return null
+}
+
+/** Whether what was typed is an address on the account's server. */
+export const isOn = (a: { kind?: Kind; host?: string }, s: string) => afterHost(hostOf(a), tidy(s)) !== null
+
+/** The server of a web or clone address (https://host), or null for owner/name. */
+export function serverOf(s: string): string | null {
+  const v = s.trim()
+  const ssh = /^(?:ssh:\/\/)?git@([^:/\s]+)[:/]/i.exec(v)
+  if (ssh) return 'https://' + ssh[1].toLowerCase()
+  if (!/^https?:\/\//i.test(v)) return null
+  try { return new URL(v).origin } catch { return null }
+}
+
+/** Which kind of service an address on a server not yet connected is likely on (a guess the person can change). */
+export function kindGuess(s: string): Kind {
+  const v = s.toLowerCase()
+  if (serverOf(v) === GITHUB) return 'github'
+  if (v.includes('/src/branch/') || /codeberg|gitea|forgejo/.test(v)) return 'gitea'
+  return 'gitlab' // …/-/tree/…, and most self-hosted servers
+}
+
+/** The branch and folder a repository's web page is at: …/-/tree/main/papers (GitLab), …/tree/main/papers
+ *  (GitHub), …/src/branch/main/papers (Gitea, Forgejo). A branch with / in its name can't be told from
+ *  the folder there, so the branch is only the part before the first /. */
+export function placeOf(s: string): { branch: string; folder: string } | null {
+  if (!/^https?:\/\//i.test(s.trim())) return null
+  let parts: string[]
+  try { parts = new URL(s.trim()).pathname.split('/').filter(Boolean).map(decodeURIComponent) } catch { return null }
+  let i = parts.indexOf('-')
+  if (i >= 2 && parts[i + 1] === 'tree') i += 2
+  else if (parts[2] === 'tree') i = 3
+  else if (parts[2] === 'src' && parts[3] === 'branch') i = 4
+  else return null
+  return parts[i] ? { branch: parts[i], folder: parts.slice(i + 1).join('/') } : null
+}
+
 /** The repository's path on its host from what was typed: owner/name (GitLab: group/…/name), or
  *  its web or clone address on that host. */
 export function repoPath(kind: Kind, host: string, s: string): string | null {
-  let v = s.trim().replace(/\/+$/, '').replace(/\.git$/, '')
-  const bare = host.replace(/^https?:\/\//, '')
-  for (const p of [host + '/', `http://${bare}/`, `https://${bare}/`, `git@${bare.split('/')[0]}:`, `ssh://git@${bare.split('/')[0]}/`]) {
-    if (v.toLowerCase().startsWith(p.toLowerCase())) { v = v.slice(p.length); break }
-  }
+  let v = tidy(s)
+  v = afterHost(host, v) ?? v
   if (kind === 'gitlab') v = v.split('/-/')[0] // …/group/name/-/tree/main
   else v = v.split('/').slice(0, 2).join('/') // …/owner/name/tree/main
   const parts = v.split('/')

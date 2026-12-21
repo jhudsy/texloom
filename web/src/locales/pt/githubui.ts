@@ -53,6 +53,9 @@ const pt: Catalog = {
   "Bring it in": "Trazer",
   "Give the folder’s path from the top of the repository, as the repository’s page shows it (for example papers/2026-loom), and only that folder comes into the project: nothing else of the repository. Leave it empty for all of it. From then on the project and that folder are kept in step, both ways.": "Informe o caminho da pasta a partir da raiz do repositório, como a página do repositório o mostra (por exemplo papers/2026-loom), e só essa pasta entra no projeto: nada mais do repositório. Deixe vazio para o repositório inteiro. A partir daí, o projeto e essa pasta ficam sincronizados nos dois sentidos.",
   "e.g. papers/2026-loom (empty: the whole repository)": "ex.: papers/2026-loom (vazio: o repositório inteiro)",
+  "Connect another account…": "Ligar outra conta…",
+  "You haven’t connected an account on {{server}} yet. Connect one to bring this repository in:": "Ainda não ligou uma conta em {{server}}. Ligue uma para trazer este repositório:",
+  "Connect an account on another service or server:": "Ligar uma conta noutro serviço ou servidor:",
 }
 
 export default pt

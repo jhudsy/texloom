@@ -53,6 +53,9 @@ const de: Catalog = {
   "Bring it in": "Übernehmen",
   "Give the folder’s path from the top of the repository, as the repository’s page shows it (for example papers/2026-loom), and only that folder comes into the project: nothing else of the repository. Leave it empty for all of it. From then on the project and that folder are kept in step, both ways.": "Geben Sie den Pfad des Ordners ab der obersten Ebene des Repositorys an, wie ihn die Seite des Repositorys zeigt (zum Beispiel papers/2026-loom), dann kommt nur dieser Ordner ins Projekt: nichts sonst aus dem Repository. Lassen Sie das Feld leer für das ganze Repository. Danach werden das Projekt und dieser Ordner in beide Richtungen abgeglichen.",
   "e.g. papers/2026-loom (empty: the whole repository)": "z. B. papers/2026-loom (leer: das ganze Repository)",
+  "Connect another account…": "Weiteres Konto verbinden…",
+  "You haven’t connected an account on {{server}} yet. Connect one to bring this repository in:": "Sie haben noch kein Konto auf {{server}} verbunden. Verbinden Sie eines, um dieses Repository zu übernehmen:",
+  "Connect an account on another service or server:": "Ein Konto bei einem anderen Dienst oder Server verbinden:",
 }
 
 export default de

@@ -53,6 +53,9 @@ const zh: Catalog = {
   "Bring it in": "导入",
   "Give the folder’s path from the top of the repository, as the repository’s page shows it (for example papers/2026-loom), and only that folder comes into the project: nothing else of the repository. Leave it empty for all of it. From then on the project and that folder are kept in step, both ways.": "填写文件夹从仓库根目录起的路径，即仓库页面上显示的路径（例如 papers/2026-loom），只有该文件夹会进入项目，仓库的其他内容都不会。留空则为整个仓库。此后项目与该文件夹双向保持同步。",
   "e.g. papers/2026-loom (empty: the whole repository)": "例如 papers/2026-loom（留空：整个仓库）",
+  "Connect another account…": "连接另一个账户…",
+  "You haven’t connected an account on {{server}} yet. Connect one to bring this repository in:": "你还没有连接 {{server}} 上的账户。连接一个账户即可导入此仓库：",
+  "Connect an account on another service or server:": "连接其他服务或服务器上的账户：",
 }
 
 export default zh

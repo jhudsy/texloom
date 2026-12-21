@@ -5,7 +5,7 @@ import type { Replica } from './replica'
 import { dialog, errorText, h, shortTime } from './dom'
 import { t, tn } from './i18n'
 import { accountFor, accounts, approve, approved, connect, GitError, linkOf, linkRepo, pull, push, setAccount, setLink, startGitHub } from './github'
-import { forge, hostOf, kindOf, normalHost, repoPath, serviceName, tokenPage, type Account, type Kind } from './forges'
+import { forge, hostOf, isOn, kindGuess, kindOf, normalHost, placeOf, repoPath, serverOf, serviceName, tokenPage, type Account, type Kind } from './forges'
 import type { Status } from './integrationcard'
 import { UNTITLED } from './appinfo'
 
@@ -41,12 +41,14 @@ export function gitStatus(r: Replica): Status {
 }
 
 /** The accounts this browser has connected, each with Disconnect, and a form to connect another
- *  (or, with `only`, that host's). `changed` runs after either. */
-export function githubAccountBox(changed: () => void = () => {}, only?: { kind?: Kind; host?: string }): HTMLElement {
+ *  (or, with `only`, that host's). `changed` runs after either. With `start` (in the import dialog),
+ *  only the form, its service and server filled in from it. */
+export function githubAccountBox(changed: (a?: Account) => void = () => {}, only?: { kind?: Kind; host?: string },
+  start?: { kind?: Kind; host?: string }): HTMLElement {
   const box = h('div', { class: 'zotero-account git-accounts' })
   const render = () => {
     const have = only ? [accountFor(only)].filter((a): a is Account => !!a) : accounts()
-    const rows = have.map((a) => h('div', { class: 'row' },
+    const rows = start ? [] : have.map((a) => h('div', { class: 'row' },
       h('span', { class: 'spacer small' }, t('{{service}}: connected as {{name}}.', { service: serviceName(a), name: a.login || '?' })),
       h('button', { class: 'small', onclick: () => { setAccount(a, null); render(); changed() } }, t('Disconnect'))))
     if (only && have.length) { box.replaceChildren(...rows); return }
@@ -76,6 +78,7 @@ export function githubAccountBox(changed: () => void = () => {}, only?: { kind?:
       ' ', make)
     }
     if (only) { kind.value = kindOf(only); host.value = hostOf(only).replace('https://', '') }
+    else if (start?.kind) { kind.value = start.kind; host.value = start.kind === 'github' ? '' : (start.host ?? '').replace('https://', '') }
     kind.addEventListener('change', () => { host.value = ''; explain() })
     host.addEventListener('input', explain)
     explain()
@@ -84,14 +87,14 @@ export function githubAccountBox(changed: () => void = () => {}, only?: { kind?:
       const s = server()
       if (!s) { msg.textContent = t('That isn’t a server address.'); return }
       go.setAttribute('disabled', '')
-      try { const a = await connect(k(), s, key.value); setAccount(a, a); render(); changed() }
+      try { const a = await connect(k(), s, key.value); setAccount(a, a); render(); changed(a) }
       catch (e) { msg.textContent = errorText(e) }
       finally { go.removeAttribute('disabled') }
     } }, t('Connect'))
     key.addEventListener('keydown', (e) => { if (e.key === 'Enter') go.click() })
     box.replaceChildren(...[
       ...rows,
-      h('p', { class: 'muted small' }, have.length
+      start ? null : h('p', { class: 'muted small' }, have.length
         ? t('Connect another:')
         : t('Keep a project in step with a git repository on GitHub, GitLab, or Gitea or Forgejo (such as Codeberg).')),
       only ? null : h('label', { class: 'field' }, t('Service'), kind),
@@ -190,10 +193,11 @@ export function repositoryDialog(r: Replica, me: () => string, done: () => void)
  *  made for it (repositoryDialog), so there's nothing to combine: the repository's files come in, and
  *  an unnamed project takes the folder's name (or the repository's). */
 function linkDialog(r: Replica, me: () => string, done: () => void, fresh = false) {
-  const have = accounts()
+  let have = accounts()
   if (!have.length) return
-  const which = h('select', { 'aria-label': t('Service') }, ...have.map((a, i) => h('option', { value: String(i) }, `${serviceName(a)} (${a.login || '?'})`))) as HTMLSelectElement
+  const which = h('select', { 'aria-label': t('Service') }) as HTMLSelectElement
   const account = () => have[Number(which.value)] ?? have[0]
+  const service = h('div', {})
   const repo = h('input', { placeholder: 'owner/repository', 'aria-label': t('Repository'), spellcheck: 'false' }) as HTMLInputElement
   const branch = h('input', { placeholder: 'main', 'aria-label': t('Branch'), spellcheck: 'false' }) as HTMLInputElement
   const dir = h('input', { placeholder: fresh ? t('e.g. papers/2026-loom (empty: the whole repository)') : t('(the whole repository)'), 'aria-label': t('Folder in the repository'), spellcheck: 'false' }) as HTMLInputElement
@@ -208,14 +212,63 @@ function linkDialog(r: Replica, me: () => string, done: () => void, fresh = fals
     try { const d = (await forge(account()).repoInfo(n)).defaultBranch; if (!branch.value) branch.value = d } catch (e) { tell(errorText(e), true) } // (unless one was typed meanwhile)
   }
   const hint = () => { repo.placeholder = kindOf(account()) === 'gitlab' ? 'group/repository' : 'owner/repository' }
-  hint()
-  repo.addEventListener('change', fill)
+  // Connecting another account here, for a repository on a service (or server) not connected yet.
+  const more = h('div', { class: 'git-more', hidden: true })
+  const another = h('button', { class: 'small', onclick: () => connectMore() }, t('Connect another account…'))
+  const connectMore = (server?: string) => {
+    const s = server ?? serverOf(repo.value)
+    more.replaceChildren(
+      h('p', { class: 'small' }, server
+        ? t('You haven’t connected an account on {{server}} yet. Connect one to bring this repository in:', { server: server.replace(/^https?:\/\//, '') })
+        : t('Connect an account on another service or server:')),
+      githubAccountBox(connected, undefined, s ? { kind: kindGuess(repo.value), host: s } : {}),
+      h('div', { class: 'row end' }, h('button', { class: 'small', onclick: () => { more.hidden = true; another.hidden = false } }, t('Cancel'))))
+    more.hidden = false; another.hidden = true
+  }
+  const connected = (a?: Account) => {
+    if (!a) return
+    showAccounts(a)
+    more.hidden = true; another.hidden = false; more.replaceChildren()
+    tell(t('Connected as {{name}}.', { name: a.login || '?' }))
+    fill()
+  }
+  /** The accounts to choose from, `pick` chosen (else the one chosen now). */
+  const showAccounts = (pick?: Account) => {
+    const was = pick ?? account()
+    have = accounts()
+    which.replaceChildren(...have.map((a, i) => h('option', { value: String(i) }, `${serviceName(a)} (${a.login || '?'})`)))
+    which.value = String(Math.max(0, have.findIndex((a) => kindOf(a) === kindOf(was) && hostOf(a) === hostOf(was))))
+    service.replaceChildren(have.length > 1
+      ? h('label', { class: 'field' }, t('Service'), which)
+      : h('p', { class: 'muted small' }, t('On {{service}}, as {{name}}.', { service: serviceName(have[0]), name: have[0].login || '?' })),
+      h('div', { class: 'row' }, another))
+    hint()
+  }
+  showAccounts(have[0])
+  // A pasted address: choose the account on its server (or offer to connect one), and take the branch
+  // and folder from it, unless typed by hand.
+  const auto = { branch: '', folder: '' }
+  const pasted = () => {
+    const server = serverOf(repo.value)
+    if (!server) return
+    if (!isOn(account(), repo.value)) {
+      const i = have.findIndex((a) => isOn(a, repo.value))
+      if (i >= 0) { which.value = String(i); hint() } else connectMore(server)
+    }
+    const at = placeOf(repo.value)
+    if (at) {
+      if (!branch.value || branch.value === auto.branch) branch.value = auto.branch = at.branch
+      if (!dir.value || dir.value === auto.folder) dir.value = auto.folder = at.folder
+    }
+  }
+  repo.addEventListener('change', () => { tell(''); pasted(); fill() })
   which.addEventListener('change', () => { hint(); fill() })
   const go = h('button', { class: 'primary', onclick: () => run() }, fresh ? t('Bring it in') : t('Link'))
   const dlg = dialog('settings zlinkdlg',
     h('h3', {}, fresh ? t('From a git repository') : t('Link a git repository')),
-    have.length > 1 ? h('label', { class: 'field' }, t('Service'), which) : h('p', { class: 'muted small' }, t('On {{service}}, as {{name}}.', { service: serviceName(have[0]), name: have[0].login || '?' })),
+    service,
     h('label', { class: 'field' }, t('Repository'), repo),
+    more,
     h('label', { class: 'field' }, t('Branch'), branch),
     h('label', { class: 'field' }, t('Folder in the repository'), dir),
     ...(fresh ? [
@@ -231,7 +284,11 @@ function linkDialog(r: Replica, me: () => string, done: () => void, fresh = fals
     h('div', { class: 'row end' }, h('button', { onclick: () => dlg.close() }, t('Cancel')), go))
   async function run() {
     const a = account(), n = name()
-    if (!n) { tell(t('Enter the repository as owner/name, or its address on {{service}}.', { service: serviceName(a) }), true); return }
+    if (!n) {
+      const server = serverOf(repo.value)
+      if (server && !have.some((x) => isOn(x, repo.value))) { tell(''); connectMore(server); return }
+      tell(t('Enter the repository as owner/name, or its address on {{service}}.', { service: serviceName(a) }), true); return
+    }
     const folder = dir.value.trim().replace(/^\/+|\/+$/g, '')
     if (folder && folder.split('/').some((s) => !s || s === '.' || s === '..')) { tell(t('That isn’t a folder name.'), true); return }
     go.setAttribute('disabled', ''); tell(t('Fetching…'))
